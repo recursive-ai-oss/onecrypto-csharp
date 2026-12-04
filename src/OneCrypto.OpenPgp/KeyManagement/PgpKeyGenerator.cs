@@ -313,7 +313,6 @@ public static class PgpKeyGenerator
                 case KeyKind.MlKem768X25519:
                 case KeyKind.MlKem1024X448:
                     {
-                        RecursiveAI.OneCrypto.Internal.Platform.RequireMlKem();
                         bool small = kind == KeyKind.MlKem768X25519;
                         byte[] sk = RandomNumberGenerator.GetBytes(small ? 32 : 56);
                         byte[] ecPub = new byte[small ? 32 : 56];
@@ -326,8 +325,10 @@ public static class PgpKeyGenerator
                             X448.DerivePublicKey(sk, ecPub);
                         }
 
-                        using MLKem kem = MLKem.GenerateKey(small ? MLKemAlgorithm.MLKem768 : MLKemAlgorithm.MLKem1024);
-                        return (small ? PublicKeyAlgorithm.MlKem768X25519 : PublicKeyAlgorithm.MlKem1024X448, [.. ecPub, .. kem.ExportEncapsulationKey()], [.. sk, .. kem.ExportPrivateSeed()]);
+                        using MlKemDecapsulationKey kem = MlKemDecapsulationKey.Generate(small ? MlKemSet.MlKem768 : MlKemSet.MlKem1024);
+                        byte[] kemSeed = new byte[MlKemFips203.SeedSize];
+                        kem.ExportSeed(kemSeed);
+                        return (small ? PublicKeyAlgorithm.MlKem768X25519 : PublicKeyAlgorithm.MlKem1024X448, [.. ecPub, .. kem.EncapsulationKey.ToArray()], [.. sk, .. kemSeed]);
                     }
 
                 default:
