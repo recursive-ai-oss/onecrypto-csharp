@@ -55,6 +55,12 @@ public enum PgpKeyProfile
 
     /// <summary>Version 6 SLH-DSA-SHAKE-256s primary key and ML-KEM-1024 + X448 subkey (RFC 9980).</summary>
     Rfc9980SlhDsa256s,
+
+    /// <summary>
+    /// Version 4 Ed25519 (legacy EdDSA) primary key with two encryption subkeys: Curve25519 ECDH and ML-KEM-768 + X25519 (RFC 9980 section 4). Signatures stay
+    /// classical, so every reader that handles the plain version 4 profile can still use the certificate; readers that know ML-KEM encrypt to the post-quantum subkey.
+    /// </summary>
+    Rfc4880Curve25519PqSubkey,
 }
 
 /// <summary>Settings for <see cref="PgpKeyGenerator.Generate"/>.</summary>
@@ -67,7 +73,7 @@ public sealed class PgpKeyGenerationOptions
     public IReadOnlyList<string> UserIds { get; init; } = [];
 
     /// <summary>Which algorithms and key version. Default <see cref="PgpKeyProfile.Rfc4880Curve25519"/>, as for <see cref="Pgp.GenerateKey(string, string?, TimeProvider?)"/>: a version 4 key that every OpenPGP implementation reads. Ask for <see cref="PgpKeyProfile.Rfc9580"/> for version 6.</summary>
-    public PgpKeyProfile Profile { get; init; } = PgpKeyProfile.Rfc4880Curve25519;
+    public PgpKeyProfile Profile { get; init; } = PgpKeyGenerator.StandardProfile;
 
     /// <summary>True to leave out the encryption subkey, so the key can certify and sign but not decrypt. Default false.</summary>
     public bool SigningOnly { get; init; }
@@ -149,14 +155,36 @@ public static class PgpKeyGenerator
             CryptographicOperations.ZeroMemory(sub.Secret);
         }
 
+        if (!options.SigningOnly && options.Profile == PgpKeyProfile.Rfc4880Curve25519PqSubkey)
+        {
+            // A second encryption subkey. Readers that do not know ML-KEM skip it and use the Curve25519 one; ours prefer it whatever the creation times.
+            NewKey pq = NewKey.Create(KeyKind.MlKem768X25519, version, created, subkey: true);
+            packets.Add(SecretKeyWriter.Build(pq.Public, pq.Secret, [], protect: false));
+            var pqHashed = new List<SignatureSubpacket> { Subpackets.KeyFlags(PgpKeyUsage.EncryptCommunications | PgpKeyUsage.EncryptStorage) };
+            if (expiry is { } pe)
+            {
+                pqHashed.Add(Subpackets.KeyExpiration(pe));
+            }
+
+            packets.Add(KeySignatures.Make(ps, SignatureType.SubkeyBinding, pqHashed, options.Now, policy, pkInput, SignatureEngine.KeyInput(pq.Public)));
+            CryptographicOperations.ZeroMemory(pq.Secret);
+        }
+
         CryptographicOperations.ZeroMemory(primary.Secret);
         PgpCertificate cert = PgpCertificate.FromTransferable(TransferableKey.Parse(packets));
         return options.Password is { } pw ? PgpKeyEditor.SetPassword(cert, [], pw, policy) : cert;
     }
 
     /// <summary>
-    /// The key profile a policy asks for when a caller names none. <see cref="PostQuantumMode.Off"/> gives <see cref="PgpKeyProfile.Rfc9580"/>;
-    /// <see cref="PostQuantumMode.Hybrid"/> follows <see cref="CryptoPolicy.NewSignatureSuite"/> (the ML-DSA-65 + Ed25519 composite, or ML-DSA-87 + Ed448);
+    /// The profile for new keys under the hybrid policies and when no profile is named. A version 4 key with a post-quantum encryption subkey keeps the
+    /// certificate readable by every implementation that reads a plain version 4 key (checked against GnuPG 2.4 and 2.5, OpenPGP.js and GopenPGP,
+    /// which skip the unknown subkey), while senders that know ML-KEM encrypt to it. Changing this one constant changes the default everywhere.
+    /// </summary>
+    public const PgpKeyProfile StandardProfile = PgpKeyProfile.Rfc4880Curve25519PqSubkey;
+
+    /// <summary>
+    /// The key profile a policy asks for when a caller names none. <see cref="PostQuantumMode.Off"/> gives the classical <see cref="PgpKeyProfile.Rfc4880Curve25519"/>;
+    /// <see cref="PostQuantumMode.Hybrid"/> follows <see cref="CryptoPolicy.NewSignatureSuite"/> (<see cref="StandardProfile"/> for the composite default, ML-DSA-87 + Ed448 for the high suite, classical for none);
     /// <see cref="PostQuantumMode.PostQuantumOnly"/> gives ML-DSA-87 + Ed448 with ML-KEM-1024 + X448. RFC 9980 defines no standalone ML-DSA or ML-KEM for
     /// OpenPGP, so the traditional component stays in every post-quantum profile.
     /// </summary>
@@ -165,13 +193,13 @@ public static class PgpKeyGenerator
         ArgumentNullException.ThrowIfNull(policy);
         return policy.PostQuantum switch
         {
-            PostQuantumMode.Off => PgpKeyProfile.Rfc9580,
+            PostQuantumMode.Off => PgpKeyProfile.Rfc4880Curve25519,
             PostQuantumMode.PostQuantumOnly => PgpKeyProfile.Rfc9980PqcHigh,
             _ => policy.NewSignatureSuite switch
             {
-                PostQuantumSignatureSuite.Classical => PgpKeyProfile.Rfc9580,
+                PostQuantumSignatureSuite.Classical => PgpKeyProfile.Rfc4880Curve25519,
                 PostQuantumSignatureSuite.MlDsa87 => PgpKeyProfile.Rfc9980PqcHigh,
-                _ => PgpKeyProfile.Rfc9980Pqc,
+                _ => StandardProfile,
             },
         };
     }
@@ -188,7 +216,7 @@ public static class PgpKeyGenerator
         PgpKeyProfile.Rfc9580V4 => (KeyKind.Ed25519, KeyKind.X25519, 4),
         PgpKeyProfile.Rfc9580Ed448 => (KeyKind.Ed448, KeyKind.X448, 6),
         PgpKeyProfile.Rfc9580Rsa => (KeyKind.Rsa3072, KeyKind.Rsa3072, 6),
-        PgpKeyProfile.Rfc4880Curve25519 => (KeyKind.EdDsaLegacy, KeyKind.EcdhCurve25519, 4),
+        PgpKeyProfile.Rfc4880Curve25519 or PgpKeyProfile.Rfc4880Curve25519PqSubkey => (KeyKind.EdDsaLegacy, KeyKind.EcdhCurve25519, 4),
         PgpKeyProfile.Rfc4880Rsa => (KeyKind.Rsa3072, KeyKind.Rsa3072, 4),
         PgpKeyProfile.NistP256 => (KeyKind.EcdsaP256, KeyKind.EcdhP256, 4),
         PgpKeyProfile.NistP384 => (KeyKind.EcdsaP384, KeyKind.EcdhP384, 4),
@@ -207,7 +235,7 @@ public static class PgpKeyGenerator
     /// </summary>
     internal static List<SignatureSubpacket> Preferences(PgpKeyProfile profile)
     {
-        bool modern = profile is not (PgpKeyProfile.Rfc4880Curve25519 or PgpKeyProfile.Rfc4880Rsa or PgpKeyProfile.NistP256 or PgpKeyProfile.NistP384 or PgpKeyProfile.NistP521);
+        bool modern = profile is not (PgpKeyProfile.Rfc4880Curve25519 or PgpKeyProfile.Rfc4880Curve25519PqSubkey or PgpKeyProfile.Rfc4880Rsa or PgpKeyProfile.NistP256 or PgpKeyProfile.NistP384 or PgpKeyProfile.NistP521);
         return Preferences(modern);
     }
 

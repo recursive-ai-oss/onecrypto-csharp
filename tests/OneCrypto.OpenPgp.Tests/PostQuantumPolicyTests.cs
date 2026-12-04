@@ -16,10 +16,10 @@ public class PostQuantumPolicyTests
     [Fact]
     public void TheProfileFollowsThePolicy()
     {
-        Assert.Equal(PgpKeyProfile.Rfc9980Pqc, PgpKeyGenerator.ProfileFor(CryptoPolicy.Standard));
-        Assert.Equal(PgpKeyProfile.Rfc9980Pqc, PgpKeyGenerator.ProfileFor(CryptoPolicy.Strict));
+        Assert.Equal(PgpKeyProfile.Rfc4880Curve25519PqSubkey, PgpKeyGenerator.ProfileFor(CryptoPolicy.Standard));
+        Assert.Equal(PgpKeyProfile.Rfc4880Curve25519PqSubkey, PgpKeyGenerator.ProfileFor(CryptoPolicy.Strict));
         Assert.Equal(PgpKeyProfile.Rfc9980PqcHigh, PgpKeyGenerator.ProfileFor(CryptoPolicy.Cnsa2));
-        Assert.Equal(PgpKeyProfile.Rfc9580, PgpKeyGenerator.ProfileFor(CryptoPolicy.Standard with { PostQuantum = PostQuantumMode.Off }));
+        Assert.Equal(PgpKeyProfile.Rfc4880Curve25519, PgpKeyGenerator.ProfileFor(CryptoPolicy.Standard with { PostQuantum = PostQuantumMode.Off }));
     }
 
     [Fact]
@@ -69,5 +69,26 @@ public class PostQuantumPolicyTests
         Assert.Equal("pq", Encoding.UTF8.GetString(dec.ToArray()));
         // Only the post-quantum subkey can open it: the same message is refused by the key without it.
         Assert.ThrowsAny<PgpException>(() => PgpMessageReader.Read(new MemoryStream(enc.ToArray()), new MemoryStream(), new PgpReadOptions { Now = T1, SecretKeys = [key] }));
+    }
+
+    [Fact]
+    public void TheDefaultKeyOffersAPostQuantumSubkeyThatIsUsedUnlessTheRecipientOptsOut()
+    {
+        PgpCertificate key = Pgp.GenerateKey("A <a@example.org>");
+        Assert.Contains(key.Keys, k => k.Algorithm == PublicKeyAlgorithm.MlKem768X25519);
+        Assert.Contains(key.Keys, k => k.Algorithm == PublicKeyAlgorithm.Ecdh);
+        foreach ((IReadOnlyList<PgpCertificate> classical, PublicKeyAlgorithm used) in new (IReadOnlyList<PgpCertificate>, PublicKeyAlgorithm)[] { ([], PublicKeyAlgorithm.MlKem768X25519), ([key], PublicKeyAlgorithm.Ecdh) })
+        {
+            using var enc = new MemoryStream();
+            PgpMessageWriter.Write(new MemoryStream("x"u8.ToArray()), enc, new PgpWriteOptions { Now = DateTimeOffset.UtcNow, Recipients = [key], ClassicalOnlyRecipients = classical });
+            PgpPacketAlgorithms(enc.ToArray(), out PublicKeyAlgorithm alg);
+            Assert.Equal(used, alg);
+        }
+    }
+
+    private static void PgpPacketAlgorithms(byte[] message, out PublicKeyAlgorithm algorithm)
+    {
+        var pkesk = (PublicKeyEncryptedSessionKeyPacket)Packets.PacketParser.ParseAll(message).First(p => p is PublicKeyEncryptedSessionKeyPacket);
+        algorithm = pkesk.Algorithm;
     }
 }

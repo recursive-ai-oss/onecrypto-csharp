@@ -10,8 +10,8 @@ namespace RecursiveAI.OneCrypto;
 public static partial class Pgp
 {
     /// <summary>
-    /// Generates a key for one User ID with the default profile, <see cref="PgpKeyProfile.Rfc4880Curve25519"/>: a version 4 Ed25519 key that
-    /// certifies and signs, with a Curve25519 subkey for encryption, protected by <paramref name="password"/> when it is given. GnuPG 2.4, RNP and
+    /// Generates a key for one User ID with the default profile, <see cref="PgpKeyGenerator.StandardProfile"/>: a version 4 Ed25519 key that
+    /// certifies and signs, with a Curve25519 subkey and an ML-KEM-768 + X25519 subkey for encryption, protected by <paramref name="password"/> when it is given. GnuPG 2.4, RNP and
     /// OpenPGP.js all read this form; pass <see cref="PgpKeyProfile.Rfc9580"/> to <see cref="GenerateKey(string, PgpKeyProfile, string?, TimeProvider?)"/>
     /// for a version 6 key.
     /// </summary>
@@ -22,7 +22,7 @@ public static partial class Pgp
         GenerateKey(userId, DefaultProfile, password, time);
 
     
-    private const PgpKeyProfile DefaultProfile = PgpKeyProfile.Rfc4880Curve25519;
+    private const PgpKeyProfile DefaultProfile = PgpKeyGenerator.StandardProfile;
 
     /// <summary>Generates a key for one User ID with the algorithms and key version of <paramref name="profile"/>, protected by <paramref name="password"/> when it is given.</summary>
     /// <param name="userId">The User ID, for example <c>Alice &lt;alice@example.org&gt;</c>.</param>

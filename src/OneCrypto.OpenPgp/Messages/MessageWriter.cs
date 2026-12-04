@@ -187,6 +187,12 @@ public sealed class PgpWriteOptions
     /// <summary>Certificates to encrypt to. A subkey that is valid at <see cref="Now"/> and may encrypt is chosen from each.</summary>
     public IReadOnlyList<PgpCertificate> Recipients { get; init; } = [];
 
+    /// <summary>
+    /// Recipients (matched by primary-key fingerprint) that get a classical encryption key even though they offer a post-quantum one, for a reader whose
+    /// software cannot open ML-KEM messages. Default none: a post-quantum encryption key is preferred whenever the certificate has one.
+    /// </summary>
+    public IReadOnlyList<PgpCertificate> ClassicalOnlyRecipients { get; init; } = [];
+
     /// <summary>Passwords (UTF-8 octets) that can also open the message.</summary>
     public IReadOnlyList<byte[]> Passwords { get; init; } = [];
 
@@ -345,7 +351,8 @@ public static partial class PgpMessageWriter
         var keys = new List<PgpKey>();
         foreach (PgpCertificate c in o.Recipients)
         {
-            keys.Add(EncryptionKey(c, o.Now, policy));
+            bool classical = o.ClassicalOnlyRecipients.Any(x => x.Fingerprint.AsSpan().SequenceEqual(c.Fingerprint));
+            keys.Add(EncryptionKey(c, o.Now, policy, classical));
         }
 
         (PgpEncryptionFormat format, string reason) = ChooseFormat(keys, o);
@@ -505,7 +512,7 @@ public static partial class PgpMessageWriter
 
     private static bool IsPostQuantum(PgpKey k) => k.Algorithm is PublicKeyAlgorithm.MlKem768X25519 or PublicKeyAlgorithm.MlKem1024X448 or PublicKeyAlgorithm.LibrePgpKyber;
 
-    private static PgpKey EncryptionKey(PgpCertificate c, DateTimeOffset now, CryptoPolicy policy)
+    private static PgpKey EncryptionKey(PgpCertificate c, DateTimeOffset now, CryptoPolicy policy, bool classicalOnly = false)
     {
         PgpKey? best = null;
         bool tooSmall = false;
@@ -513,6 +520,11 @@ public static partial class PgpMessageWriter
         {
             PgpKeyState st = k.StateAt(now);
             bool algOk = k.Algorithm is PublicKeyAlgorithm.Rsa or PublicKeyAlgorithm.RsaEncryptOnly or PublicKeyAlgorithm.Ecdh or PublicKeyAlgorithm.X25519 or PublicKeyAlgorithm.X448 or PublicKeyAlgorithm.MlKem768X25519 or PublicKeyAlgorithm.MlKem1024X448 or PublicKeyAlgorithm.LibrePgpKyber;
+            if (classicalOnly && IsPostQuantum(k))
+            {
+                continue;
+            }
+
             if (!st.IsValid || !algOk || (st.Usage & (PgpKeyUsage.EncryptCommunications | PgpKeyUsage.EncryptStorage)) == 0)
             {
                 continue;

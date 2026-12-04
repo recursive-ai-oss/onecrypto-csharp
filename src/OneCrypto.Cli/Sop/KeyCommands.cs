@@ -17,7 +17,8 @@ internal static class KeyCommands
     /// <summary>The profiles generate-key accepts; the first is the default (draft §7.12).</summary>
     internal static readonly (string Name, string Description, PgpKeyProfile Profile)[] Profiles =
     [
-        ("default", "use the implementer's recommendations: version 4 EdDSA and ECDH keys over Curve25519, which GnuPG, RNP, Sequoia, OpenPGP.js and GopenPGP all read", PgpKeyProfile.Rfc4880Curve25519),
+        ("default", "use the implementer's recommendations: version 4 EdDSA and ECDH keys over Curve25519 plus an ML-KEM-768 + X25519 encryption subkey; readers that do not know ML-KEM skip that subkey", PgpKeyGenerator.StandardProfile),
+        ("classical", "version 4 EdDSA and ECDH keys over Curve25519 only", PgpKeyProfile.Rfc4880Curve25519),
         ("rfc9580", "version 6 Ed25519 and X25519 keys", PgpKeyProfile.Rfc9580),
         ("rfc9580-v4", "version 4 keys with the native Ed25519 and X25519 algorithms", PgpKeyProfile.Rfc9580V4),
         ("rfc9580-ed448", "version 6 Ed448 and X448 keys", PgpKeyProfile.Rfc9580Ed448),
