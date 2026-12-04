@@ -6,6 +6,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- OpenPGP post-quantum on the library's own ML-KEM: the RFC 9980 ML-KEM+X25519 / ML-KEM+X448 encryption and LibrePGP Kyber read and write-for-recipient no longer depend on the platform. Standalone SLH-DSA-SHAKE-128s/128f/256s signatures and keys (RFC 9980 section 6) with the `Rfc9980SlhDsa128s`, `Rfc9980SlhDsa128f` and `Rfc9980SlhDsa256s` key profiles and the `pqc-slh-*` `sop` profiles; RFC 9980 appendix A.5 to A.7 vectors.
 - `onecrypto scan`: inventories the cryptography in files, directories, archives, mail stores, signed PDFs, OpenPGP and OpenSSH material, classifies each asset for post-quantum readiness, writes a CycloneDX 1.6 CBOM and a fix list with the fix verb and command for each finding, and with `--tls` probes endpoints for hybrid post-quantum key exchange. Library entry points: `CryptoInventory.Scan`, `InventoryScanner`, `CbomWriter`, `TlsEndpointProbe`. `Pkcs12File.Outline` reads a PKCS #12 file's outer algorithms without a password. See `docs/scan.md`.
 
 ## [0.4.0-preview.2] - 2026-11-05

@@ -15,7 +15,7 @@
 | Subcommand | State |
 |---|---|
 | `version` (`--backend`, `--extended`, `--sop-spec`, `--sopv`) | implemented; `--sopv` answers `1.2` |
-| `list-profiles generate-key`, `list-profiles encrypt` | `encrypt` answers `rfc9580` and `rfc4880`; `generate-key` lists `default` (version 4 EdDSA/ECDH Curve25519, the same as `draft-koch-eddsa-for-openpgp-00`), `rfc9580`, `rfc9580-v4`, `rfc9580-ed448`, `rfc9580-rsa`, `rfc4880` (alias `compatibility`), `draft-koch-eddsa-for-openpgp-00`, `nist-p256`, `nist-p384`, `nist-p521`, `security`, `performance`, `pqc` (alias `rfc9980`) and `pqc-high` |
+| `list-profiles generate-key`, `list-profiles encrypt` | `encrypt` answers `rfc9580` and `rfc4880`; `generate-key` lists `default` (version 4 EdDSA/ECDH Curve25519, the same as `draft-koch-eddsa-for-openpgp-00`), `rfc9580`, `rfc9580-v4`, `rfc9580-ed448`, `rfc9580-rsa`, `rfc4880` (alias `compatibility`), `draft-koch-eddsa-for-openpgp-00`, `nist-p256`, `nist-p384`, `nist-p521`, `security`, `performance`, `pqc` (alias `rfc9980`), `pqc-high`, `pqc-slh-128s`, `pqc-slh-128f` and `pqc-slh-256s` |
 | `armor`, `dearmor` | implemented; labels are detected from the packets, input is read strictly, the operations are idempotent |
 | `extract-cert` | implemented: a secret key becomes its certificate (RFC 9580 Appendix A.4 gives A.3 byte for byte) |
 | `inline-detach` | implemented for binary and cleartext-signed messages |
