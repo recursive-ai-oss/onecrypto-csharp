@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using RecursiveAI.OneCrypto.Primitives;
+using RecursiveAI.OneCrypto.Primitives.Fallback;
 using RecursiveAI.OneCrypto.Primitives.Internal;
 
 namespace OneCrypto.Tests.Primitives;
@@ -161,5 +162,75 @@ public class MlKemTests
     public void UndefinedSetIsRejected()
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => MlKemFips203.EncapsulationKeySize((MlKemSet)3));
+    }
+
+    [Fact]
+    public void FourWayKeccakMatchesTheSinglePermutation()
+    {
+        var rng = new Random(11);
+        ulong[] four = new ulong[100];
+        for (int i = 0; i < 100; i++)
+        {
+            four[i] = ((ulong)(uint)rng.Next() << 32) | (uint)rng.Next();
+        }
+
+        ulong[] expected = (ulong[])four.Clone();
+        for (int j = 0; j < 4; j++)
+        {
+            ulong[] one = new ulong[25];
+            for (int i = 0; i < 25; i++)
+            {
+                one[i] = expected[(4 * i) + j];
+            }
+
+            Keccak.Permute(one);
+            for (int i = 0; i < 25; i++)
+            {
+                expected[(4 * i) + j] = one[i];
+            }
+        }
+
+        bool before = Keccak4.UseVectors;
+        try
+        {
+            foreach (bool vectors in new[] { true, false })
+            {
+                Keccak4.UseVectors = vectors;
+                ulong[] got = (ulong[])four.Clone();
+                Keccak4.Permute(got);
+                Assert.Equal(expected, got);
+            }
+        }
+        finally
+        {
+            Keccak4.UseVectors = before;
+        }
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    public void MatrixGenerationAgreesBetweenTheFourWayAndSinglePaths(int k)
+    {
+        byte[] rho = RandomNumberGenerator.GetBytes(32);
+        ushort[] a = new ushort[k * k * 256];
+        ushort[] b = new ushort[k * k * 256];
+        bool before = Keccak4.UseVectors;
+        try
+        {
+            foreach (bool transposed in new[] { false, true })
+            {
+                Keccak4.UseVectors = true;
+                MlKemCore.GenerateMatrix(a, rho, k, transposed);
+                Keccak4.UseVectors = false;
+                MlKemCore.GenerateMatrix(b, rho, k, transposed);
+                Assert.Equal(a, b);
+            }
+        }
+        finally
+        {
+            Keccak4.UseVectors = before;
+        }
     }
 }

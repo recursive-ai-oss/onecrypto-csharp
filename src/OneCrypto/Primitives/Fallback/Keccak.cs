@@ -25,6 +25,8 @@ internal static class Keccak
     /// <summary>Domain-separation bits and first padding bit of SHAKE: 1111 then 1 (FIPS 202 section 6.2).</summary>
     internal const byte SuffixShake = 0x1F;
 
+    internal static ReadOnlySpan<ulong> RoundConstantTable => RoundConstants;
+
     private static ReadOnlySpan<ulong> RoundConstants =>
     [
         0x0000000000000001UL, 0x0000000000008082UL, 0x800000000000808aUL, 0x8000000080008000UL,

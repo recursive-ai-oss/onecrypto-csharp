@@ -251,19 +251,109 @@ internal static class MlKemCore
         while (j < N)
         {
             xof.Squeeze(buf);
-            for (int i = 0; i + 3 <= buf.Length && j < N; i += 3)
+            ParseBlock(buf, a, ref j);
+        }
+    }
+
+    /// <summary>The rejection step of Algorithm 7 on one squeezed block (168 bytes, a multiple of 3): two 12-bit candidates per 3 bytes.</summary>
+    private static void ParseBlock(ReadOnlySpan<byte> buf, Span<ushort> a, ref int j)
+    {
+        for (int i = 0; i + 3 <= buf.Length && j < N; i += 3)
+        {
+            uint d1 = buf[i] + (256u * (buf[i + 1] & 15u));
+            uint d2 = (uint)(buf[i + 1] >> 4) + (16u * buf[i + 2]);
+            if (d1 < Q)
             {
-                uint d1 = buf[i] + (256u * (buf[i + 1] & 15u));
-                uint d2 = (uint)(buf[i + 1] >> 4) + (16u * buf[i + 2]);
-                if (d1 < Q)
+                a[j++] = (ushort)d1;
+            }
+
+            if (d2 < Q && j < N)
+            {
+                a[j++] = (ushort)d2;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Four calls of <see cref="SampleNtt"/> at once on the four-way permutation: entry e uses (rho, cols[e], rows[e]) and fills
+    /// <c>polys[e * 256 ..]</c>. Each stream is squeezed block by block exactly as the single version does, so the output is the same.
+    /// </summary>
+    private static void SampleNtt4(Span<ushort> polys, ReadOnlySpan<byte> rho, ReadOnlySpan<byte> cols, ReadOnlySpan<byte> rows)
+    {
+        Span<ulong> st = stackalloc ulong[100];
+        for (int e = 0; e < 4; e++)
+        {
+            for (int w = 0; w < 4; w++)
+            {
+                st[(4 * w) + e] = BinaryPrimitives.ReadUInt64LittleEndian(rho[(8 * w)..]);
+            }
+
+            // bytes 32 and 33 are the indices, byte 34 the SHAKE domain bits; the last rate byte (167) carries the final padding bit
+            st[16 + e] = cols[e] | ((ulong)rows[e] << 8) | ((ulong)Keccak.SuffixShake << 16);
+            st[80 + e] = 0x80UL << 56;
+        }
+
+        Span<int> count = stackalloc int[4];
+        Span<byte> buf = stackalloc byte[Keccak.RateShake128];
+        while (count[0] < N || count[1] < N || count[2] < N || count[3] < N)
+        {
+            Keccak4.Permute(st);
+            for (int e = 0; e < 4; e++)
+            {
+                if (count[e] >= N)
                 {
-                    a[j++] = (ushort)d1;
+                    continue; // this stream is complete (the matrix seed is public)
                 }
 
-                if (d2 < Q && j < N)
+                for (int w = 0; w < Keccak.RateShake128 / 8; w++)
                 {
-                    a[j++] = (ushort)d2;
+                    BinaryPrimitives.WriteUInt64LittleEndian(buf[(8 * w)..], st[(4 * w) + e]);
                 }
+
+                int j = count[e];
+                ParseBlock(buf, polys.Slice(e * N, N), ref j);
+                count[e] = j;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Fills <c>matrix[(i * k + j) * 256 ..]</c> with the NTT-domain matrix entry A[i, j] (or A[j, i] when <paramref name="transposed"/>),
+    /// which is SampleNTT(rho || column || row) (Algorithms 13 and 14). Four at a time where the four-way permutation is vectorised.
+    /// </summary>
+    internal static void GenerateMatrix(Span<ushort> matrix, ReadOnlySpan<byte> rho, int k, bool transposed)
+    {
+        int total = k * k;
+        if (!Keccak4.IsVectorised)
+        {
+            for (int e = 0; e < total; e++)
+            {
+                int i = e / k;
+                int j = e % k;
+                SampleNtt(matrix.Slice(e * N, N), rho, (byte)(transposed ? i : j), (byte)(transposed ? j : i));
+            }
+
+            return;
+        }
+
+        Span<byte> cols = stackalloc byte[4];
+        Span<byte> rows = stackalloc byte[4];
+        Span<ushort> batch = stackalloc ushort[4 * N];
+        for (int e = 0; e < total; e += 4)
+        {
+            for (int b = 0; b < 4; b++)
+            {
+                int idx = Math.Min(e + b, total - 1); // a short last batch repeats the final entry; its copies are discarded
+                int i = idx / k;
+                int j = idx % k;
+                cols[b] = (byte)(transposed ? i : j);
+                rows[b] = (byte)(transposed ? j : i);
+            }
+
+            SampleNtt4(batch, rho, cols, rows);
+            for (int b = 0; b < 4 && e + b < total; b++)
+            {
+                batch.Slice(b * N, N).CopyTo(matrix.Slice((e + b) * N, N));
             }
         }
     }
@@ -330,7 +420,8 @@ internal static class MlKemCore
         Span<ushort> e = stackalloc ushort[k * N];
         Span<ushort> t = stackalloc ushort[k * N];
         t.Clear(); // accumulators start at zero whatever the stackalloc policy
-        Span<ushort> aij = stackalloc ushort[N];
+        Span<ushort> matrix = stackalloc ushort[k * k * N];
+        GenerateMatrix(matrix, rho, k, transposed: false); // A[i, j] = SampleNTT(rho || j || i)
         Span<byte> prf = stackalloc byte[64 * 3];
         byte ctr = 0;
         for (int i = 0; i < k; i++)
@@ -356,8 +447,7 @@ internal static class MlKemCore
             Span<ushort> ti = t.Slice(i * N, N);
             for (int j = 0; j < k; j++)
             {
-                SampleNtt(aij, rho, (byte)j, (byte)i); // A[i, j] = SampleNTT(rho || j || i)
-                MultiplyAccumulate(ti, aij, s.Slice(j * N, N));
+                MultiplyAccumulate(ti, matrix.Slice(((i * k) + j) * N, N), s.Slice(j * N, N));
             }
 
             for (int c = 0; c < N; c++)
@@ -385,12 +475,13 @@ internal static class MlKemCore
         Span<ushort> e1 = stackalloc ushort[k * N];
         Span<ushort> u = stackalloc ushort[k * N];
         Span<ushort> that = stackalloc ushort[N];
-        Span<ushort> aij = stackalloc ushort[N];
+        Span<ushort> matrix = stackalloc ushort[k * k * N];
         Span<ushort> v = stackalloc ushort[N];
         Span<ushort> e2 = stackalloc ushort[N];
         u.Clear();
         v.Clear();
         Span<byte> prf = stackalloc byte[64 * 3];
+        GenerateMatrix(matrix, rho, k, transposed: true); // the transpose: A[j, i] = SampleNTT(rho || i || j)
         byte ctr = 0;
         for (int i = 0; i < k; i++)
         {
@@ -416,8 +507,7 @@ internal static class MlKemCore
             Span<ushort> ui = u.Slice(i * N, N);
             for (int j = 0; j < k; j++)
             {
-                SampleNtt(aij, rho, (byte)i, (byte)j); // A[j, i] = SampleNTT(rho || i || j), the transpose
-                MultiplyAccumulate(ui, aij, y.Slice(j * N, N));
+                MultiplyAccumulate(ui, matrix.Slice(((i * k) + j) * N, N), y.Slice(j * N, N));
             }
 
             InvNtt(ui);
