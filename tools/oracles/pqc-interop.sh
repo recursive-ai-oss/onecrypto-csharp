@@ -46,7 +46,25 @@ if [ -n "${GPG:-}" ]; then
   done
   $GPG --batch --verify pqc.sig msg.txt > e.txt 2>&1; printf 'gpg verify ours-pqc rc=%s %s\n' $? "$(grep -m1 gpg: e.txt | head -c 100)"
 fi
-if [ -n "${RNP:-}" ]; then
+if [ -n "${RNP_DIR:-}" ]; then
+  RNP="$RNP_DIR/usr/bin/rnp"; RNPK="$RNP_DIR/usr/bin/rnpkeys"
   echo "## $($RNP --version | head -1)"
-  for p in pqc v4 v6; do h=$W/rnp-$p; rm -rf $h; mkdir -p $h; $RNPK --homedir $h --notty --import $p.pub > e.txt 2>&1; printf 'rnp import %-18s rc=%s %s\n' $p $? "$(tail -1 e.txt | head -c 100)"; done
+  for p in pqc pqc-slh-128f v4 v6; do
+    h=$W/rnp-$p; rm -rf $h; mkdir -p $h; chmod 700 $h
+    $RNPK --homedir $h --notty --import $p.pub > e.txt 2>&1; printf 'rnp import cert %-14s rc=%s %s\n' $p $? "$(grep -v 'Keyring directory' e.txt | tr '\n' ' ' | head -c 110)"
+    $RNPK --homedir $h --notty --import $p.sec > e.txt 2>&1; printf 'rnp import secret %-11s rc=%s %s\n' $p $? "$(grep -v 'Keyring directory' e.txt | tr '\n' ' ' | head -c 110)"
+    $RNP --homedir $h --notty --password '' --decrypt $p.enc --output o.txt --overwrite > e.txt 2>&1; printf 'rnp decrypt ours-%-12s rc=%s %s\n' $p $? "$(grep -v 'Keyring directory' e.txt | tr '\n' ' ' | head -c 110)"
+  done
+fi
+if [ -n "${SQ:-}" ]; then
+  echo "## $($SQ version | head -1)"
+  for p in pqc pqc-slh-128f v4 v6; do
+    h=$W/sq-$p; rm -rf $h; mkdir -p $h
+    $SQ --home $h cert import $p.pub > e.txt 2>&1; printf 'sq import cert %-15s rc=%s %s\n' $p $? "$(grep -v 'Keyring directory' e.txt | tr '\n' ' ' | head -c 110)"
+    $SQ --home $h key import $p.sec > e.txt 2>&1; printf 'sq import secret %-12s rc=%s %s\n' $p $? "$(grep -v 'Keyring directory' e.txt | tr '\n' ' ' | head -c 110)"
+    $SQ --home $h --overwrite decrypt $p.enc --output o.txt > e.txt 2>&1; printf 'sq decrypt ours-%-13s rc=%s %s\n' $p $? "$(grep -v 'Keyring directory' e.txt | tr '\n' ' ' | head -c 110)"
+    $SQ --home $h --overwrite encrypt --for-file $p.pub --without-signature --output t.enc msg.txt > e.txt 2>&1; rc=$?; printf 'sq encrypt-to %-15s rc=%s %s\n' $p $rc "$(grep -v 'Keyring directory' e.txt | tr '\n' ' ' | head -c 110)"
+    [ $rc = 0 ] && { ours decrypt $p.sec < t.enc 2>/dev/null | cmp -s - msg.txt && echo '   ours opens theirs: yes' || echo '   ours opens theirs: NO'; }
+    [ -f $p.sig ] && { $SQ --home $h verify --signer-file $p.pub --signature-file $p.sig msg.txt > e.txt 2>&1; printf 'sq verify ours-%-14s rc=%s %s\n' $p $? "$(grep -v 'Keyring directory' e.txt | tr '\n' ' ' | head -c 110)"; }
+  done
 fi

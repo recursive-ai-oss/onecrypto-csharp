@@ -184,3 +184,23 @@ All post-quantum algorithms run on the library's own ML-KEM, ML-DSA and SLH-DSA,
 - **Signatures.** ML-DSA-65+Ed25519 (30) and ML-DSA-87+Ed448 (31) need both signatures to verify; SLH-DSA-SHAKE-128s, 128f and 256s (32 to 34) are standalone, hedged and pure with an empty context, signing the message digest. All of them are version 6 only and refuse digests under 256 bits (sections 5.3.1 and 6.2.1).
 - **LibrePGP Kyber** (draft-koch-librepgp, GnuPG 2.5): read in full (ky768/Curve25519, ky1024/Curve448, with GnuPG's expanded decapsulation key); written only when a recipient's key is a version 5 Kyber key, never generated.
 - **Verified against**: RFC 9980 appendix A.1 to A.7 (keys, messages and detached signatures), GnuPG 2.5.24 Kyber messages, and our own round trips for every profile. Nothing in this path says preview.
+
+### Default keys and who can read them
+
+A key made with no profile (`Pgp.GenerateKey`, `PgpKeyGenerationOptions.Profile`, `sop generate-key` with the `default` profile) is a version 4 Ed25519 key with a Curve25519 encryption subkey and an added ML-KEM-768 + X25519 encryption subkey (`PgpKeyProfile.Rfc4880Curve25519PqSubkey`, `PgpKeyGenerator.StandardProfile`). Its signatures are classical. `CryptoPolicy.Cnsa2` asks for `Rfc9980PqcHigh` instead, and `PostQuantumMode.Off` for the plain `Rfc4880Curve25519` profile (`PgpKeyGenerator.ProfileFor`). The `classical` sop profile makes the old default.
+
+When a message is written to a certificate that has a post-quantum encryption subkey, that subkey is used and the classical one is not, whatever their creation times; a message is never encrypted to both. `PgpWriteOptions.ClassicalOnlyRecipients` names recipients that get their classical subkey instead. Under `PostQuantumMode.PostQuantumOnly` a recipient without a post-quantum key is refused.
+
+What other tools do with such a key and with a message encrypted to its ML-KEM subkey (each run black-box on our keys; `tools/oracles/pqc-interop.sh`):
+
+| Tool, as it reports itself | Reads the certificate | Opens a message encrypted to the ML-KEM subkey |
+|---|---|---|
+| GnuPG 2.4.8 | yes, the subkey is listed as `unknown_35` (a version 6 certificate is not read) | no |
+| GnuPG 2.5.24 | yes, the subkey is listed as `mlk768` (a version 6 certificate is not imported) | no: "No secret key" after importing the secret key. Its algorithm list names Kyber, which is LibrePGP's own, not RFC 9980's ML-KEM |
+| gosop 1.1.0 (GopenPGP 3.0.0) | yes, the subkey is ignored | no |
+| OpenPGP.js 6.3.2 | yes, the subkey is ignored | no |
+| RNP 0.17.0-3 | **no**: "unknown key algorithm: 35 ... failed to import key(s)"; the whole certificate is refused (a version 6 certificate is refused too) | no |
+| sq 1.5.0 (sequoia-openpgp 2.4.1, RustCrypto backend) | yes | yes; also verifies our ML-DSA-65 + Ed25519 and SLH-DSA-SHAKE-128f signatures and encrypts messages we open |
+| sqop 0.38.0 (nettle build) | has no ML-KEM or ML-DSA | no |
+
+With a certificate that has only the post-quantum primary key of an RFC 9980 profile (`pqc`, `pqc-high`, `pqc-slh-*`), gosop, OpenPGP.js, RNP and both GnuPG versions refuse the certificate. Senders using those tools can still encrypt to a default key's classical subkey; the owner can open such a message with this library.

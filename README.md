@@ -14,6 +14,10 @@ using LoadedItems file = Crypto.Load("server.pfx", _ => password);   // any key 
 
 OneCrypto has not been independently audited.
 
+## Known limitations
+
+- New OpenPGP keys carry an ML-KEM-768 + X25519 encryption subkey next to the Curve25519 one, and messages to such a key use the ML-KEM subkey. GnuPG 2.4.8 and 2.5.24, gosop 1.1.0, OpenPGP.js 6.3.2 and RNP 0.17.0-3 cannot decrypt those messages, and RNP 0.17.0-3 refuses to import the certificate at all. sq 1.5.0 can. Use the `classical` profile, or `PgpWriteOptions.ClassicalOnlyRecipients` when writing, for readers on those tools. Details and versions are in `docs/openpgp.md`.
+
 ## Packages
 
 All packages share one version.
