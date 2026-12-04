@@ -422,3 +422,21 @@ Run with `tools/timing.sh` or directly: `OneCrypto.Timing run ML-KEM-768 --n 100
 | arm64 macOS, Apple silicon, load 4 to 10, .NET 10.0.403 | the same | 3.20 (control 1.61) | all pass |
 
 The compiled form of `Decaps` on x64 was read for conditional jumps: those that remain are length checks and loop counters, and the selection of the shared secret compiles to a negate, or, shift, subtract and and/or masks over all 32 bytes. The other methods of the private-key path were written to the same rules but their compiled forms were not individually read; the timing results are the evidence for them.
+## SLH-DSA signing and key generation (indicative runs)
+
+Targets: `SLH-DSA-SHAKE-128f`, `SLH-DSA-SHA2-128f` and `SLH-DSA-SHA2-192f`, operations `sign-sk-seed`, `sign-sk-prf` and `keygen-sk-seed`, plus `sign-sk-seed-control` (the same call with both classes drawing fresh random seeds). Signing runs through the internal interface on a key assembled in place; message, randomiser, PK.seed and PK.root are fixed.
+SK.seed and SK.prf are measured apart because the hypertree path comes from H_msg over R = PRF_msg(SK.prf, ...): with SK.seed varying and SK.prf fixed the path is the same in both classes. Heavy-class runs, 5,000 signatures per target (100,000 for key generation), `DOTNET_TieredCompilation=0`; they are indicative, not publishable.
+
+| Target | x64 (Ryzen 9 7950X3D, load 9 to 14) | arm64 (Apple M2, load 3 to 4) |
+|---|---|---|
+| SHAKE-128f sign-sk-seed | 1.67 | **9.18, flagged and replicated** (control 1.70) |
+| SHAKE-128f sign-sk-seed-control | 1.38 | 1.70 |
+| SHAKE-128f sign-sk-prf | 1.98 | 2.97 |
+| SHA2-128f sign-sk-seed | 1.82 | 3.62 |
+| SHA2-128f sign-sk-seed-control | not run | 2.13 |
+| SHA2-128f sign-sk-prf | not run | 1.07 |
+| SHA2-192f sign-sk-seed | not run | 1.35 |
+| SHAKE-128f keygen-sk-seed | not run | 1.73 |
+| SHA2-128f keygen-sk-seed | not run | 1.60 |
+
+The arm64 SHAKE-128f sign-sk-seed flag is a 0.03% difference (fixed class 31,193 us, random 31,184 us on a 31 ms call) that held in two halves (6.64 and 6.88) and in a second run; an earlier run of four targets at once on a loaded machine flagged it too, together with two other signing targets that did not repeat when run in pairs. The control passes, so the harness is not inventing it, and the cause is not found. It is not claimed.

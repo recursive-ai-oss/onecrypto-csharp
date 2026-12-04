@@ -183,3 +183,28 @@ Secret-handling code is written without secret-dependent branches, memory indice
 - **Argon2id** uses data-dependent memory access after its first half-pass by design (RFC 9106 §3.4); only Argon2i is data-independent.
 
 This library has not been independently audited.
+
+## Post-quantum signatures: SLH-DSA
+
+SLH-DSA (FIPS 205) is OneCrypto's own implementation on every platform; see [pq.md](pq.md).
+
+| Area | Vectors and checks | Result |
+|---|---|---|
+| Key generation | NIST ACVP `SLH-DSA-keyGen-FIPS205`, 12 sets x 10 | 120 run, 0 failed |
+| Signature generation | ACVP `SLH-DSA-sigGen-FIPS205` and `-tr1`: external pure and pre-hash and internal interfaces, hedged and deterministic, every set, all 12 pre-hash functions | 624 + 624 run, 0 failed (`s` sets in full) |
+| Signature verification | ACVP `SLH-DSA-sigVer-FIPS205` and `-tr1`: modified R, FORS, hypertree, message, too short, too long | 504 + 504 run, 0 failed |
+| OpenSSL 3.5.9 | every set, both directions (their signature verifies with us, ours with them, a key of theirs imported, a key of ours imported); deterministic signatures with a context byte-identical to OpenSSL's | 12 of 12 sets pass (24 tests, 0 failed) |
+| Platform `SlhDsa` (OpenSSL 3.5.9 behind it) | same, both directions | 12 of 12 sets pass |
+| Constant time | dudect-style targets for signing and key generation, [timing.md](timing.md#slh-dsa-signing-and-key-generation-indicative-runs) | x64: the four signing targets run pass (max abs t 1.98); arm64: eight of nine targets pass (max abs t 3.62); one is flagged: SHAKE-128f signing with a varying SK.seed (9.18, control 1.70), no claim for it |
+| Platforms | NativeAOT smoke (zero warnings, round trips for SHAKE-128f and SHA2-128f), browser-wasm smoke under Node 26 (the same round trips) | pass |
+
+The claim, where it stands: no secret-dependent branch, loop bound or array index in SLH-DSA signing and key generation, and no flagged difference on the targets that pass above. It covers OneCrypto's code plus the platform SHA-2 and OneCrypto's Keccak as called; verification takes public data only. It does not cover the platform's SHA-2 beyond what the targets exercise, nor power or electromagnetic channels.
+
+**Speed against BouncyCastle** (indicative, heavy-class run on a loaded x64 machine, in-process quick job; ratio is ours divided by BouncyCastle, below 1 is faster):
+
+| Sets | key generation | signing (hedged) | verification | allocated per signing |
+|---|---|---|---|---|
+| SHAKE 128s, 128f, 192s, 256f | 0.84 to 0.92 | 0.79 to 0.88 | 0.84 to 0.87 | 0.5 to 7 KB (BouncyCastle 0.8 to 45 MB) |
+| SHA2 128s, 128f, 192s, 256f | 1.32 to 1.41 | 1.26 to 1.32 | 1.40 to 1.45 | 0.6 to 7 KB (BouncyCastle 0.8 to 45 MB) |
+
+The SHA2 sets are above the speed bar: the platform's SHA-2 cannot resume from a stored state, so every tweakable hash hashes the padded seed block again (two compressions instead of one for F), which a managed SHA-2 with a stored state avoids. OneCrypto does not write a managed SHA-2 for this.

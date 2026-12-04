@@ -22,6 +22,7 @@ internal static class Targets
         .. CmsTargets.Targets(),
         .. HashSigTargets.Targets(),
         .. MlKemTargets.Targets(),
+        .. SlhDsaTargets.Targets(),
     ];
 }
 

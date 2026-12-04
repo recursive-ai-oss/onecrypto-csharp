@@ -95,6 +95,18 @@ using (var xb4 = RecursiveAI.OneCrypto.Primitives.X448PrivateKey.Generate())
     }
 }
 
+// SLH-DSA (FIPS 205): the SHAKE and the SHA2 instantiation of the fast 128-bit set, key generation, signing, verification and a rejection.
+foreach (var variant in new[] { RecursiveAI.OneCrypto.Primitives.SlhDsaVariant.Shake128f, RecursiveAI.OneCrypto.Primitives.SlhDsaVariant.Sha2128f })
+{
+    using var slh = RecursiveAI.OneCrypto.Primitives.SlhDsaPrivateKey.Generate(variant);
+    byte[] slhSig = new byte[RecursiveAI.OneCrypto.Primitives.SlhDsaScheme.GetSignatureSize(variant)];
+    if (!slh.TrySign("smoke"u8, slhSig, out _, "ctx"u8) || !slh.PublicKey.Verify("smoke"u8, slhSig, "ctx"u8) || slh.PublicKey.Verify("smokf"u8, slhSig, "ctx"u8))
+    {
+        Console.Error.WriteLine("SLH-DSA failed");
+        return 1;
+    }
+}
+
 // Camellia (RFC 3713 Appendix A) and the decrypt-only legacy ciphers (RFC 2144 B.1 for CAST5, the published Twofish known answer).
 using (var cam = new RecursiveAI.OneCrypto.Primitives.Camellia(Convert.FromHexString("0123456789abcdeffedcba9876543210")))
 using (var cast = new RecursiveAI.OneCrypto.Primitives.Cast5(Convert.FromHexString("0123456712345678234567893456789A")))
