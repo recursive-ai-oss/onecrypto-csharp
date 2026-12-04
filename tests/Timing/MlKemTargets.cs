@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using RecursiveAI.OneCrypto.Primitives;
+using RecursiveAI.OneCrypto.Primitives.Internal;
 
 namespace OneCrypto.Timing;
 
@@ -23,12 +24,19 @@ internal static class MlKemTargets
             yield return new DecapsulateKeyTarget(name, "decapsulate-key-valid-ct", set, invalidCiphertext: false, control: false);
             yield return new DecapsulateKeyTarget(name, "decapsulate-key-invalid-ct", set, invalidCiphertext: true, control: false);
 
-            yield return TimingTarget.FromBytes(name, "keygen-seed", MlKemFips203.SeedSize, seed =>
+            // Key generation from a seed: the matrix is sampled from rho, which comes out of the seed and is public (it is in the encapsulation
+            // key), so the time of that stage depends on the seed through rho by design. The secret-dependent stage is timed apart, with the
+            // matrix and rho fixed and the secret sigma varying: sampling s and e, the NTTs, t = A s + e, the encodings.
+            MlKemCore.TryGetParams(set, out MlKemCore.Params p);
+            byte[] rho = RandomNumberGenerator.GetBytes(32);
+            ushort[] matrix = new ushort[p.K * p.K * 256];
+            MlKemCore.GenerateMatrix(matrix, rho, p.K, transposed: false);
+            yield return TimingTarget.FromBytes(name, "keygen-secret-stage-sigma", 32, sigma =>
             {
-                byte[] ek = new byte[MlKemFips203.EncapsulationKeySize(set)];
-                byte[] dk = new byte[MlKemFips203.DecapsulationKeySize(set)];
-                MlKemFips203.TryDeriveKeyPair(set, seed, ek, dk);
-                s_sink += ek[0] + dk[0];
+                byte[] ekPke = new byte[p.EncapsulationKeySize];
+                byte[] dkPke = new byte[p.K * MlKemCore.PolyBytes];
+                MlKemCore.KPkeKeyGenCore(p, rho, sigma, matrix, ekPke, dkPke);
+                s_sink += ekPke[0] + dkPke[0];
             });
 
             // A fixed public encapsulation key; the secret is the message m.
@@ -49,36 +57,70 @@ internal static class MlKemTargets
         yield return new ImplicitRejectionPairTarget(MlKemSet.MlKem1024);
     }
 
-    private sealed class DecapsulateKeyTarget(string primitive, string operation, MlKemSet set, bool invalidCiphertext, bool control) : TimingTarget
+    /// <summary>
+    /// Decapsulation under keys that share one public encapsulation key (so the matrix sampling, which depends only on the public seed rho,
+    /// takes the same time in both classes) and differ in the secret part: the Fixed class has the real secret vector and implicit-rejection
+    /// value, the Random class fresh random ones. The expanded key is imported with the section 7.3 checks, which look only at the public
+    /// part, so the secret half can be anything. With a valid ciphertext the Fixed class takes the accepting path and the Random class the
+    /// rejecting one, so a difference there would also show the implicit-rejection selection; with an invalid ciphertext both reject.
+    /// </summary>
+    private sealed class DecapsulateKeyTarget : TimingTarget
     {
-        private readonly byte[] _fixedSeed = RandomNumberGenerator.GetBytes(MlKemFips203.SeedSize);
-        private readonly byte[] _seed = new byte[MlKemFips203.SeedSize];
-        private readonly byte[] _message = RandomNumberGenerator.GetBytes(MlKemFips203.MessageSize);
-        private readonly byte[] _invalid = RandomNumberGenerator.GetBytes(MlKemFips203.CiphertextSize(set));
-        private readonly byte[] _ct = new byte[MlKemFips203.CiphertextSize(set)];
+        private readonly string _primitive;
+        private readonly string _operation;
+        private readonly MlKemSet _set;
+        private readonly bool _invalid;
+        private readonly bool _control;
+        private readonly int _dkPkeSize;
+        private readonly byte[] _expanded;
+        private readonly byte[] _fixedSecret;
+        private readonly byte[] _secret;
+        private readonly byte[] _dk;
+        private readonly byte[] _ct;
         private readonly byte[] _ss = new byte[MlKemFips203.SharedSecretSize];
         private TimingClass[] _classes = [];
         private MlKemDecapsulationKey? _key;
 
-        public override string Primitive => primitive;
+        public DecapsulateKeyTarget(string primitive, string operation, MlKemSet set, bool invalidCiphertext, bool control)
+        {
+            _primitive = primitive;
+            _operation = operation;
+            _set = set;
+            _invalid = invalidCiphertext;
+            _control = control;
+            using var real = MlKemDecapsulationKey.Generate(set);
+            _expanded = new byte[MlKemFips203.DecapsulationKeySize(set)];
+            real.ExportExpanded(_expanded);
+            _dkPkeSize = (_expanded.Length - 96) / 2;
+            _fixedSecret = [.. _expanded.AsSpan(0, _dkPkeSize), .. _expanded.AsSpan(_expanded.Length - 32, 32)];
+            _secret = new byte[_fixedSecret.Length];
+            _dk = new byte[_expanded.Length];
+            _ct = new byte[MlKemFips203.CiphertextSize(set)];
+            if (invalidCiphertext)
+            {
+                RandomNumberGenerator.Fill(_ct);
+            }
+            else
+            {
+                real.EncapsulationKey.TryEncapsulate(_ct, _ss);
+            }
+        }
 
-        public override string Operation => operation;
+        public override string Primitive => _primitive;
+
+        public override string Operation => _operation;
 
         public override void Prepare(ReadOnlySpan<TimingClass> classes) => _classes = classes.ToArray();
 
         public override void Before(int index)
         {
-            FillKey(_seed, _fixedSeed, _classes[index], control);
+            FillKey(_secret, _fixedSecret, _classes[index], _control);
+            // dk = dkPke || ek || H(ek) || z, with dkPke and z the secret half
+            _secret.AsSpan(0, _dkPkeSize).CopyTo(_dk);
+            _expanded.AsSpan(_dkPkeSize, _expanded.Length - _dkPkeSize - 32).CopyTo(_dk.AsSpan(_dkPkeSize));
+            _secret.AsSpan(_dkPkeSize, 32).CopyTo(_dk.AsSpan(_expanded.Length - 32));
             _key?.Dispose();
-            _key = MlKemDecapsulationKey.FromSeed(set, _seed);
-            if (invalidCiphertext)
-            {
-                _invalid.CopyTo(_ct, 0);
-            }
-            else
-            {
-                _key.EncapsulationKey.TryEncapsulateDerandomized(_message, _ct, _ss);
-            }
+            _key = MlKemDecapsulationKey.FromExpanded(_set, _dk);
         }
 
         public override void Run(int index)

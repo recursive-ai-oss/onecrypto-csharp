@@ -9,7 +9,7 @@ ACVP_SHA256=347a7fae6af9c8141c2cb620ac096dc000ad0bbb7f63d41e4a70dec864d4a302
 CCTV_COMMIT=b88c4b206254ac543df240097e0f1fcc6a664821
 CCTV_SHA256=82d102deed108de721d3fafd64bad7eb78745c5e88090ba86bce168aecd84615
 root=${ONECRYPTO_VECTORS:-$HOME/onecrypto/vectors}
-ACVP_DIRS=${ACVP_DIRS:-"ML-KEM-keyGen-FIPS203 ML-KEM-encapDecap-FIPS203 ML-KEM-encapDecap-FIPS203-tr1"}
+ACVP_DIRS=${ACVP_DIRS-"ML-KEM-keyGen-FIPS203 ML-KEM-encapDecap-FIPS203 ML-KEM-encapDecap-FIPS203-tr1"}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$root/acvp" "$root/CCTV-pq"
@@ -29,7 +29,7 @@ if [ ! -f "$root/CCTV-pq/.commit" ] || [ "$(cat "$root/CCTV-pq/.commit")" != "$C
   echo "$CCTV_COMMIT" > "$root/CCTV-pq/.commit"
 fi
 
-if [ ! -f "$root/acvp/.commit" ] || [ "$(cat "$root/acvp/.commit")" != "$ACVP_COMMIT" ]; then
+if [ -n "$ACVP_DIRS" ] && { [ ! -f "$root/acvp/.commit" ] || [ "$(cat "$root/acvp/.commit")" != "$ACVP_COMMIT" ]; }; then
   fetch "https://codeload.github.com/usnistgov/ACVP-Server/tar.gz/$ACVP_COMMIT" "$ACVP_SHA256" "$tmp/acvp.tgz"
   for d in $ACVP_DIRS; do
     tar -xzf "$tmp/acvp.tgz" -C "$tmp" --wildcards "ACVP-Server-$ACVP_COMMIT/gen-val/json-files/$d/*.json"

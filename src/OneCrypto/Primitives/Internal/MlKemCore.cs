@@ -415,13 +415,23 @@ internal static class MlKemCore
         // published intermediate-value vectors still use; only the tests ask for that.
         Keccak.Hash(Keccak.RateSha3_512, Keccak.SuffixSha3, g, d, appendParameterByte ? kb : default);
         ReadOnlySpan<byte> rho = g[..32];
-        ReadOnlySpan<byte> sigma = g[32..];
+        Span<ushort> matrix = stackalloc ushort[k * k * N];
+        GenerateMatrix(matrix, rho, k, transposed: false); // A[i, j] = SampleNTT(rho || j || i)
+        KPkeKeyGenCore(p, rho, g[32..], matrix, ekPke, dkPke);
+        CryptographicOperations.ZeroMemory(g);
+    }
+
+    /// <summary>
+    /// The secret-dependent part of Algorithm 13: sampling s and e from sigma, the NTTs, t = A s + e and the encodings, given the
+    /// matrix. Split out so that its timing can be measured apart from the matrix sampling, whose duration depends only on the public rho.
+    /// </summary>
+    internal static void KPkeKeyGenCore(in Params p, ReadOnlySpan<byte> rho, ReadOnlySpan<byte> sigma, ReadOnlySpan<ushort> matrix, Span<byte> ekPke, Span<byte> dkPke)
+    {
+        int k = p.K;
         Span<ushort> s = stackalloc ushort[k * N];
         Span<ushort> e = stackalloc ushort[k * N];
         Span<ushort> t = stackalloc ushort[k * N];
         t.Clear(); // accumulators start at zero whatever the stackalloc policy
-        Span<ushort> matrix = stackalloc ushort[k * k * N];
-        GenerateMatrix(matrix, rho, k, transposed: false); // A[i, j] = SampleNTT(rho || j || i)
         Span<byte> prf = stackalloc byte[64 * 3];
         byte ctr = 0;
         for (int i = 0; i < k; i++)
@@ -460,7 +470,6 @@ internal static class MlKemCore
         }
 
         rho.CopyTo(ekPke[(k * PolyBytes)..]);
-        CryptographicOperations.ZeroMemory(g);
         CryptographicOperations.ZeroMemory(prf);
         Wipe(s);
         Wipe(e);
