@@ -121,6 +121,12 @@ if (!OneCrypto.Smoke.LoadSmoke.Run(false))
     return 1;
 }
 
+if (!OneCrypto.Smoke.MlKemSmoke.Run())
+{
+    Console.Error.WriteLine("ML-KEM gave a wrong result");
+    return 1;
+}
+
 if (!OneCrypto.Smoke.FallbackSmoke.Run())
 {
     Console.Error.WriteLine("platform-gap code failed");
