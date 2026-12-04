@@ -6,7 +6,15 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- ML-KEM-512, ML-KEM-768 and ML-KEM-1024 (FIPS 203) in `RecursiveAI.OneCrypto.Primitives`: key generation from a seed or at random, encapsulation, decapsulation with implicit rejection, seed and expanded private keys. Runs on every platform, the browser included, without the platform's ML-KEM.
+- SLH-DSA (FIPS 205), all twelve parameter sets: pure and pre-hash signing and verification, context strings, hedged and deterministic signing.
+- LMS/HSS (RFC 8554) and XMSS/XMSS^MT (RFC 8391) with the NIST SP 800-208 parameter sets: verification, key generation and signing through a signature state store that reserves each one-time key before a signature is released, so a crash can lose leaves but never reuse one.
+- Faster Keccak (SHA-3 and SHAKE): an incremental sponge and a four-way permutation on x64.
 - `onecrypto scan`: inventories the cryptography in files, directories, archives, mail stores, signed PDFs, OpenPGP and OpenSSH material, classifies each asset for post-quantum readiness, writes a CycloneDX 1.6 CBOM and a fix list with the fix verb and command for each finding, and with `--tls` probes endpoints for hybrid post-quantum key exchange. Library entry points: `CryptoInventory.Scan`, `InventoryScanner`, `CbomWriter`, `TlsEndpointProbe`. `Pkcs12File.Outline` reads a PKCS #12 file's outer algorithms without a password. See `docs/scan.md`.
+
+### Known limitations
+
+- SLH-DSA with the SHA2 parameter sets takes about 1.3 to 1.45 times as long as BouncyCastle in our measurements. OneCrypto takes SHA-2 from the platform, whose one-shot hash cannot resume from a stored state, so each internal hash costs two compression calls instead of one. The SHAKE parameter sets are faster than BouncyCastle.
 
 ## [0.4.0-preview.2] - 2026-11-05
 
