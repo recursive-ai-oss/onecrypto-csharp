@@ -208,3 +208,18 @@ The claim, where it stands: no secret-dependent branch, loop bound or array inde
 | SHA2 128s, 128f, 192s, 256f | 1.32 to 1.41 | 1.26 to 1.32 | 1.40 to 1.45 | 0.6 to 7 KB (BouncyCastle 0.8 to 45 MB) |
 
 The SHA2 sets are above the speed bar: the platform's SHA-2 cannot resume from a stored state, so every tweakable hash hashes the padded seed block again (two compressions instead of one for F), which a managed SHA-2 with a stored state avoids. OneCrypto does not write a managed SHA-2 for this.
+
+## Post-quantum in the formats
+
+| Area | Check | Result |
+|---|---|---|
+| Composite ML-KEM | the draft's published vectors (revision 24) for the six implemented pairings: decapsulate the published ciphertext, rederive the public key, re-export the private key | 6 / 6 |
+| ML-KEM PKCS#8 (RFC 9935) | seed, expanded and both forms round-trip; OpenSSL 3.6.2 keys load and our keys load in OpenSSL (public keys agree) for ML-KEM-512/768/1024; a mismatching both form is refused | pass |
+| SLH-DSA | PKCS#8 (RFC 9909 §6) read by OpenSSL; a self-signed certificate made by the library verifies in OpenSSL; a CMS SignedData made by the library verifies in `openssl cms -verify` | pass |
+| HSS/LMS, XMSS, XMSS^MT | certificate and CMS signing and verification through the state store; a corrupted signature is rejected; an exhausted store releases no signature | pass; no external implementation was available for signing |
+| CMS KEMRecipientInfo | ML-KEM-768 and composite ML-KEM-768 with X25519 round-trip through `CmsRecipient.Kem` and `CmsDecryptionKey`; the ML-KEM message in the scan corpus is now written by the library | pass |
+| FIPS mode | SLH-DSA verification and ML-KEM encapsulation go to the platform and the library's own code is not called; without a platform implementation the answer is `AlgorithmNotSupported` | pass under OpenSSL 3.0.13 (platform has none) and 3.5.9 (platform has them) |
+| Policy | presets, advisories, CNSA 2.0 rejections and flags (`PostQuantumPolicyTests`) | pass |
+| Constant time (indicative, x64, one machine under load) | key-interface ML-KEM-768 decryption, valid against near-miss ciphertext, 200,000 measurements: max \|t\| 2.22; composite ML-KEM-768+X25519 decapsulation: max \|t\| 1.37; threshold 4.5 | pass |
+
+Full test projects on a Linux x64 node: OpenSSL 3.0.13, OneCrypto.Tests 1,445 passed / 0 failed / 234 skipped, Keys.Tests 124 / 0 / 60, Pdf.Tests 166 / 0 / 6, Scan.Tests 113 / 0 / 2; OpenSSL 3.5.9, OneCrypto.Tests 1,532 / 0 (after a fix to a test-only counter) / 148, Keys.Tests 125 / 0 / 59, Scan.Tests 114 / 0 / 1. The skips are platform and oracle skips of tests of the platform's own ML-KEM, ML-DSA and SLH-DSA, and of OpenSSL features newer than the installed version. Not yet covered: composite ML-DSA, ML-DSA in the formats, and the RSA-OAEP and Brainpool composite ML-KEM pairings.
