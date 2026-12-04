@@ -35,6 +35,7 @@ internal static class SignatureGlue
             case SignatureKind.Ed448 when spec.Context.IsEmpty:
             case SignatureKind.MlDsa when spec.Context.IsEmpty:
             case SignatureKind.SlhDsa when spec.Context.IsEmpty:
+            case SignatureKind.HashBased:
                 return key.VerifySignature(spec.ToAlgorithmIdentifier(key), data, signature);
             case SignatureKind.Ed448:
                 if (key.KeyAlgorithm != KeyAlgorithm.Ed448)

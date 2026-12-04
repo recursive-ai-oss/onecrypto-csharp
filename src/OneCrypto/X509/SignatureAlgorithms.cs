@@ -214,6 +214,8 @@ internal static class SignatureAlgorithms
                     return Fail(SignatureStatus.AlgorithmNotSupported, "Composite ML-DSA is a preview and is not verified on this platform.", "draft-ietf-lamps-pq-composite-sigs");
                 case var o when o is KnownOids.MlDsa44 or KnownOids.MlDsa65 or KnownOids.MlDsa87:
                     return PostQuantum.VerifyMlDsa(key, alg, data, signature, name);
+                case KnownOids.HssLmsHashSig or KnownOids.XmssHashSig or KnownOids.XmssMtHashSig:
+                    return PostQuantum.VerifyHashBased(key, alg, data, signature, name);
                 case var o when AlgorithmNames.SlhDsaName(o) is not null:
                     return PostQuantum.VerifySlhDsa(key, alg, data, signature, name);
                 default:

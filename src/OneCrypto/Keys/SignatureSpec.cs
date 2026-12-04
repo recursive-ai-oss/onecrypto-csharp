@@ -20,6 +20,8 @@ public enum SignatureKind
     MlDsa = 6,
     /// <summary>SLH-DSA over the message with a context, empty by default (FIPS 205 §10.2, the pure scheme). The parameter set follows the key.</summary>
     SlhDsa = 7,
+    /// <summary>A stateful hash-based signature over the message: HSS/LMS (RFC 8554), XMSS or XMSS^MT (RFC 8391). The scheme follows the key. Every signature uses up a one-time leaf.</summary>
+    HashBased = 8,
 }
 
 /// <summary>How a signature is encoded on the wire.</summary>
@@ -113,6 +115,9 @@ public sealed class SignatureSpec : IEquatable<SignatureSpec>
         return new(SignatureKind.MlDsa, default, EcdsaSignatureFormat.Der, context.ToArray());
     }
 
+    /// <summary>A hash-based signature (HSS/LMS, XMSS, XMSS^MT) over the message. It has no hash or context to choose; the key decides.</summary>
+    public static SignatureSpec HashBased() => new(SignatureKind.HashBased, default, EcdsaSignatureFormat.Der, []);
+
     /// <summary>SLH-DSA (the pure signing of FIPS 205 Algorithm 22) with a context of at most 255 octets; empty is what RFC 9909 uses in X.509.</summary>
     /// <exception cref="ArgumentException">The context is longer than 255 octets.</exception>
     public static SignatureSpec SlhDsa(ReadOnlySpan<byte> context = default)
@@ -143,6 +148,7 @@ public sealed class SignatureSpec : IEquatable<SignatureSpec>
             case KeyAlgorithm.Ed448: return Ed448();
             case KeyAlgorithm.MlDsa: return MlDsa();
             case KeyAlgorithm.SlhDsa: return SlhDsa();
+            case KeyAlgorithm.HssLms or KeyAlgorithm.Xmss or KeyAlgorithm.XmssMt: return HashBased();
             default: throw new ArgumentException($"A {key.Algorithm.Name} key has no signature scheme here.", nameof(key));
         }
     }
@@ -190,6 +196,11 @@ public sealed class SignatureSpec : IEquatable<SignatureSpec>
             case SignatureKind.Ed25519: return AlgorithmIdentifier.Create(KnownOids.Ed25519);
             case SignatureKind.Ed448: return AlgorithmIdentifier.Create(KnownOids.Ed448);
             default:
+                if (Kind == SignatureKind.HashBased && key is not null && key.KeyAlgorithm is KeyAlgorithm.HssLms or KeyAlgorithm.Xmss or KeyAlgorithm.XmssMt)
+                {
+                    return AlgorithmIdentifier.Create(key.Algorithm.Oid);
+                }
+
                 KeyAlgorithm expected = Kind == SignatureKind.SlhDsa ? KeyAlgorithm.SlhDsa : KeyAlgorithm.MlDsa;
                 if (key is null || key.KeyAlgorithm != expected)
                 {
@@ -212,6 +223,7 @@ public sealed class SignatureSpec : IEquatable<SignatureSpec>
             SignatureKind.Ed25519 => key.KeyAlgorithm == KeyAlgorithm.Ed25519,
             SignatureKind.Ed448 => key.KeyAlgorithm == KeyAlgorithm.Ed448,
             SignatureKind.SlhDsa => key.KeyAlgorithm == KeyAlgorithm.SlhDsa,
+            SignatureKind.HashBased => key.KeyAlgorithm is KeyAlgorithm.HssLms or KeyAlgorithm.Xmss or KeyAlgorithm.XmssMt,
             _ => key.KeyAlgorithm == KeyAlgorithm.MlDsa,
         };
     }
@@ -261,6 +273,7 @@ public sealed class SignatureSpec : IEquatable<SignatureSpec>
         SignatureKind.Ed25519 => "Ed25519",
         SignatureKind.Ed448 => "Ed448",
         SignatureKind.SlhDsa => "SLH-DSA",
+        SignatureKind.HashBased => "hash-based signature",
         _ => "ML-DSA",
     };
 
@@ -309,6 +322,7 @@ public sealed class SignatureSpec : IEquatable<SignatureSpec>
             SignatureKind.Ed25519 => Ed25519(),
             SignatureKind.Ed448 => Ed448(ctx),
             SignatureKind.SlhDsa => SlhDsa(ctx),
+            SignatureKind.HashBased => HashBased(),
             _ => MlDsa(ctx),
         };
     }

@@ -34,6 +34,12 @@ public enum KeyAlgorithm
     MlKem,
     /// <summary>A composite ML-DSA key (draft-ietf-lamps-pq-composite-sigs). Preview: recognised but not verified.</summary>
     CompositeMlDsa,
+    /// <summary>HSS/LMS hash-based signatures (RFC 8554, RFC 9708); stateful.</summary>
+    HssLms,
+    /// <summary>XMSS (RFC 8391, RFC 9802); stateful.</summary>
+    Xmss,
+    /// <summary>XMSS^MT (RFC 8391, RFC 9802); stateful.</summary>
+    XmssMt,
 }
 
 /// <summary>How a signature check ended.</summary>
@@ -159,6 +165,9 @@ public sealed class PublicKeyInfo : IEquatable<PublicKeyInfo>
         KnownOids.X448 => KeyAlgorithm.X448,
         KnownOids.MlDsa44 or KnownOids.MlDsa65 or KnownOids.MlDsa87 => KeyAlgorithm.MlDsa,
         KnownOids.MlKem512 or KnownOids.MlKem768 or KnownOids.MlKem1024 => KeyAlgorithm.MlKem,
+        KnownOids.HssLmsHashSig => KeyAlgorithm.HssLms,
+        KnownOids.XmssHashSig => KeyAlgorithm.Xmss,
+        KnownOids.XmssMtHashSig => KeyAlgorithm.XmssMt,
         _ when AlgorithmNames.SlhDsaName(oid) is not null => KeyAlgorithm.SlhDsa,
         _ when SignatureAlgorithms.IsComposite(oid) => KeyAlgorithm.CompositeMlDsa,
         _ => KeyAlgorithm.Unknown,

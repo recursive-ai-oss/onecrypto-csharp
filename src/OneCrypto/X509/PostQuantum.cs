@@ -48,6 +48,26 @@ internal static class PostQuantum
             : new(SignatureStatus.Invalid, name, "The SLH-DSA signature does not verify.", Ref);
     }
 
+    /// <summary>HSS/LMS (RFC 8554, RFC 9708) and XMSS/XMSS^MT (RFC 8391, RFC 9802) verification. The key and the signature are the raw structures of the RFCs.</summary>
+    public static SignatureVerification VerifyHashBased(PublicKeyInfo key, AlgorithmIdentifier alg, ReadOnlySpan<byte> data, ReadOnlySpan<byte> sig, string name)
+    {
+        string reference = alg.Oid == KnownOids.HssLmsHashSig ? "RFC 9708" : "RFC 9802";
+        if (key.Algorithm.Oid != alg.Oid)
+        {
+            return new(SignatureStatus.KeyMismatch, name, $"{name} needs an {name} key; the key is {key.Algorithm.Name}.", reference);
+        }
+
+        bool ok = alg.Oid switch
+        {
+            KnownOids.HssLmsHashSig => Hss.Verify(key.KeyBits.Span, data, sig),
+            KnownOids.XmssHashSig => Xmss.Verify(key.KeyBits.Span, data, sig),
+            _ => XmssMt.Verify(key.KeyBits.Span, data, sig),
+        };
+        return ok
+            ? new(SignatureStatus.Valid, name, string.Empty, reference)
+            : new(SignatureStatus.Invalid, name, $"The {name} signature does not verify.", reference);
+    }
+
     /// <summary>RFC 9909 §3: object identifiers 2.16.840.1.101.3.4.3.20 to .31 in the order of FIPS 205 Table 2.</summary>
     internal static bool TrySlhDsaSet(string oid, out SlhDsaVariant set)
     {

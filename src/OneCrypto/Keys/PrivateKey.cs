@@ -127,6 +127,30 @@ public static class PrivateKey
     }
 
     /// <summary>
+    /// Wraps an HSS/LMS private key (RFC 8554). Every signature uses up a one-time leaf, recorded in the key's state store before the signature is released
+    /// (NIST SP 800-208 §8.2.2), so a signing key must never be copied or restored from a backup.
+    /// </summary>
+    public static ISigningKey FromHss(HssPrivateKey key, bool ownsKey = false)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        return new HashBasedBackend<HssPrivateKey>(key, ownsKey, KnownOids.HssLmsHashSig, key.PublicKey.ToArray(), static (k, m) => k.Sign(m));
+    }
+
+    /// <summary>Wraps an XMSS private key (RFC 8391); see <see cref="FromHss"/> for the state rule.</summary>
+    public static ISigningKey FromXmss(XmssPrivateKey key, bool ownsKey = false)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        return new HashBasedBackend<XmssPrivateKey>(key, ownsKey, KnownOids.XmssHashSig, key.PublicKey.ToArray(), static (k, m) => k.Sign(m));
+    }
+
+    /// <summary>Wraps an XMSS^MT private key (RFC 8391); see <see cref="FromHss"/> for the state rule.</summary>
+    public static ISigningKey FromXmssMt(XmssMtPrivateKey key, bool ownsKey = false)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        return new HashBasedBackend<XmssMtPrivateKey>(key, ownsKey, KnownOids.XmssMtHashSig, key.PublicKey.ToArray(), static (k, m) => k.Sign(m));
+    }
+
+    /// <summary>
     /// Wraps one of the library's ML-KEM decapsulation keys (FIPS 203). This is the default route on every platform.
     /// </summary>
     public static IDecryptionKey FromMlKemDecapsulationKey(MlKemDecapsulationKey key, bool ownsKey = false)
@@ -436,6 +460,38 @@ public static class PrivateKey
         }
 
         public byte[] SignDigest(ReadOnlySpan<byte> digest, SignatureSpec spec) => throw new NotSupportedException("ML-DSA signs the message, not a digest.");
+    }
+
+    private delegate byte[] HashSign<T>(T key, ReadOnlySpan<byte> message);
+
+    private sealed class HashBasedBackend<T> : Backend<T>, ISigningKey
+        where T : class, IDisposable
+    {
+        private readonly HashSign<T> _sign;
+
+        public HashBasedBackend(T key, bool owns, string oid, byte[] publicKey, HashSign<T> sign)
+            : base(key, owns, Ed(oid, publicKey), KeyCapabilities.Sign)
+        {
+            _sign = sign;
+        }
+
+        public SignatureSpec DefaultSpec => SignatureSpec.HashBased();
+
+        public bool Supports(SignatureSpec spec) => spec.Kind == SignatureKind.HashBased;
+
+        public byte[] Sign(ReadOnlySpan<byte> data, SignatureSpec spec)
+        {
+            Live();
+            if (!Supports(spec))
+            {
+                throw NotThis(spec, "hash-based signature");
+            }
+
+            // The key reserves the leaf in its state store before it returns a signature; a store that cannot reserve one throws and nothing is released.
+            return _sign(Key, data);
+        }
+
+        public byte[] SignDigest(ReadOnlySpan<byte> digest, SignatureSpec spec) => throw new NotSupportedException("Hash-based signatures sign the message, not a digest.");
     }
 
     private sealed class SlhDsaBackend : Backend<SlhDsaPrivateKey>, ISigningKey
