@@ -4,7 +4,7 @@
     <OutputType>Exe</OutputType>
     <!-- The command a user types; the package ID stays RecursiveAI.OneCrypto.Cli. -->
     <AssemblyName>onecrypto</AssemblyName>
-    <Description>The onecrypto command-line tool: the Stateless OpenPGP interface (sop), inspection and convenience verbs. Cryptography (not cryptocurrency); unaffiliated with other products named OneCrypto.</Description>
+    <Description>The onecrypto command-line tool: the Stateless OpenPGP interface (sop), a cryptographic inventory scanner that writes a CycloneDX CBOM and a fix list (scan), inspection and convenience verbs. Cryptography (not cryptocurrency); unaffiliated with other products named OneCrypto.</Description>
     <IsAotCompatible>false</IsAotCompatible>
     <IsTrimmable>false</IsTrimmable>
     <IsPackable>true</IsPackable>
@@ -25,6 +25,11 @@
   <ItemGroup>
     <ProjectReference Include="../OneCrypto/OneCrypto.csproj" />
     <ProjectReference Include="../OneCrypto.OpenPgp/OneCrypto.OpenPgp.csproj" />
+    <ProjectReference Include="../OneCrypto.Online/OneCrypto.Online.csproj" />
+    <ProjectReference Include="../OneCrypto.Pdf/OneCrypto.Pdf.csproj" />
+    <!-- The scan command descends into archives and mail stores with the family's readers. -->
+    <PackageReference Include="RecursiveAI.OneArchive" />
+    <PackageReference Include="RecursiveAI.OneMail" />
   </ItemGroup>
 
 </Project>
