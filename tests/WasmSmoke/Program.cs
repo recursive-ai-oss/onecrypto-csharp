@@ -53,6 +53,28 @@ if (TimeStampRequest.Parse(wasmReq.Encoded).Policy != "1.2.3.4.5" || parsedRefus
     return 1;
 }
 
+// Stateful hash-based signatures: key generation, signing and verification with LMS (SHA-256 and SHAKE256) and XMSS^MT, all in managed
+// code, so they run in the browser. Small trees keep the run short.
+using (var lms = RecursiveAI.OneCrypto.Primitives.LmsPrivateKey.Generate(
+           new RecursiveAI.OneCrypto.Primitives.LmsParameters(RecursiveAI.OneCrypto.Primitives.LmsType.Sha256M24H5, RecursiveAI.OneCrypto.Primitives.LmotsType.Sha256N24W1),
+           new RecursiveAI.OneCrypto.Primitives.InMemorySignatureStateStore()))
+using (var lmsShake = RecursiveAI.OneCrypto.Primitives.LmsPrivateKey.Generate(
+           new RecursiveAI.OneCrypto.Primitives.LmsParameters(RecursiveAI.OneCrypto.Primitives.LmsType.Shake256M24H5, RecursiveAI.OneCrypto.Primitives.LmotsType.Shake256N24W2),
+           new RecursiveAI.OneCrypto.Primitives.InMemorySignatureStateStore()))
+using (var xmss = RecursiveAI.OneCrypto.Primitives.XmssMtPrivateKey.Generate(
+           RecursiveAI.OneCrypto.Primitives.XmssMtType.Sha2H20D4N192, new RecursiveAI.OneCrypto.Primitives.InMemorySignatureStateStore()))
+{
+    byte[] a = lms.Sign("smoke"u8), b = lmsShake.Sign("smoke"u8), c = xmss.Sign("smoke"u8);
+    bool ok = RecursiveAI.OneCrypto.Primitives.Lms.Verify(lms.PublicKey, "smoke"u8, a) && !RecursiveAI.OneCrypto.Primitives.Lms.Verify(lms.PublicKey, "smokf"u8, a)
+        && RecursiveAI.OneCrypto.Primitives.Lms.Verify(lmsShake.PublicKey, "smoke"u8, b)
+        && RecursiveAI.OneCrypto.Primitives.XmssMt.Verify(xmss.PublicKey, "smoke"u8, c) && !RecursiveAI.OneCrypto.Primitives.XmssMt.Verify(xmss.PublicKey, "smokf"u8, c);
+    if (!ok)
+    {
+        Console.Error.WriteLine("hash-based signatures failed");
+        return 1;
+    }
+}
+
 // The curves the platform lacks: sign and verify with each, and agree a secret both ways.
 using (var ed = RecursiveAI.OneCrypto.Primitives.Ed25519PrivateKey.Generate())
 using (var ed4 = RecursiveAI.OneCrypto.Primitives.Ed448PrivateKey.Generate())
