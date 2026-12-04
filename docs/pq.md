@@ -1,6 +1,15 @@
-# Post-quantum primitives
+# Post-quantum
 
-OneCrypto carries its own implementations of the NIST post-quantum algorithms, in managed code on top of its own Keccak, so that every platform (Windows, Linux with any OpenSSL, macOS, mobile, the browser) gives the same results and the same tests run everywhere. They never call the platform's ML-KEM, ML-DSA or SLH-DSA; the platform types are used only as comparison oracles in the tests.
+OneCrypto carries its own implementations of the NIST post-quantum algorithms, in managed code on top of its own Keccak, so that every platform (Windows, Linux with any OpenSSL, macOS, mobile, the browser) gives the same results and the same tests run everywhere. The primitives never call the platform's ML-KEM, ML-DSA or SLH-DSA; the platform types are used as comparison oracles in the tests, and by the two routes described next.
+
+## Going post-quantum
+
+- **Default.** Every format and key path uses the library's own implementations on every platform: X.509 (certificates, requests, revocation data), CMS (SignedData, KEMRecipientInfo), PKCS#8, `Crypto.Load` and the key interfaces (`PrivateKey.FromSlhDsa`, `FromMlKemDecapsulationKey`, `FromCompositeMlKem`, `FromHss`, `FromXmss`, `FromXmssMt`).
+- **Presets.** `CryptoPolicy.Standard` keeps classical data readable (a quantum-vulnerable key carries an advisory and changes no verdict) and names hybrid choices for new data: composite ML-DSA-65 with Ed25519 and X25519 with ML-KEM-768 (`NewSignatureSuite`, `NewKemSuite`). `CryptoPolicy.Cnsa2` is post-quantum only: ML-KEM-1024 and ML-DSA-87, SHA-384 or SHA-512 for signatures, LMS and XMSS accepted; classical and composite keys are rejected for new data and flagged when read. See `policy.md`.
+- **Composite ML-KEM** (draft-ietf-lamps-pq-composite-kem, revision 24): ML-KEM-768 with X25519, P-256 or P-384, and ML-KEM-1024 with X448, P-384 or P-521, through `CompositeMlKemPrivateKey` and `CompositeMlKemPublicKey`, X.509 keys, PKCS#8 and `CmsRecipient.Kem`. The RSA-OAEP and Brainpool pairings are not implemented. The draft's published vectors for the implemented pairings all pass (`testdata/pq/composite-kem-24.json`). The shared secret is SHA3-256(mlkemSS || tradSS || tradCT || tradPK || Label); the X25519 pairing equals the construction known as X-Wing.
+- **Hash-based signatures in PKI.** HSS/LMS (RFC 9708) and XMSS/XMSS^MT (RFC 9802) are verified in certificates and CMS; signing goes through `PrivateKey.FromHss`, `FromXmss` and `FromXmssMt`, whose state store reserves a leaf before any signature is released. Never restore such a key from a backup.
+- **FIPS mode.** `CryptoPolicy.FipsMode = true` sends ML-DSA/SLH-DSA signature checks (`PublicKeyInfo.VerifySignature(..., policy, at)`, CMS verification with `SignedDataVerifyOptions.Policy`) and ML-KEM encapsulation (`CmsRecipient.Kem(certificate, identifier, policy)`) to the platform. Where the platform lacks the algorithm the call fails with `AlgorithmNotSupportedException` (or the status `AlgorithmNotSupported` for verification), naming the algorithm and the platform; it never falls back to the library's own code.
+- **Keys in the OS, a TPM or an HSM** use their own backend: `PrivateKey.FromMLKem(MLKem)` and `FromMLDsa(MLDsa)` wrap the platform's key objects, and `.Keys` PKCS#11 keys sign and decrypt in the token.
 
 ## ML-KEM (FIPS 203)
 

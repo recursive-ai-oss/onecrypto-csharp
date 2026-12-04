@@ -32,7 +32,7 @@ public enum KeyAlgorithm
     SlhDsa,
     /// <summary>ML-KEM-512, -768 or -1024 (FIPS 203).</summary>
     MlKem,
-    /// <summary>A composite ML-DSA key (draft-ietf-lamps-pq-composite-sigs). Preview: recognised but not verified.</summary>
+    /// <summary>A composite ML-DSA key (draft-ietf-lamps-pq-composite-sigs). Recognised; signatures are not verified yet.</summary>
     CompositeMlDsa,
     /// <summary>HSS/LMS hash-based signatures (RFC 8554, RFC 9708); stateful.</summary>
     HssLms,

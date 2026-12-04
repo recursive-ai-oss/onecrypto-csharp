@@ -69,4 +69,4 @@ Why 300,000 is enough for a key file at rest: NIST SP 800-132 §5.2 and RFC 8018
 
 ## Preview parts
 
-ML-DSA and ML-KEM private keys go through the platform's PKCS#8 calls, which the platform marks experimental. They are confined to one file (`PqKeys.cs`) behind one suppression, and the methods say so. SLH-DSA private keys are not handled.
+ML-KEM private keys (RFC 9935) are read and written on the library's own implementation in all three forms (`PqKeyForm.Seed`, `Expanded`, `Both`; a both-form key whose seed does not expand to the stated key is refused), through `PrivateKeyInfo.ToMlKemDecapsulationKey` and `FromMlKemDecapsulationKey`. SLH-DSA private keys (RFC 9909 §6) are the raw FIPS 205 private key (`ToSlhDsaPrivateKey`, `FromSlhDsaPrivateKey`). Composite ML-KEM private keys are the ML-KEM seed followed by the traditional private key (`ToCompositeMlKemPrivateKey`). ML-DSA private keys use the platform's PKCS#8 calls until the library's own ML-DSA is wired in; `ToMLDsa` and `ToMLKem` return the platform's objects for FIPS mode and for handing keys to the platform. All platform calls sit in one file (`Internal/PlatformPostQuantum.cs`).

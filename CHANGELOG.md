@@ -6,7 +6,13 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- ML-KEM private keys in all three PKCS#8 forms, SLH-DSA signing and keys, HSS/LMS and XMSS/XMSS^MT verification and signing in certificates and CMS, and composite ML-KEM (X25519, X448, ECDH) for CMS KEMRecipientInfo, all on the library's own implementations. New API: `PrivateKeyInfo.ToMlKemDecapsulationKey`/`FromMlKemDecapsulationKey`, `ToSlhDsaPrivateKey`/`FromSlhDsaPrivateKey`, `ToCompositeMlKemPrivateKey`/`FromCompositeMlKemPrivateKey`, `PqKeyForm`, `PrivateKey.FromSlhDsa`/`FromHss`/`FromXmss`/`FromXmssMt`/`FromCompositeMlKem`/`FromMlKemDecapsulationKey`, `CmsDecryptionKey.FromMlKemDecapsulationKey`/`FromCompositeMlKem`, `CmsRecipient.Kem(certificate, identifier, policy)`, `SignatureSpec.SlhDsa`/`HashBased`, `KeyAlgorithm.HssLms`/`Xmss`/`XmssMt`/`CompositeMlKem`, `CompositeMlKem*` types.
 - `onecrypto scan`: inventories the cryptography in files, directories, archives, mail stores, signed PDFs, OpenPGP and OpenSSH material, classifies each asset for post-quantum readiness, writes a CycloneDX 1.6 CBOM and a fix list with the fix verb and command for each finding, and with `--tls` probes endpoints for hybrid post-quantum key exchange. Library entry points: `CryptoInventory.Scan`, `InventoryScanner`, `CbomWriter`, `TlsEndpointProbe`. `Pkcs12File.Outline` reads a PKCS #12 file's outer algorithms without a password. See `docs/scan.md`.
+
+### Changed
+
+- Post-quantum algorithms run on the library's own implementations on every platform, in X.509, CMS, PKCS#8, `Crypto.Load` and the key interfaces; the platform's ML-KEM, ML-DSA and SLH-DSA are used only in FIPS mode (`CryptoPolicy.FipsMode`) and for keys the operating system, a TPM or an HSM holds. Nothing post-quantum is marked preview.
+- `CryptoPolicy` gains `PostQuantum`, `FlagQuantumVulnerable`, `FipsMode`, `NewSignatureSuite`, `NewKemSuite`, the `Cnsa2` preset, `Classify` and `AsClassifier`. Quantum-vulnerable keys carry an advisory (`PolicyDecision.Advisory`, `PolicyReport.Advisories`) and verdicts do not change, except under `Cnsa2`. The scan classifies through `CryptoPolicy.Standard` by default.
 
 ## [0.4.0-preview.2] - 2026-11-05
 

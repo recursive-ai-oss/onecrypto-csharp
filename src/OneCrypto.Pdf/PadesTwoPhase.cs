@@ -132,7 +132,7 @@ public sealed class PadesPendingSignature
 /// <see cref="PadesAugmenter"/>. Because core builds the SignerInfo, Ed25519, Ed448 and ML-DSA keys work as well as RSA and ECDSA.
 /// </summary>
 /// <remarks>
-/// <para><b>Readers.</b> ISO/TS 32002 puts Ed25519 and Ed448 in PDF 2.0; ML-DSA in PDF is not standardised yet and is preview here. Readers that
+/// <para><b>Readers.</b> ISO/TS 32002 puts Ed25519 and Ed448 in PDF 2.0; ML-DSA in PDF is not standardised yet, so readers may not accept it. Readers that
 /// predate those schemes report such a signature as unverifiable, whatever the bytes say: check the readers you target. OnePDF's own verifier
 /// reports them as not checked; <see cref="PadesVerifier"/> verifies them and its report is the verdict for those signatures.</para>
 /// </remarks>

@@ -211,7 +211,7 @@ internal static class SignatureAlgorithms
                         _ => Fail(SignatureStatus.AlgorithmNotSupported, $"{name} is not available in this build on {RuntimeInformation.OSDescription}.", "RFC 8410"),
                     };
                 case var o when IsComposite(o):
-                    return Fail(SignatureStatus.AlgorithmNotSupported, "Composite ML-DSA is a preview and is not verified on this platform.", "draft-ietf-lamps-pq-composite-sigs");
+                    return Fail(SignatureStatus.AlgorithmNotSupported, "Composite ML-DSA signatures are not verified in this build.", "draft-ietf-lamps-pq-composite-sigs");
                 case var o when o is KnownOids.MlDsa44 or KnownOids.MlDsa65 or KnownOids.MlDsa87:
                     return PostQuantum.VerifyMlDsa(key, alg, data, signature, name, platformPq);
                 case KnownOids.HssLmsHashSig or KnownOids.XmssHashSig or KnownOids.XmssMtHashSig:
