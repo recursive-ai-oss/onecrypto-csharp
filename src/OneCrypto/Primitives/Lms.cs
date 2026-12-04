@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using RecursiveAI.OneCrypto.Internal;
 
@@ -287,6 +288,7 @@ internal static class Lmots
     }
 
     // Applies the chain function for steps from (inclusive) up to to (exclusive) to the value in buf[StepPrefix..] (RFC 8554 section 4.2).
+    [MethodImpl(MethodImplOptions.NoInlining)] // kept separate so the compiled code can be inspected for secret-dependent branches
     private static void Chain(in LmotsSet s, Span<byte> buf, int from, int to)
     {
         Span<byte> t = stackalloc byte[32]; // fixed small buffer
@@ -300,6 +302,7 @@ internal static class Lmots
     }
 
     // x[i] = H(I || u32str(q) || u16str(i) || u8str(0xff) || SEED)   (RFC 8554 appendix A)
+    [MethodImpl(MethodImplOptions.NoInlining)] // kept separate so the compiled code can be inspected for secret-dependent branches
     private static void PrivateElement(in LmotsSet s, ReadOnlySpan<byte> id, uint q, int i, ReadOnlySpan<byte> seed, Span<byte> buf)
     {
         Span<byte> input = stackalloc byte[23 + MaxN]; // fixed small buffer

@@ -201,4 +201,34 @@ public class HashBasedSignatureTests
         Assert.Equal(before, key.RemainingSignatures);
         _ = BinaryPrimitives.ReadUInt32BigEndian(key.Sign(Message));
     }
+
+    [Fact]
+    public void RandomlyDamagedInputNeverThrows()
+    {
+        using HssPrivateKey hss = HssPrivateKey.Generate([new(LmsType.Sha256M24H5, LmotsType.Sha256N24W1), new(LmsType.Sha256M24H5, LmotsType.Sha256N24W1)], new InMemorySignatureStateStore());
+        using XmssMtPrivateKey mt = XmssMtPrivateKey.Generate(XmssMtType.Sha2H20D4N192, new InMemorySignatureStateStore());
+        byte[] hssSig = hss.Sign(Message);
+        byte[] mtSig = mt.Sign(Message);
+        var rng = new Random(57);
+        int rounds = int.TryParse(Environment.GetEnvironmentVariable("ONECRYPTO_MUTATION_ROUNDS"), out int r) ? r : 3000;
+        for (int round = 0; round < rounds; round++)
+        {
+            byte[] a = (byte[])hssSig.Clone();
+            byte[] b = (byte[])mtSig.Clone();
+            for (int k = rng.Next(1, 4); k > 0; k--)
+            {
+                a[rng.Next(a.Length)] = (byte)rng.Next(256);
+                b[rng.Next(b.Length)] = (byte)rng.Next(256);
+            }
+
+            byte[] pub = hss.PublicKey.ToArray();
+            pub[rng.Next(pub.Length)] ^= (byte)(1 << rng.Next(8));
+            _ = Hss.Verify(pub, Message, a);
+            _ = Hss.Verify(pub.AsSpan(0, rng.Next(pub.Length)), Message, a);
+            int cut = rng.Next(a.Length);
+            Assert.False(Hss.Verify(hss.PublicKey, Message, a.AsSpan(0, round % 2 == 0 ? a.Length : cut)) && round % 2 == 1);
+            _ = Lms.Verify(hss.PublicKey[4..], Message, a);
+            _ = XmssMt.Verify(mt.PublicKey, Message, b.AsSpan(0, round % 2 == 0 ? b.Length : rng.Next(b.Length)));
+        }
+    }
 }

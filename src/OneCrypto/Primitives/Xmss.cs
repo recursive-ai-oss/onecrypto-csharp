@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using RecursiveAI.OneCrypto.Internal;
 
@@ -223,6 +224,7 @@ internal static class Wots
     }
 
     // Iterates F `steps` times from position `start` on x (RFC 8391 algorithm 2): the key and bitmask of each step come from the address.
+    [MethodImpl(MethodImplOptions.NoInlining)] // kept separate so the compiled code can be inspected for secret-dependent branches
     public static void Chain(in XmssSet s, Span<byte> x, int start, int steps, ReadOnlySpan<byte> seed, Span<uint> adrs)
     {
         int n = s.N;
@@ -248,6 +250,7 @@ internal static class Wots
     }
 
     // sk[i] = PRFkeygen(S_XMSS, SEED || ADRS) (SP 800-208 section 7.2.1, algorithm 10').
+    [MethodImpl(MethodImplOptions.NoInlining)] // kept separate so the compiled code can be inspected for secret-dependent branches
     private static void PrivateElement(in XmssSet s, ReadOnlySpan<byte> secretSeed, ReadOnlySpan<byte> seed, Span<uint> adrs, int chain, Span<byte> destination)
     {
         Span<byte> m = stackalloc byte[XmssSet.MaxN + 32]; // fixed small buffer
