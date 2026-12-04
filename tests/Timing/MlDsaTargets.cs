@@ -130,12 +130,18 @@ internal static class MlDsaTargets
             _p = MlDsaScheme.Parameters(set);
             _control = control;
             byte[] publicKey = new byte[_p.PublicKeySize];
+            // rho is public, and the matrix expansion from it rejects samples at data-dependent places. Every key gets the same rho, so that
+            // the two classes run the same expansion and only the secret parts of the key (K, s1, s2, t0) differ. The keys are then no longer
+            // consistent with their public keys, which one attempt does not check.
+            byte[] rho = RandomNumberGenerator.GetBytes(32);
             _fixed = new byte[_p.SecretKeySize];
             MlDsaCore.KeyGen(_p, RandomNumberGenerator.GetBytes(32), publicKey, _fixed);
+            rho.CopyTo(_fixed, 0);
             for (int i = 0; i < PoolSize; i++)
             {
                 _pool[i] = new byte[_p.SecretKeySize];
                 MlDsaCore.KeyGen(_p, RandomNumberGenerator.GetBytes(32), publicKey, _pool[i]);
+                rho.CopyTo(_pool[i], 0);
             }
         }
 
