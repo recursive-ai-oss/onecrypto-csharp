@@ -344,11 +344,12 @@ public sealed partial record CryptoPolicy
         int bits = key.KeySizeBits;
         string name = bits > 0 ? $"{key.Algorithm.Name} {bits}-bit" : key.Algorithm.Name;
         bool isNew = use is CryptoUse.Sign or CryptoUse.Encrypt;
-        if (CheckQuantumKey(key, name, use) is { } pq)
-        {
-            return pq;
-        }
+        PolicyDecision classical = CheckClassicalRules(key, name, use, at, isNew, bits);
+        return classical.Verdict == PolicyVerdict.Accepted && CheckQuantumKey(key, name, use) is { } pq ? pq : classical;
+    }
 
+    private PolicyDecision CheckClassicalRules(PublicKeyInfo key, string name, CryptoUse use, DateTimeOffset at, bool isNew, int bits)
+    {
         switch (key.KeyAlgorithm)
         {
             case KeyAlgorithm.Rsa or KeyAlgorithm.RsaPss or KeyAlgorithm.RsaOaep:
