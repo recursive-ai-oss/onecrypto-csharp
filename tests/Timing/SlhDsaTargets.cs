@@ -30,9 +30,13 @@ internal static class SlhDsaTargets
 
             // SK.seed is the secret; SK.prf, PK.seed, PK.root, message and randomiser are fixed. The control runs the same call with both
             // classes drawing fresh random seeds, so whatever it shows is the machine, not the secret.
-            foreach (bool control in new[] { false, true })
+            // The pair variant gives each class its own fixed seed, so neither class repeats data the other does not: a difference that
+            // shows against random seeds but not between two fixed seeds comes from repeating identical data, not from the secret.
+            foreach (string kind in new[] { "", "control", "pair" })
             {
-                yield return TimingTarget.FromBytes(name, control ? "sign-sk-seed-control" : "sign-sk-seed", n, seed =>
+                bool control = kind == "control";
+                bool pair = kind == "pair";
+                yield return TimingTarget.FromBytes(name, kind.Length == 0 ? "sign-sk-seed" : "sign-sk-seed-" + kind, n, seed =>
                 {
                     Span<byte> sk = stackalloc byte[4 * SlhParams.MaxN];
                     sk = sk[..(4 * n)];
@@ -42,7 +46,7 @@ internal static class SlhDsaTargets
                     pkRoot.CopyTo(sk[(3 * n)..]);
                     SlhDsaScheme.TrySignInternal(set, sk, message, rand, sigBuffer, out int w);
                     s_sink += sigBuffer[0] + w;
-                }, control: control);
+                }, control: control, pair: pair);
             }
 
             yield return TimingTarget.FromBytes(name, "sign-sk-prf", n, prf =>

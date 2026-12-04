@@ -8,8 +8,8 @@ namespace RecursiveAI.OneCrypto.Primitives;
 /// <summary>The twelve SLH-DSA parameter sets of FIPS 205 (section 11, Table 2).</summary>
 /// <remarks>
 /// "s" sets give the smallest signatures and the slowest signing; "f" sets sign faster with larger signatures. The number is the
-/// security category's strength in bits (128, 192, 256). SHA2 sets use SHA-256 and SHA-512 (section 11), SHAKE sets use SHAKE256
-/// (section 10). The type says "variant" rather than "parameter set" so it does not clash with the parameter-set types of other
+/// security category's strength in bits (128, 192, 256). SHA2 sets use SHA-256 and SHA-512 (section 11.2), SHAKE sets use SHAKE256
+/// (section 11.1). The type says "variant" rather than "parameter set" so it does not clash with the parameter-set types of other
 /// libraries SLH-DSA APIs when both namespaces are imported.
 /// </remarks>
 public enum SlhDsaVariant
@@ -97,7 +97,7 @@ public enum SlhDsaPreHash
 /// <see cref="SlhDsaPublicKey"/> wrap them.
 /// </summary>
 /// <remarks>
-/// <para>Key forms: the private key is SK.seed || SK.prf || PK.seed || PK.root (4n bytes, FIPS 205 Table 2's private key); key
+/// <para>Key forms: the private key is SK.seed || SK.prf || PK.seed || PK.root (4n bytes, FIPS 205 Figure 15); key
 /// generation takes the three seeds SK.seed || SK.prf || PK.seed (3n bytes) and computes PK.root; the public key is
 /// PK.seed || PK.root (2n bytes).</para>
 /// <para>Signing is hedged by default (fresh randomness from <see cref="RandomNumberGenerator"/> in every signature, section

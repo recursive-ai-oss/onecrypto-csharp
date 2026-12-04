@@ -9,7 +9,7 @@ namespace RecursiveAI.OneCrypto.Primitives.Internal;
 /// </summary>
 internal static class SlhCore
 {
-    // ---- section 2.4 / base_2^b -------------------------------------------------------------------------
+    // ---- base_2^b (section 4.4, Algorithm 4) -------------------------------------------------------------------------
 
     /// <summary>cuts the bytes of <paramref name="x"/> into <paramref name="output"/>.Length digits of b bits, high bits first.</summary>
     internal static void Base2b(ReadOnlySpan<byte> x, int b, Span<uint> output)
@@ -56,7 +56,7 @@ internal static class SlhCore
             csum += 15 - d;
         }
 
-        // Section 5 checksum: shift left by (8 - (len2 * lg w) % 8) % 8 = 4 so the three checksum digits fill two bytes.
+        // Algorithm 7 (section 5.2) checksum: shift left by (8 - (len2 * lg w) % 8) % 8 = 4 so the three checksum digits fill two bytes.
         csum <<= 4;
         digits[len1] = (csum >> 12) & 15;
         digits[len1 + 1] = (csum >> 8) & 15;

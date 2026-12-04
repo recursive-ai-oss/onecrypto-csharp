@@ -20,6 +20,21 @@ internal static class FallbackTargets
         yield return TimingTarget.FromBytes("Keccak", "shake128-secret-32B-out-300B", 32, m => Shake(Keccak.RateShake128, 300, m));
         yield return TimingTarget.FromBytes("Keccak", "shake256-secret-57B-out-114B", 57, m => Shake(Keccak.RateShake256, 114, m));
 
+        // A/A controls and a long absorb (several permutations of secret input) for the sponge, and the four-way permutation on secret
+        // states, which is what the vector paths (AVX2, and two-way on arm64) run.
+        yield return TimingTarget.FromBytes("Keccak", "control-shake128-secret-32B-out-300B", 32, m => Shake(Keccak.RateShake128, 300, m), control: true);
+        yield return TimingTarget.FromBytes("Keccak", "shake256-secret-1000B-out-32B", 1000, m => Shake(Keccak.RateShake256, 32, m));
+        yield return TimingTarget.FromBytes("Keccak", "control-shake256-secret-1000B-out-32B", 1000, m => Shake(Keccak.RateShake256, 32, m), control: true);
+        // Many short SHAKE256 calls that each take the secret (as SLH-DSA-SHAKE does with SK.seed: PK.seed || ADRS || SK.seed, n-byte
+        // output), summed into one measurement so a tiny per-call difference adds up the way it does in a signature.
+        foreach (bool control in new[] { false, true })
+        {
+            yield return TimingTarget.FromBytes("Keccak", (control ? "control-" : "") + "shake256-prf-secret-16B-x500", 16, m => PrfCalls(m, 500), control: control);
+        }
+
+        yield return TimingTarget.FromBytes("Keccak4", "permute-secret-state", 800, m => Permute4(m));
+        yield return TimingTarget.FromBytes("Keccak4", "control-permute-secret-state", 800, m => Permute4(m), control: true);
+
         byte[] nonce = RandomNumberGenerator.GetBytes(12);
         byte[] aad = RandomNumberGenerator.GetBytes(13);
         byte[] fixedKey = RandomNumberGenerator.GetBytes(32);
@@ -55,6 +70,36 @@ internal static class FallbackTargets
         yield return new KeyTarget("control-encrypt-key-1000B", true, key => Seal(key, nonce, message, aad));
         yield return new KeyTarget("control-encrypt-key-17B", true, key => Seal(key, nonce, message.AsSpan(0, 17), aad));
         yield return new KeyTarget("control-decrypt-wrong-tag-key-100B", true, key => Open(key, nonce, message.AsSpan(0, 100), aad));
+    }
+
+    private static void PrfCalls(byte[] secret, int calls)
+    {
+        Span<byte> input = stackalloc byte[16 + 32 + 16];
+        Span<byte> output = stackalloc byte[16];
+        input.Clear();
+        secret.CopyTo(input[48..]);
+        for (int i = 0; i < calls; i++)
+        {
+            input[16 + 31] = (byte)i;
+            input[16 + 30] = (byte)(i >> 8);
+            Keccak.Hash(Keccak.RateShake256, Keccak.SuffixShake, output, input);
+            s_sink += output[0];
+        }
+
+        input.Clear();
+    }
+
+    private static void Permute4(byte[] secret)
+    {
+        Span<ulong> state = stackalloc ulong[100];
+        for (int i = 0; i < 100; i++)
+        {
+            state[i] = System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(secret.AsSpan(8 * i));
+        }
+
+        Keccak4.Permute(state);
+        s_sink += (int)state[0];
+        state.Clear();
     }
 
     /// <summary>The key is the secret: one key buffer, refilled in the untimed hook by the same branch-free code in both classes.</summary>
