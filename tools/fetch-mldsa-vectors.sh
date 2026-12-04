@@ -16,7 +16,7 @@ mkdir -p "$root/acvp" "$root/CCTV-pq"
 
 fetch() { # url sha256 file
   curl -fsSL -o "$3" "$1"
-  actual=$(sha256sum "$3" | cut -d' ' -f1)
+  actual=$( (sha256sum "$3" 2>/dev/null || shasum -a 256 "$3") | cut -d' ' -f1)
   if [ "$actual" != "$2" ]; then echo "checksum mismatch for $1: $actual" >&2; exit 1; fi
 }
 
@@ -34,7 +34,7 @@ for d in $dirs; do [ -f "$root/acvp/$d/prompt.json" ] || need=1; done
 if [ "$need" = 1 ]; then
   fetch "https://codeload.github.com/usnistgov/ACVP-Server/tar.gz/$ACVP_COMMIT" "$ACVP_SHA256" "$tmp/acvp.tgz"
   for d in $dirs; do
-    tar -xzf "$tmp/acvp.tgz" -C "$tmp" --wildcards "ACVP-Server-$ACVP_COMMIT/gen-val/json-files/$d/*.json"
+    tar -xzf "$tmp/acvp.tgz" -C "$tmp" "ACVP-Server-$ACVP_COMMIT/gen-val/json-files/$d"
     rm -rf "$root/acvp/$d"
     cp -r "$tmp/ACVP-Server-$ACVP_COMMIT/gen-val/json-files/$d" "$root/acvp/$d"
   done
