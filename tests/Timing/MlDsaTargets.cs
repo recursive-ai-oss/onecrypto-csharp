@@ -120,7 +120,7 @@ internal static class MlDsaTargets
         private readonly bool _control;
         private readonly byte[] _fixed;
         private readonly byte[][] _pool = new byte[PoolSize][];
-        private readonly byte[] _mu = RandomNumberGenerator.GetBytes(64);
+        private byte[][] _mus = [];
         private readonly byte[] _rnd = RandomNumberGenerator.GetBytes(32);
         private byte[][] _inputs = [];
 
@@ -152,10 +152,15 @@ internal static class MlDsaTargets
                 {
                     _inputs[i] = new byte[_p.SecretKeySize];
                 }
+
+                _mus = new byte[classes.Length][];
             }
 
             for (int i = 0; i < classes.Length; i++)
             {
+                // A fresh message representative per call, in both classes. With one fixed mu and a fixed key the whole attempt would repeat
+                // exactly, so the branch predictor would learn the one data-dependent loop in it (SampleInBall) for the fixed class only.
+                _mus[i] = RandomNumberGenerator.GetBytes(64);
                 byte[] other = _pool[RandomNumberGenerator.GetInt32(PoolSize)];
                 FillPair(_inputs[i], _control ? other : _fixed, other, classes[i]);
             }
@@ -164,7 +169,7 @@ internal static class MlDsaTargets
         public override void Run(int index)
         {
             // One attempt: decoding the key, moving it to the NTT domain, the mask, w, c, z, the r0 check, c t0 and the hint.
-            s_sink += MlDsaCore.Sign(_p, _inputs[index], _mu, _rnd, default, firstAttempt: 0, probe: true) ? 1 : 0;
+            s_sink += MlDsaCore.Sign(_p, _inputs[index], _mus[index], _rnd, default, firstAttempt: 0, probe: true) ? 1 : 0;
         }
     }
 }
