@@ -5,19 +5,20 @@ using RecursiveAI.OneCrypto.Primitives.Internal;
 namespace OneCrypto.Timing;
 
 /// <summary>
-/// Timing targets for ML-DSA. The secret is the key seed (key generation) or the expanded signing key (one signing attempt); the
-/// message representative, randomness and attempt counter are public and fixed.
+/// Timing targets for ML-DSA. The secret is the pair of sampled vectors s1 and s2 (key generation) or the expanded signing key (one
+/// signing attempt); rho, the message representative, randomness and attempt counter are public and fixed.
 /// </summary>
 /// <remarks>
-/// Two things in ML-DSA take a data-dependent amount of work by design, and the targets hold both equal between the two classes so that
-/// what they measure is the arithmetic, not those two counts:
+/// Two things in ML-DSA take a data-dependent amount of work by design, and the targets are built so that neither is in what they time:
 /// <list type="bullet">
-/// <item>Sampling s1 and s2 from the seed reads more or fewer half-bytes depending on the seed (rejection sampling, FIPS 204
-/// Algorithm 31). The random class draws seeds that read exactly as many as the fixed seed does.</item>
+/// <item>Sampling s1 and s2 from the seed (rejection sampling, FIPS 204 Algorithm 31) branches on half-bytes of the hash stream. A fixed seed
+/// repeats the same branch pattern every call and the predictor learns it, so a fixed-versus-random test of the whole derivation measures
+/// the predictor and not a difference in the arithmetic (a first run showed |t| above 80 for that reason even with seeds chosen to read the
+/// same number of half-bytes). The key generation target therefore starts from sampled vectors.</item>
 /// <item>Signing repeats attempts until one passes its checks (Fiat-Shamir with aborts). The target runs exactly one attempt; every attempt
 /// computes all of its checks whatever their outcome, so its work does not depend on whether it will be accepted.</item>
 /// </list>
-/// Not measured, and not claimed: the number of attempts of a whole signing call, and the number of half-bytes read by key generation.
+/// Not measured, and not claimed: the sampling of s1 and s2 from the seed and the number of attempts of a whole signing call.
 /// </remarks>
 internal static class MlDsaTargets
 {
@@ -39,65 +40,74 @@ internal static class MlDsaTargets
 
     private static string Name(MlDsaParameterSet set) => MlDsaScheme.Parameters(set).Name;
 
+    // Key generation from sampled secrets: t = A s1 + s2, Power2Round and the encodings. The secret is the coefficient vectors s1 and s2;
+    // the rejection sampling that produces them from the seed is not part of this target (see the remarks above).
     private sealed class KeyGenTarget : TimingTarget
     {
-        private const int PoolSize = 512;
         private readonly MlDsaParameterSet _set;
+        private readonly MlDsaParameters _p;
         private readonly bool _control;
-        private readonly byte[] _fixed;
-        private readonly byte[][] _pool = new byte[PoolSize][];
+        private readonly int[] _fixed;
+        private readonly int[] _other;
+        private readonly byte[] _rho = RandomNumberGenerator.GetBytes(32);
+        private readonly byte[] _key = RandomNumberGenerator.GetBytes(32);
         private readonly byte[] _publicKey;
         private readonly byte[] _secretKey;
-        private byte[][] _inputs = [];
+        private int[][] _inputs = [];
 
         public KeyGenTarget(MlDsaParameterSet set, bool control)
         {
             _set = set;
+            _p = MlDsaScheme.Parameters(set);
             _control = control;
-            MlDsaParameters p = MlDsaScheme.Parameters(set);
-            _publicKey = new byte[p.PublicKeySize];
-            _secretKey = new byte[p.SecretKeySize];
-            _fixed = RandomNumberGenerator.GetBytes(32);
-            int cost = MlDsaCore.SamplingCost(p, _fixed);
-            for (int i = 0; i < PoolSize; i++)
-            {
-                byte[] seed;
-                do
-                {
-                    seed = RandomNumberGenerator.GetBytes(32);
-                }
-                while (MlDsaCore.SamplingCost(p, seed) != cost);
+            _publicKey = new byte[_p.PublicKeySize];
+            _secretKey = new byte[_p.SecretKeySize];
+            _fixed = RandomSecrets(_p);
+            _other = RandomSecrets(_p);
+        }
 
-                _pool[i] = seed;
+        private static int[] RandomSecrets(MlDsaParameters p)
+        {
+            int[] v = new int[(p.K + p.L) * MlDsaParameters.N];
+            for (int i = 0; i < v.Length; i++)
+            {
+                v[i] = RandomNumberGenerator.GetInt32((2 * p.Eta) + 1) - p.Eta;
             }
+
+            return v;
         }
 
         public override string Primitive => Name(_set);
 
-        public override string Operation => _control ? "keygen-seed-control" : "keygen-seed";
+        public override string Operation => _control ? "keygen-from-secrets-control" : "keygen-from-secrets";
 
         public override void Prepare(ReadOnlySpan<TimingClass> classes)
         {
             if (_inputs.Length < classes.Length)
             {
-                _inputs = new byte[classes.Length][];
+                _inputs = new int[classes.Length][];
                 for (int i = 0; i < _inputs.Length; i++)
                 {
-                    _inputs[i] = new byte[32];
+                    _inputs[i] = new int[_fixed.Length];
                 }
             }
 
             for (int i = 0; i < classes.Length; i++)
             {
-                byte[] other = _pool[RandomNumberGenerator.GetInt32(PoolSize)];
-                // The control makes both classes the random one.
-                FillPair(_inputs[i], _control ? other : _fixed, other, classes[i]);
+                int[] random = RandomSecrets(_p);
+                int mask = (int)classes[i] - 1; // Fixed (0) -> all ones, Random (1) -> zero; the control keeps both classes random
+                mask &= _control ? 0 : -1;
+                for (int n = 0; n < random.Length; n++)
+                {
+                    _inputs[i][n] = (_fixed[n] & mask) | (random[n] & ~mask);
+                }
             }
         }
 
         public override void Run(int index)
         {
-            MlDsaScheme.DeriveKeyPair(_set, _inputs[index], _publicKey, _secretKey);
+            int[] s = _inputs[index];
+            MlDsaCore.KeyGenFromSecrets(_p, _rho, _key, s.AsSpan(0, _p.L * MlDsaParameters.N), s.AsSpan(_p.L * MlDsaParameters.N, _p.K * MlDsaParameters.N), _publicKey, _secretKey);
             s_sink += _publicKey[0] + _secretKey[0];
         }
     }

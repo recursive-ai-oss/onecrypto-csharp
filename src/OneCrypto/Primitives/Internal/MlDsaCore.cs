@@ -155,7 +155,7 @@ internal static class MlDsaCore
     /// A half-byte is rejected when it is out of range. The rejected values are discarded, so what varies with the seed is how many
     /// half-bytes are read, not any value that is kept.
     /// </summary>
-    internal static void ExpandS(MlDsaParameters p, ReadOnlySpan<byte> rhoPrime, int index, Span<int> s, out int halfBytesRead)
+    internal static void ExpandS(MlDsaParameters p, ReadOnlySpan<byte> rhoPrime, int index, Span<int> s)
     {
         Span<byte> counter = stackalloc byte[2];
         counter[0] = (byte)index;
@@ -168,13 +168,11 @@ internal static class MlDsaCore
             Span<byte> stream = heap is null ? stack : heap;
             Keccak.Hash(Keccak.RateShake256, Keccak.SuffixShake, stream[..length], rhoPrime, counter);
             int count = 0;
-            int examined = 0;
             for (int pos = 0; pos < length && count < N; pos++)
             {
                 int b = stream[pos];
                 for (int half = 0; half < 2 && count < N; half++)
                 {
-                    examined++;
                     int nibble = (b >> (4 * half)) & 15;
                     if (p.Eta == 2)
                     {
@@ -199,7 +197,6 @@ internal static class MlDsaCore
 
             if (count == N)
             {
-                halfBytesRead = examined;
                 return;
             }
 
@@ -270,29 +267,6 @@ internal static class MlDsaCore
         }
     }
 
-    /// <summary>
-    /// The number of half-bytes that sampling s1 and s2 reads for a seed: the one thing about key generation that varies with the seed
-    /// by design. The timing tests use it to compare seeds that cost the same.
-    /// </summary>
-    internal static int SamplingCost(MlDsaParameters p, ReadOnlySpan<byte> seed)
-    {
-        Span<byte> parameters = stackalloc byte[2];
-        parameters[0] = (byte)p.K;
-        parameters[1] = (byte)p.L;
-        Span<byte> expanded = stackalloc byte[128];
-        Keccak.Hash(Keccak.RateShake256, Keccak.SuffixShake, expanded, seed, parameters);
-        using var work = new MlDsaWork(1);
-        int total = 0;
-        for (int r = 0; r < p.L + p.K; r++)
-        {
-            ExpandS(p, expanded.Slice(32, 64), r, work.Poly(0), out int read);
-            total += read;
-        }
-
-        CryptographicOperations.ZeroMemory(expanded);
-        return total;
-    }
-
     /// <summary>KeyGen_internal (Algorithm 6): derives the public key and the expanded signing key from the 32-byte seed xi.</summary>
     internal static void KeyGen(MlDsaParameters p, ReadOnlySpan<byte> seed, Span<byte> publicKey, Span<byte> secretKey)
     {
@@ -305,22 +279,34 @@ internal static class MlDsaCore
         ReadOnlySpan<byte> rhoPrime = expanded.Slice(32, 64);
         ReadOnlySpan<byte> key = expanded.Slice(96, 32);
 
-        using var work = new MlDsaWork(p.L + p.K + (2 * p.K));
+        using var work = new MlDsaWork(p.L + p.K);
         Span<int> s1 = work.Polys(0, p.L);
         Span<int> s2 = work.Polys(p.L, p.K);
-        Span<int> t1 = work.Polys(p.L + p.K, p.K);
-        Span<int> t0 = work.Polys(p.L + (2 * p.K), p.K);
         for (int r = 0; r < p.L + p.K; r++)
         {
-            ExpandS(p, rhoPrime, r, work.Poly(r), out _);
+            ExpandS(p, rhoPrime, r, work.Poly(r));
         }
 
+        KeyGenFromSecrets(p, rho, key, s1, s2, publicKey, secretKey);
+        CryptographicOperations.ZeroMemory(expanded);
+    }
+
+    /// <summary>
+    /// The arithmetic half of KeyGen_internal: t = A s1 + s2, Power2Round, and the two encodings, from already sampled s1 and s2
+    /// (l and k polynomials of coefficients in [-eta, eta]). It has no rejection loop, so its work does not depend on the secret
+    /// values; the timing tests measure it on its own.
+    /// </summary>
+    internal static void KeyGenFromSecrets(MlDsaParameters p, ReadOnlySpan<byte> rho, ReadOnlySpan<byte> key, ReadOnlySpan<int> s1, ReadOnlySpan<int> s2,
+        Span<byte> publicKey, Span<byte> secretKey)
+    {
+        using var work = new MlDsaWork(2 * p.K);
+        Span<int> t1 = work.Polys(0, p.K);
+        Span<int> t0 = work.Polys(p.K, p.K);
         DeriveT(p, rho, s1, s2, t1, t0);
         EncodePublicKey(p, rho, t1, publicKey);
         Span<byte> tr = stackalloc byte[MlDsaParameters.TrSize];
         Keccak.Hash(Keccak.RateShake256, Keccak.SuffixShake, tr, publicKey[..p.PublicKeySize]);
         EncodeSecretKey(p, rho, key, tr, s1, s2, t0, secretKey);
-        CryptographicOperations.ZeroMemory(expanded);
     }
 
     private static void EncodePublicKey(MlDsaParameters p, ReadOnlySpan<byte> rho, ReadOnlySpan<int> t1, Span<byte> publicKey)
