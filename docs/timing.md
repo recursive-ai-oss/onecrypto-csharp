@@ -382,3 +382,23 @@ data-independent part alone, so there is no Argon2id target. Argon2d and scrypt 
 | arm64 (Apple M2) | 1.68 | 0.78 |
 
 Both pass (threshold 4.5). The Argon2id step that derives the key is data-dependent by design and is not covered by the claim.
+
+## Stateful hash-based signatures (indicative)
+
+Targets in `tests/Timing/HashSigTargets.cs`; the secret is the seed, the control feeds the same call two fixed-versus-random classes of a
+public value. Threshold 4.5. Short runs with the call counts shown, full-opt JIT, as `heavy` leases (not publishable).
+
+| Target | N | x64 max \|t\| (control) | arm64 max \|t\| (control) |
+|---|---|---|---|
+| LM-OTS sign, SHA-256 w=4 | 40,000 | 2.69 (1.60) | 2.69 (1.33) |
+| LM-OTS key generation, SHA-256 w=2 | 30,000 | 1.73 (2.44) | 2.84 (2.86) |
+| LM-OTS sign, SHAKE256 n=24 w=2 | 12,000 | 2.22 (1.49) | 2.38 (1.40) |
+| WOTS+ sign, SHA-256 | 20,000 | 2.00 (1.87) | 2.31 (2.26) |
+| WOTS+ key generation, SHA-256 | 10,000 | 0.65 (1.69) | 2.69 (1.80) |
+| WOTS+ sign, SHAKE256 n=24 | 4,000 | 1.45 (2.03) | 2.40 (2.35) |
+| LMS key generation, SHA-256 n=24 h=5 w=1 | 2,500 | 2.07 (1.96) | 0.97 (1.05) |
+
+x64: AMD Ryzen 9 7950X3D under other load; arm64: Apple M2, 8 cores, load average about 2 to 4. Every target passes on both. The call counts are
+far below the 200,000 of the short preset for the slow targets, so the evidence is weaker than for the curves; the milestone run uses the
+full preset. The compiled code of `Chain` and `PrivateElement` was inspected on x64: conditional jumps only on loop counters, length checks
+and the hash kind.
