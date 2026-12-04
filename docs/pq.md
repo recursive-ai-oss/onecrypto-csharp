@@ -75,3 +75,15 @@ from a seed); it does not cover the platform's SHA-2 or the library's Keccak bey
 LMS/HSS and XMSS agree with Botan 3.10.0 in both directions for every set Botan offers (see [conformance.md](conformance.md)); the
 SHA-256/192 LMS sets and all XMSS^MT sets have no second implementation available and stand on the ACVP vectors and on code shared with
 the verified paths.
+
+XMSS^MT has no external oracle: Botan 3.10.0 offers XMSS and HSS/LMS only, so the XMSS^MT parameter sets are tested against
+themselves (sign, verify, tamper and mutation runs) and share the WOTS+, L-tree and single-tree code that Botan does verify. OpenSSL 3.5.9
+and 3.6.2 offer no LMS (and no XMSS), so they are not oracles for any set in this section; the OpenSSL two-way runs elsewhere in
+this document cover the lattice and hash-based algorithms OpenSSL has.
+
+## Speed
+
+The per-call cost of the platform's SHA-256 is the floor for the SHA-256 sets: every chain step is one call on a 55-byte input. On a
+Ryzen 9 7950X3D (Linux, .NET 10.0.15) one `SHA256.HashData` call takes about 385 ns whatever the input size up to two blocks; on an Apple M2
+(.NET 10.0.14) 110 to 140 ns on a 32 to 119 byte input. LMS key generation with SHA-256, n=32, h=5, w=8 makes about 278,600 such calls, so
+the 108.7 ms it takes on x64 is within about 1.5% of the calls alone, and the code around them is not where the time goes.
