@@ -38,7 +38,7 @@ All of FIPS 203's algorithms for ML-KEM-512, ML-KEM-768 and ML-KEM-1024:
 - Seeds and expanded keys held by `MlKemDecapsulationKey` sit in pinned memory and are zeroed on `Dispose`. Working buffers on the stack that held secrets are zeroed before return.
 - The private-key paths have no secret-dependent branch or index. Reductions modulo q are a multiply and a shift followed by a mask, never `%` or `/` on a value that depends on a secret, so the divider-latency leaks of the "KyberSlash" kind cannot arise. In particular Compress does not divide: with the numerator `n = (x << d) + 1664`, `floor(n / q)` is computed as `(n * 20642679) >> 36`, which equals integer division for every `n` up to 22,157,056; a test checks all of that range, and every Compress and Decompress input for every d the standard uses, against real division. Selection between the accepted secret and the implicit-rejection secret is a byte mask over a full comparison of the ciphertext with its re-encryption.
 - The one data-dependent loop is the rejection sampling of the public matrix from the public seed rho (Algorithm 7). Its duration depends on rho, which is part of the encapsulation key, so the run time of key generation and of decapsulation depends on the key's public part, as it does in every implementation of the algorithm.
-- The compiled form of `Decaps`, `KPkeDecrypt` and the sampling and arithmetic helpers was read for conditional jumps on data: the only ones are length checks and loop counters.
+- The compiled form of `Decaps` was read for conditional jumps on data: the only ones are length checks and loop counters.
 
 ### Keccak
 

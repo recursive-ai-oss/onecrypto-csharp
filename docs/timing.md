@@ -399,7 +399,7 @@ Run with `tools/timing.sh` or directly: `OneCrypto.Timing run ML-KEM-768 --n 100
 
 | Machine | Targets | Max abs t | Result |
 |---|---|---|---|
-| x64 Linux, 32 threads, load 1 to 10, .NET 10.0.402 | 15 targets over the three sets, plus the control | 2.82 (control 1.90) | all pass |
+| x64 Linux, 32 threads, load 1 to 10, .NET 10.0.402 | 16 targets over the three sets, plus the control | 2.82 (control 1.90) | all pass |
 | arm64 macOS, Apple silicon, load 4 to 10, .NET 10.0.403 | the same | 3.20 (control 1.61) | all pass |
 
-The compiled form of `Decaps`, `KPkeDecrypt`, `KPkeEncrypt`, `SamplePolyCbd`, `Ntt`, `InvNtt`, `MultiplyAccumulate`, `ByteEncode` and `ByteDecode` on x64 was read for conditional jumps: those that remain are bounds checks and loop counters. The selection of the shared secret compiles to a negate, or, shift, subtract and and/or masks over all 32 bytes.
+The compiled form of `Decaps` on x64 was read for conditional jumps: those that remain are length checks and loop counters, and the selection of the shared secret compiles to a negate, or, shift, subtract and and/or masks over all 32 bytes. The other methods of the private-key path were written to the same rules but their compiled forms were not individually read; the timing results are the evidence for them.
