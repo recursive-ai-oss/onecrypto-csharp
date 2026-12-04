@@ -313,6 +313,13 @@ public sealed class Pkcs12Contents : IDisposable
     }
 }
 
+/// <summary>What a PKCS #12 file shows without its password: see <see cref="Pkcs12File.Outline"/>.</summary>
+/// <param name="SafeEncryption">The encryption algorithm of each password-encrypted safe (usually the certificates).</param>
+/// <param name="ShroudedKeyEncryption">The encryption algorithm of each shrouded private key found in a plaintext safe.</param>
+/// <param name="MacDigest">The MAC's digest algorithm (or the PBMAC1 identifier), or null when the file has no MAC.</param>
+/// <param name="MacIterations">The MAC's iteration count when it carries one.</param>
+public sealed record Pkcs12Outline(IReadOnlyList<AlgorithmIdentifier> SafeEncryption, IReadOnlyList<AlgorithmIdentifier> ShroudedKeyEncryption, AlgorithmIdentifier? MacDigest, long? MacIterations);
+
 /// <summary>
 /// A PKCS#12 / PFX file (RFC 7292): parsing, password-checked opening, and writing. Parsing keeps the file's bytes and reads
 /// only the structure; <see cref="TryOpen"/> checks the MAC and decrypts. Works without <c>X509Certificate2</c>.
@@ -354,6 +361,52 @@ public sealed class Pkcs12File
 
     /// <summary>The number of ContentInfo safes in the AuthenticatedSafe.</summary>
     public int SafeCount => _safes.Count;
+
+    /// <summary>
+    /// The algorithms that can be read without the password (RFC 7292 §4): the encryption of each encrypted safe, the encryption of each
+    /// shrouded key bag that sits in a plaintext safe, and the MAC. Bags inside encrypted safes stay unread.
+    /// </summary>
+    public Pkcs12Outline Outline()
+    {
+        var privacy = new List<AlgorithmIdentifier>();
+        var shrouded = new List<AlgorithmIdentifier>();
+        foreach (Safe s in _safes)
+        {
+            if (s.Algorithm is not null)
+            {
+                privacy.Add(s.Algorithm);
+            }
+            else if (s.ContentType == DataOid)
+            {
+                try
+                {
+                    var r = new Asn1Reader(s.Content, Asn1Rules.Ber, _limits.Asn1);
+                    Asn1Reader bags = r.ReadSequence();
+                    while (bags.TryPeekTag(out _))
+                    {
+                        Asn1Reader bag = bags.ReadSequence();
+                        string id = bag.ReadObjectIdentifier();
+                        // pkcs8ShroudedKeyBag (RFC 7292 §4.2.2)
+                        if (id == "1.2.840.113549.1.12.10.1.2")
+                        {
+                            Asn1Reader value = bag.ReadSequence(Asn1Tag.Context(0, true));
+                            shrouded.Add(EncryptedPrivateKeyInfo.Parse(value.ReadEncodedValue(), _limits).EncryptionAlgorithm);
+                        }
+                    }
+                }
+                catch (Asn1ParseException)
+                {
+                    // A safe the reader cannot walk is reported when the file is opened; the outline keeps what it found.
+                }
+                catch (PkcsParseException)
+                {
+                    // Same: the outline is best effort and never throws.
+                }
+            }
+        }
+
+        return new Pkcs12Outline(privacy, shrouded, _mac?.DigestAlgorithm, _mac?.Iterations);
+    }
 
     // ---- parsing ----
 

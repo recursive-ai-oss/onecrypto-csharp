@@ -5,6 +5,9 @@
   <ItemGroup>
     <!-- Family library the PDF bridge builds on (a published version, never a project reference). -->
     <PackageVersion Include="RecursiveAI.OnePdf" Version="1.17.1" />
+    <!-- Family libraries the onecrypto tool reads archives and mail stores with (published versions). -->
+    <PackageVersion Include="RecursiveAI.OneArchive" Version="1.2.0" />
+    <PackageVersion Include="RecursiveAI.OneMail" Version="1.0.1" />
   </ItemGroup>
   <ItemGroup>
     <!-- Test, benchmark and fuzz projects only. The shipped packages reference nothing outside the shared framework. -->

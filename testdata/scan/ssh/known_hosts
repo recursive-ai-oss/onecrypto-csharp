@@ -1,0 +1,3 @@
+host-a.example.test ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAAAgQDVLIeKLNaTyubgtvqkHZd+pLX5WyhNxoPpolSrCdk/PJe31OPAkwcQ6Cvq83oBzmoBehXhVrK2LQJwBL5vp+XvmIdsunGPQXzW3fIxZF3arQQ49KtZmkwpqic6ULsu0DPI6951GDPiV2NNrTPNhjx6+g0bBJItv1181WzPtYCovw==
+host-b.example.test,192.0.2.7 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJZOebp7dwnnrwvVrdfESfPVSsSTLXcn8aq+wjDryfFM
+@cert-authority *.example.test ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEmMExmYOOU9EmqvCpc16Mo/TaQ/+R5JlVnBDws2B8v8

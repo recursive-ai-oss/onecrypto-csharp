@@ -1,0 +1,21 @@
+From: alice@example.test
+To: bob@example.test
+Subject: inline pgp
+Date: Fri, 04 Dec 2026 10:00:00 +0000
+Message-ID: <inline-pgp@example.test>
+MIME-Version: 1.0
+Content-Type: text/plain
+
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+Content-Type: text/plain
+
+hello
+-----BEGIN PGP SIGNATURE-----
+
+iIsEARYKADMWIQTJRHiiGNk3zo5HP1EyGmHfIE0gkQUCaxMOURUcY3YyNTUxOUBl
+eGFtcGxlLnRlc3QACgkQMhph3yBNIJE0rgD/Zy58af5zh+Job88Sgm6Nv7pY49VH
+3GbmQJ3CWEHYQdoBANs3y8QKczuDI3q/mLeLrHoamSllUNM45l3EO34oFkQH
+=qHkG
+-----END PGP SIGNATURE-----

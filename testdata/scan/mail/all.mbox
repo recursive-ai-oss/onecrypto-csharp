@@ -1,0 +1,183 @@
+From alice@example.test Fri Dec  4 10:00:00 2026
+From: alice@example.test
+To: bob@example.test
+Subject: inline pgp
+Date: Fri, 04 Dec 2026 10:00:00 +0000
+Message-ID: <inline-pgp@example.test>
+MIME-Version: 1.0
+Content-Type: text/plain
+
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+Content-Type: text/plain
+
+hello
+-----BEGIN PGP SIGNATURE-----
+
+iIsEARYKADMWIQTJRHiiGNk3zo5HP1EyGmHfIE0gkQUCaxMOURUcY3YyNTUxOUBl
+eGFtcGxlLnRlc3QACgkQMhph3yBNIJE0rgD/Zy58af5zh+Job88Sgm6Nv7pY49VH
+3GbmQJ3CWEHYQdoBANs3y8QKczuDI3q/mLeLrHoamSllUNM45l3EO34oFkQH
+=qHkG
+-----END PGP SIGNATURE-----
+
+From alice@example.test Fri Dec  4 10:00:00 2026
+From: alice@example.test
+To: bob@example.test
+Subject: pgp/mime encrypted
+Date: Fri, 04 Dec 2026 10:00:00 +0000
+Message-ID: <pgpmime-enc@example.test>
+MIME-Version: 1.0
+Content-Type: multipart/encrypted; protocol="application/pgp-encrypted"; boundary="B1"
+
+--B1
+Content-Type: application/pgp-encrypted
+
+Version: 1
+
+--B1
+Content-Type: application/octet-stream
+
+-----BEGIN PGP MESSAGE-----
+
+hQEMAwyj1x7A4LFDAQf/e3QUUnikKoXFuwRCFVFzsdWlwKDmdRehsSunXrOlRZ/1
+ghW0ZJB0fPEhD4pe9DzMKoNFgy+ZkAm+nbY91QEJCgThy0U076XpsZBBiv6Z8CQW
+dT/4VkPj+b7gpofFQPcidVX0N/9jSd1EgjcPpxGfva9k2wAZqybqOT06A5HhOyk8
+DyzaIis5XBVWMbr5AccJXuF7sw2J3ALHpu+hhdwVGyur/QOFmE3OPWITTCd5v8l2
+2flB3raCx6xCPJXtArC6QfjduKF8OKgpxrYvNpbpVdvhAflwwNRRs6XdniPPGRNf
+YmlfJgkgCFeD6kIcX6xkaYdfz5CwhZVD5oABQiTEfdJmAdllNlqynJ9V2bo8Op2G
+WpghrI6IFTnxLTo/BJzO7pTBQJZEChvlH4CKkItsn1FIqZGhvjwYmlS3HYEKgCc/
+7CDK8AwRtJ2G7HiWN4q9U00wQ/F1NrlwfhFi8TN1diop/jGX7StI
+=E4Tq
+-----END PGP MESSAGE-----
+
+--B1--
+
+From alice@example.test Fri Dec  4 10:00:00 2026
+From: alice@example.test
+To: bob@example.test
+Subject: enveloped rsa
+Date: Fri, 04 Dec 2026 10:00:00 +0000
+Message-ID: <env-rsa@example.test>
+MIME-Version: 1.0
+MIME-Version: 1.0
+Content-Disposition: attachment; filename="smime.p7m"
+Content-Type: application/x-pkcs7-mime; smime-type=enveloped-data; name="smime.p7m"
+Content-Transfer-Encoding: base64
+
+MIIB4wYJKoZIhvcNAQcDoIIB1DCCAdACAQAxggFrMIIBZwIBADBPMDcxJDAiBgNV
+BAMMG3JzYTIwNDgtc2hhMjU2LmV4YW1wbGUudGVzdDEPMA0GA1UECgwGQ29ycHVz
+AhQ6hwST0sYvJoO8L1PDiFrNZHk+CDANBgkqhkiG9w0BAQEFAASCAQC0f359ApFN
+JxqqXVCD/qIzNBh0ORYUNoCIR+Oos/wXMN3rjIXlP2VGj7jfJgF0BwaZJDnXQr3s
+6TJPhde+9Sq4Qo2Z9BMgbrrRP3FmexD+FHM8O3UcN21xPLYL7EkbHT7n9VSLeCPl
+lra8zKdyHV4o9fwZGa3O48k4E7MRPzZANW9eWSeJt6vFxtM4fo7cu7JlO3r924Mo
+/CVkfcTos1NKxpr3LcL3cd1BVMKBAVGFTEU6se9+wm8T9OulF6+YF95hLw9HhKy0
+1cXCC9FR4joP11TBf4da2DrQDU40KUjSLYGgLsMyGTVzBW3mhYeMWSCW3e6m6bm4
+a2qwHB/RYsfxMFwGCSqGSIb3DQEHATAdBglghkgBZQMEASoEEJVCU3PqlKaLkqMe
+2h0sYL+AMBaE94koXFXSw6WvOVW0GTFw/yQ9pR8rMkRcWPs5mCPyRCVXYGmqkcU/
+tosS/R0R3w==
+
+
+From alice@example.test Fri Dec  4 10:00:00 2026
+From: alice@example.test
+To: bob@example.test
+Subject: signed ecdsa
+Date: Fri, 04 Dec 2026 10:00:00 +0000
+Message-ID: <signed-ec@example.test>
+MIME-Version: 1.0
+MIME-Version: 1.0
+Content-Type: multipart/signed; protocol="application/x-pkcs7-signature"; micalg="sha-256"; boundary="----F58ED5B07A9D7B013ECB8CB7E2B761D4"
+
+This is an S/MIME signed message
+
+------F58ED5B07A9D7B013ECB8CB7E2B761D4
+Content-Type: text/plain
+
+hello
+
+------F58ED5B07A9D7B013ECB8CB7E2B761D4
+Content-Type: application/x-pkcs7-signature; name="smime.p7s"
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="smime.p7s"
+
+MIIDdQYJKoZIhvcNAQcCoIIDZjCCA2ICAQExDzANBglghkgBZQMEAgEFADALBgkq
+hkiG9w0BBwGgggGcMIIBmDCCAT6gAwIBAgIUe95RRd9VRti6ivqgf6bBwWADw1cw
+CgYIKoZIzj0EAwIwMDEdMBsGA1UEAwwUZWMtcDI1Ni5leGFtcGxlLnRlc3QxDzAN
+BgNVBAoMBkNvcnB1czAeFw0yNjEyMDQxOTAyMzdaFw0zNjEyMDExOTAyMzdaMDAx
+HTAbBgNVBAMMFGVjLXAyNTYuZXhhbXBsZS50ZXN0MQ8wDQYDVQQKDAZDb3JwdXMw
+WTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAASeh1c3ZazekL4DZdUMGz2t9H0W7Oyt
+5HTPMA85H3mGlZMvMC90+19eAGq0NLfrXA+MhuUukKRAQdJ1eBVWN6lYozYwNDAT
+BgNVHSUEDDAKBggrBgEFBQcDATAdBgNVHQ4EFgQUlh1GwE/tq39B4+y8io/VEWJN
+Z0wwCgYIKoZIzj0EAwIDSAAwRQIgXXJG55wG3ZxdfLZS9uYKFHFIBkICS0CylA4W
+pPB5RgMCIQDwnX1Dc9KCAcp7tlHEQzxP4wVB8QyGJWFkVVYuf3w4xzGCAZ0wggGZ
+AgEBMEgwMDEdMBsGA1UEAwwUZWMtcDI1Ni5leGFtcGxlLnRlc3QxDzANBgNVBAoM
+BkNvcnB1cwIUe95RRd9VRti6ivqgf6bBwWADw1cwDQYJYIZIAWUDBAIBBQCggeQw
+GAYJKoZIhvcNAQkDMQsGCSqGSIb3DQEHATAcBgkqhkiG9w0BCQUxDxcNMjYxMjA0
+MTkwMjQxWjAvBgkqhkiG9w0BCQQxIgQgWBhEq+//8XdXTTcUayVykfFriFR5oMtZ
+tx6rHWJTiUkweQYJKoZIhvcNAQkPMWwwajALBglghkgBZQMEASowCwYJYIZIAWUD
+BAEWMAsGCWCGSAFlAwQBAjAKBggqhkiG9w0DBzAOBggqhkiG9w0DAgICAIAwDQYI
+KoZIhvcNAwICAUAwBwYFKw4DAgcwDQYIKoZIhvcNAwICASgwCgYIKoZIzj0EAwIE
+SDBGAiEApWft5Qvco/llTO6SuEjPLfYb+oQc3nHE4O5yEetem3sCIQDPAGrPIsVA
+7ANp204ciKYo6qNkIh3KjpKiVH2vxguN5w==
+
+------F58ED5B07A9D7B013ECB8CB7E2B761D4--
+
+
+From alice@example.test Fri Dec  4 10:00:00 2026
+From: alice@example.test
+To: bob@example.test
+Subject: signed rsa
+Date: Fri, 04 Dec 2026 10:00:00 +0000
+Message-ID: <signed-rsa@example.test>
+MIME-Version: 1.0
+MIME-Version: 1.0
+Content-Type: multipart/signed; protocol="application/x-pkcs7-signature"; micalg="sha-256"; boundary="----57323AFE71D0A56E4EA0A5E186F29B8C"
+
+This is an S/MIME signed message
+
+------57323AFE71D0A56E4EA0A5E186F29B8C
+Content-Type: text/plain
+
+hello
+
+------57323AFE71D0A56E4EA0A5E186F29B8C
+Content-Type: application/x-pkcs7-signature; name="smime.p7s"
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="smime.p7s"
+
+MIIF0wYJKoZIhvcNAQcCoIIFxDCCBcACAQExDzANBglghkgBZQMEAgEFADALBgkq
+hkiG9w0BBwGgggM2MIIDMjCCAhqgAwIBAgIUOocEk9LGLyaDvC9Tw4hazWR5Pggw
+DQYJKoZIhvcNAQELBQAwNzEkMCIGA1UEAwwbcnNhMjA0OC1zaGEyNTYuZXhhbXBs
+ZS50ZXN0MQ8wDQYDVQQKDAZDb3JwdXMwHhcNMjYxMjA0MTkwMjM3WhcNMzYxMjAx
+MTkwMjM3WjA3MSQwIgYDVQQDDBtyc2EyMDQ4LXNoYTI1Ni5leGFtcGxlLnRlc3Qx
+DzANBgNVBAoMBkNvcnB1czCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEB
+ANbKH1nYTXGPX2Gj29XT/nypGSMrioiYXvIoXHcH1UW87uaB/K0laAfwZiIkUO9b
+x1XEtZmndFKu1Ju1kJSidPSMhsUZNHPfy66qcItLGqJZEeq/BwSmB7cMGul/fUiS
+cCzmuo2/bNFW5z0/HJxV0FEqWsUqBpd5winHsfMpz87cQK0Ut5qAc+qpSfnjkYi3
+scrzewO1xkmbdh0+w48KnOg4kJxyBb+HRTEO8HnwQ24ZwaYoxEvbl6tDkqKtj3L2
+RvyuVaBhvHDi1VpUKBzQ/50bk/dmhLNAt3x3ngrKUIOBjMGo1VewS4iEj56+qEEU
+5ZVb3pALcvSc4Q/5asUp538CAwEAAaM2MDQwEwYDVR0lBAwwCgYIKwYBBQUHAwEw
+HQYDVR0OBBYEFFVB9wwHlUn3HGrFLyrHJUhI7oIaMA0GCSqGSIb3DQEBCwUAA4IB
+AQBQAlIm1XasIXTamJ0T4iWogiyhonlAcaD5RmMc/sb5JQ2ZtvnIDtGfBV+Fgd0C
+2dQDeOo4tbKE7nzSvLQY4hBCChht/Ob5f5S9HucK+MVw4oz47eCdmgIr5jjNohgt
+uGPpNnvyCkBYrbSMAfnykqoXYFFksutabKgtNRtHltliEdd7gTWXul4xOmHGyPbc
+04AvuXqrzq/TvcetbfXZcKxliSj/uArJysM2qSKe7DhNfA3b+UUKkJAAJapAdBoF
+t5zu6t0GQV88cKwnZ2CjLbn3+76106sGEizc/ODp0Cf4oZklPvV7VU6FgQUnrRKR
+/wIyHFsZJe1KSazCnzMuv4QOMYICYTCCAl0CAQEwTzA3MSQwIgYDVQQDDBtyc2Ey
+MDQ4LXNoYTI1Ni5leGFtcGxlLnRlc3QxDzANBgNVBAoMBkNvcnB1cwIUOocEk9LG
+LyaDvC9Tw4hazWR5PggwDQYJYIZIAWUDBAIBBQCggeQwGAYJKoZIhvcNAQkDMQsG
+CSqGSIb3DQEHATAcBgkqhkiG9w0BCQUxDxcNMjYxMjA0MTkwMjQxWjAvBgkqhkiG
+9w0BCQQxIgQgWBhEq+//8XdXTTcUayVykfFriFR5oMtZtx6rHWJTiUkweQYJKoZI
+hvcNAQkPMWwwajALBglghkgBZQMEASowCwYJYIZIAWUDBAEWMAsGCWCGSAFlAwQB
+AjAKBggqhkiG9w0DBzAOBggqhkiG9w0DAgICAIAwDQYIKoZIhvcNAwICAUAwBwYF
+Kw4DAgcwDQYIKoZIhvcNAwICASgwDQYJKoZIhvcNAQEBBQAEggEAGGEbdSsRqLy5
+wn8b4EGUnnA9wmikA8WUJlIWSTDkkIxe6bHPz3KwFV1zz9WN981bfbBvsJfuAEVd
+8Yr05cDdZXiwSp0hIzWZIAW680b0DXmua+KItjzQH0C0yzoP9p8SX/zGxMPWJRZU
+6FgNafqlBRmJKHL9bYbjvzyjSCXF4LirVJdc5IB8hQfFp2rBGK+dWQxGN6k4OBXW
+mCzwjecalzRvB7iBEOA4fsH0ZyAYnYn2b2GihqJO8LLdVwM5IwuegC8ogVzdIZmm
+T3wBAG9JXT6tc6uthIr9cdNPXW4dN4fJ4Nwfdwf4XCBKvPwSxVeu4mzcxWHmfbPz
+sBPd2uKT4w==
+
+------57323AFE71D0A56E4EA0A5E186F29B8C--
+
+

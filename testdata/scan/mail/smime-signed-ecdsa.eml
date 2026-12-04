@@ -1,0 +1,43 @@
+From: alice@example.test
+To: bob@example.test
+Subject: signed ecdsa
+Date: Fri, 04 Dec 2026 10:00:00 +0000
+Message-ID: <signed-ec@example.test>
+MIME-Version: 1.0
+MIME-Version: 1.0
+Content-Type: multipart/signed; protocol="application/x-pkcs7-signature"; micalg="sha-256"; boundary="----F58ED5B07A9D7B013ECB8CB7E2B761D4"
+
+This is an S/MIME signed message
+
+------F58ED5B07A9D7B013ECB8CB7E2B761D4
+Content-Type: text/plain
+
+hello
+
+------F58ED5B07A9D7B013ECB8CB7E2B761D4
+Content-Type: application/x-pkcs7-signature; name="smime.p7s"
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="smime.p7s"
+
+MIIDdQYJKoZIhvcNAQcCoIIDZjCCA2ICAQExDzANBglghkgBZQMEAgEFADALBgkq
+hkiG9w0BBwGgggGcMIIBmDCCAT6gAwIBAgIUe95RRd9VRti6ivqgf6bBwWADw1cw
+CgYIKoZIzj0EAwIwMDEdMBsGA1UEAwwUZWMtcDI1Ni5leGFtcGxlLnRlc3QxDzAN
+BgNVBAoMBkNvcnB1czAeFw0yNjEyMDQxOTAyMzdaFw0zNjEyMDExOTAyMzdaMDAx
+HTAbBgNVBAMMFGVjLXAyNTYuZXhhbXBsZS50ZXN0MQ8wDQYDVQQKDAZDb3JwdXMw
+WTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAASeh1c3ZazekL4DZdUMGz2t9H0W7Oyt
+5HTPMA85H3mGlZMvMC90+19eAGq0NLfrXA+MhuUukKRAQdJ1eBVWN6lYozYwNDAT
+BgNVHSUEDDAKBggrBgEFBQcDATAdBgNVHQ4EFgQUlh1GwE/tq39B4+y8io/VEWJN
+Z0wwCgYIKoZIzj0EAwIDSAAwRQIgXXJG55wG3ZxdfLZS9uYKFHFIBkICS0CylA4W
+pPB5RgMCIQDwnX1Dc9KCAcp7tlHEQzxP4wVB8QyGJWFkVVYuf3w4xzGCAZ0wggGZ
+AgEBMEgwMDEdMBsGA1UEAwwUZWMtcDI1Ni5leGFtcGxlLnRlc3QxDzANBgNVBAoM
+BkNvcnB1cwIUe95RRd9VRti6ivqgf6bBwWADw1cwDQYJYIZIAWUDBAIBBQCggeQw
+GAYJKoZIhvcNAQkDMQsGCSqGSIb3DQEHATAcBgkqhkiG9w0BCQUxDxcNMjYxMjA0
+MTkwMjQxWjAvBgkqhkiG9w0BCQQxIgQgWBhEq+//8XdXTTcUayVykfFriFR5oMtZ
+tx6rHWJTiUkweQYJKoZIhvcNAQkPMWwwajALBglghkgBZQMEASowCwYJYIZIAWUD
+BAEWMAsGCWCGSAFlAwQBAjAKBggqhkiG9w0DBzAOBggqhkiG9w0DAgICAIAwDQYI
+KoZIhvcNAwICAUAwBwYFKw4DAgcwDQYIKoZIhvcNAwICASgwCgYIKoZIzj0EAwIE
+SDBGAiEApWft5Qvco/llTO6SuEjPLfYb+oQc3nHE4O5yEetem3sCIQDPAGrPIsVA
+7ANp204ciKYo6qNkIh3KjpKiVH2vxguN5w==
+
+------F58ED5B07A9D7B013ECB8CB7E2B761D4--
+
