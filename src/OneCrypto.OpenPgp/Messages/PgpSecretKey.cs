@@ -427,12 +427,15 @@ public sealed class PgpSecretKey : IDisposable
                 throw new PgpException(PgpFailure.KeyCannotPerform, "The key is not an ML-DSA composite.");
             }
 
-            RecursiveAI.OneCrypto.Internal.Platform.RequireMlDsa();
             using ISigningKey ed = is25519 ? PrivateKey.FromEd25519(Ed25519PrivateKey.FromSeed(p[0]), true) : PrivateKey.FromEd448(Ed448PrivateKey.FromSeed(p[0]), true);
             byte[] edSig = ed.Sign(digest, is25519 ? SignatureSpec.Ed25519() : SignatureSpec.Ed448());
-            using MLDsa ml = MLDsa.ImportMLDsaPrivateSeed(is25519 ? MLDsaAlgorithm.MLDsa65 : MLDsaAlgorithm.MLDsa87, p[1]);
-            byte[] mlSig = new byte[ml.Algorithm.SignatureSizeInBytes];
-            ml.SignData(digest.AsSpan(), mlSig.AsSpan(), default);
+            MlDsaParameterSet set = is25519 ? MlDsaParameterSet.MlDsa65 : MlDsaParameterSet.MlDsa87;
+            using MlDsaPrivateKey ml = MlDsaPrivateKey.FromSeed(set, p[1]);
+            byte[] mlSig = new byte[MlDsaScheme.GetSignatureSize(set)];
+            if (!ml.TrySign(digest, default, mlSig, out int written) || written != mlSig.Length)
+            {
+                throw new PgpException(PgpFailure.KeyCannotPerform, "The ML-DSA signature could not be made.");
+            }
             return [.. edSig, .. mlSig];
         }
         finally

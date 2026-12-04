@@ -246,9 +246,9 @@ internal static class SignatureEngine
 
                     bool is25519 = sig.Algorithm == PublicKeyAlgorithm.MlDsa65Ed25519;
                     bool edOk = is25519 ? Ed25519.Verify(pub.Values[0].Span, digest, sv[0].Span) : Ed448.Verify(pub.Values[0].Span, digest, default, sv[0].Span);
-                    RecursiveAI.OneCrypto.Internal.Platform.RequireMlDsa();
-                    using MLDsa ml = MLDsa.ImportMLDsaPublicKey(is25519 ? MLDsaAlgorithm.MLDsa65 : MLDsaAlgorithm.MLDsa87, pub.Values[1].Span);
-                    bool mlOk = ml.VerifyData(digest, sv[1].Span);
+                    // RFC 9980 §5.2.3: pure ML-DSA with an empty context over the digest.
+                    bool mlOk = MlDsaPublicKey.TryFromBytes(is25519 ? MlDsaParameterSet.MlDsa65 : MlDsaParameterSet.MlDsa87, pub.Values[1].Span, out MlDsaPublicKey? ml)
+                        && ml is not null && ml.Verify(digest, default, sv[1].Span);
                     return edOk & mlOk;
                 }
 

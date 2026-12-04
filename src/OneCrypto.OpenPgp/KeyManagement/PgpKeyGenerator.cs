@@ -354,7 +354,6 @@ public static class PgpKeyGenerator
                 case KeyKind.MlDsa65Ed25519:
                 case KeyKind.MlDsa87Ed448:
                     {
-                        RecursiveAI.OneCrypto.Internal.Platform.RequireMlDsa();
                         bool small = kind == KeyKind.MlDsa65Ed25519;
                         byte[] seed = RandomNumberGenerator.GetBytes(small ? 32 : 57);
                         byte[] edPub = new byte[small ? 32 : 57];
@@ -367,9 +366,10 @@ public static class PgpKeyGenerator
                             Ed448.DerivePublicKey(seed, edPub);
                         }
 
-                        using MLDsa ml = MLDsa.GenerateKey(small ? MLDsaAlgorithm.MLDsa65 : MLDsaAlgorithm.MLDsa87);
-                        byte[] mlSeed = ml.ExportMLDsaPrivateSeed();
-                        return (small ? PublicKeyAlgorithm.MlDsa65Ed25519 : PublicKeyAlgorithm.MlDsa87Ed448, [.. edPub, .. ml.ExportMLDsaPublicKey()], [.. seed, .. mlSeed]);
+                        using MlDsaPrivateKey ml = MlDsaPrivateKey.Generate(small ? MlDsaParameterSet.MlDsa65 : MlDsaParameterSet.MlDsa87);
+                        byte[] mlSeed = new byte[MlDsaScheme.SeedSize];
+                        ml.ExportSeed(mlSeed);
+                        return (small ? PublicKeyAlgorithm.MlDsa65Ed25519 : PublicKeyAlgorithm.MlDsa87Ed448, [.. edPub, .. ml.PublicKey.ToArray()], [.. seed, .. mlSeed]);
                     }
 
                 case KeyKind.SlhDsaShake128s:
