@@ -107,8 +107,8 @@ public enum SlhDsaPreHash
 /// <para><b>Timing.</b> No branch, loop bound or array index depends on SK.seed or SK.prf: they only ever enter hash inputs, and
 /// the sequence of hash calls depends on the public message digest. The hash functions are the platform's SHA-2 and OneCrypto's
 /// own Keccak. Verification works on public data only. The claim and its measurements are in the conformance notes.</para>
-/// <para>Signing the "s" sets takes a few hundred milliseconds to a few seconds, the "f" sets tens of milliseconds; verification
-/// is fast for all. Sizes: see <see cref="GetSignatureSize"/>.</para>
+/// <para>Signing takes tens of milliseconds for the "f" sets and about a second for the "s" sets; verification takes a few
+/// milliseconds. Sizes: see <see cref="GetSignatureSize"/>.</para>
 /// </remarks>
 public static class SlhDsaScheme
 {

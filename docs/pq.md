@@ -40,8 +40,7 @@ tests run everywhere. This page describes each one; the measured evidence is in 
 | private key | SK.seed ‖ SK.prf ‖ PK.seed ‖ PK.root (4n bytes) | `FromPrivateKey`, `ExportPrivateKey` |
 | public key | PK.seed ‖ PK.root (2n bytes) | `SlhDsaPublicKey.FromBytes`, `Export`, `ToArray` |
 
-`FromSeed` computes PK.root, which is one top-layer tree (a few milliseconds for the "f" sets, up to a second or so for the "s"
-sets). `FromPrivateKey` recomputes it and refuses a key whose stored PK.root does not match its seeds
+`FromSeed` computes PK.root, which is one top-layer tree (about 1 to 7 ms for the "f" sets, 100 to 170 ms for the "s" sets on a desktop x64 core). `FromPrivateKey` recomputes it and refuses a key whose stored PK.root does not match its seeds
 (`CryptographicException`). Secret bytes live in a pinned buffer zeroed on `Dispose`; a garbage-collected runtime cannot promise
 that no other copy exists.
 
