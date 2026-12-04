@@ -300,7 +300,8 @@ public sealed class PublicKeyInfo : IEquatable<PublicKeyInfo>
     public SignatureVerification VerifySignature(AlgorithmIdentifier signatureAlgorithm, ReadOnlySpan<byte> data, ReadOnlySpan<byte> signature, Policy.CryptoPolicy policy, DateTimeOffset at)
     {
         ArgumentNullException.ThrowIfNull(policy);
-        SignatureVerification v = VerifySignature(signatureAlgorithm, data, signature);
+        // FIPS mode sends the post-quantum signature checks to the platform (CryptoPolicy.FipsMode).
+        SignatureVerification v = SignatureAlgorithms.Verify(this, signatureAlgorithm, data, signature, policy.FipsMode);
         return WithPolicy(v, policy.CheckSignature(signatureAlgorithm, this, Policy.CryptoUse.Verify, at));
     }
 

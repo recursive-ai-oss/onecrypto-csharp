@@ -436,7 +436,7 @@ public sealed partial class SignedData
         {
             if (haveSignedData)
             {
-                checks.Add(CheckSignature(si, cert, signedData.Span));
+                checks.Add(CheckSignature(si, cert, signedData.Span, options.Policy?.FipsMode == true));
             }
             else
             {
@@ -641,7 +641,7 @@ public sealed partial class SignedData
         return alg.Oid == KnownOids.RsaEncryption ? AlgorithmIdentifier.WithNull(mapped) : AlgorithmIdentifier.Create(mapped);
     }
 
-    private static CmsCheck CheckSignature(SignerInfo si, Certificate cert, ReadOnlySpan<byte> data)
+    private static CmsCheck CheckSignature(SignerInfo si, Certificate cert, ReadOnlySpan<byte> data, bool platformPq)
     {
         AlgorithmIdentifier alg = EffectiveSignatureAlgorithm(si);
 
@@ -669,7 +669,7 @@ public sealed partial class SignedData
             return new CmsCheck("signature", CmsCheckStatus.Failed, $"The signature algorithm {alg.Name} uses a different hash than the digest algorithm {si.DigestAlgorithm.Name}.", "RFC 5754 §3");
         }
 
-        SignatureVerification v = cert.PublicKey.VerifySignature(alg, data, si.Signature.Span);
+        SignatureVerification v = SignatureAlgorithms.Verify(cert.PublicKey, alg, data, si.Signature.Span, platformPq);
         return v.Status switch
         {
             SignatureStatus.Valid => new CmsCheck("signature", CmsCheckStatus.Passed, string.Empty, v.Reference),

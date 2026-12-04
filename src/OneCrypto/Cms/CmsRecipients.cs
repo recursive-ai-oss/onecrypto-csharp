@@ -663,6 +663,7 @@ public abstract class CmsRecipient
             }
             else
             {
+                PostQuantum.CountOwnCall();
                 MlKemSet set = _cert.PublicKey.Algorithm.Oid switch { KnownOids.MlKem512 => MlKemSet.MlKem512, KnownOids.MlKem768 => MlKemSet.MlKem768, _ => MlKemSet.MlKem1024 };
                 MlKemEncapsulationKey ek = MlKemEncapsulationKey.FromBytes(set, _cert.PublicKey.KeyBits.Span);
                 ciphertext = new byte[MlKemFips203.CiphertextSize(set)];

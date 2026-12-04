@@ -6,6 +6,13 @@ namespace RecursiveAI.OneCrypto;
 /// <summary>ML-DSA and SLH-DSA signature verification for certificates, requests, revocation data and CMS.</summary>
 internal static class PostQuantum
 {
+    private static long s_ownCalls;
+
+    /// <summary>How many post-quantum operations the library's own implementations have been asked for since the process started; tests use it to show FIPS mode bypasses them.</summary>
+    internal static void CountOwnCall() => Interlocked.Increment(ref s_ownCalls);
+
+    internal static long OwnCalls => Interlocked.Read(ref s_ownCalls);
+
     public static SignatureVerification VerifyMlDsa(PublicKeyInfo key, AlgorithmIdentifier alg, ReadOnlySpan<byte> data, ReadOnlySpan<byte> sig, string name, bool platform = false)
     {
         if (key.Algorithm.Oid != alg.Oid)
@@ -32,6 +39,8 @@ internal static class PostQuantum
         {
             return PlatformPostQuantum.VerifySlhDsa(key, alg.Oid, data, sig, name);
         }
+
+        Interlocked.Increment(ref s_ownCalls);
 
         if (!TrySlhDsaSet(alg.Oid, out SlhDsaVariant set))
         {
