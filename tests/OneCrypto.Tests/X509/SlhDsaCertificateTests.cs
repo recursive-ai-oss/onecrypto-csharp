@@ -9,7 +9,7 @@ public class SlhDsaCertificateTests
     [Theory]
     [InlineData("SLH-DSA-SHA2-128f")]
     [InlineData("SLH-DSA-SHAKE-192f")]
-    public void OpenSslSlhDsaCertificatesVerifyAsPreviewAndTamperedOnesAreRejected(string alg)
+    public void OpenSslSlhDsaCertificatesVerifyAndTamperedOnesAreRejected(string alg)
     {
         OpenSslTool.RequireOrSkip();
         Assert.SkipUnless(OpenSslTool.Has(alg), "openssl lacks the algorithm");
@@ -20,14 +20,8 @@ public class SlhDsaCertificateTests
         Assert.Equal(0, OpenSslTool.Run("req", "-x509", "-new", "-key", key, "-subj", "/CN=slh", "-days", "30", "-out", pem).Code);
         Certificate cert = Certificate.FromPem(File.ReadAllText(pem));
         SignatureVerification v = cert.VerifySignature(cert.PublicKey);
-        if (!PlatformHasSlhDsa())
-        {
-            Assert.Equal(SignatureStatus.AlgorithmNotSupported, v.Status);
-            return;
-        }
-
         Assert.True(v.IsValid, v.Reason);
-        Assert.Contains("preview", v.Reference, StringComparison.Ordinal);
+        Assert.Equal("RFC 9909", v.Reference);
         byte[] bad = cert.Encoded.ToArray();
         bad[^5] ^= 1;
         Assert.Equal(SignatureStatus.Invalid, Certificate.Parse(bad).VerifySignature(cert.PublicKey).Status);
@@ -35,8 +29,4 @@ public class SlhDsaCertificateTests
         bad[40] ^= 1; // inside the signed part
         Assert.False(Certificate.TryParse(bad, out Certificate? c) && c!.VerifySignature(cert.PublicKey).IsValid);
     }
-
-#pragma warning disable SYSLIB5006 // Only asks whether the experimental platform type exists.
-    private static bool PlatformHasSlhDsa() => SlhDsa.IsSupported;
-#pragma warning restore SYSLIB5006
 }

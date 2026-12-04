@@ -34,6 +34,7 @@ internal static class SignatureGlue
                 return key.VerifySignature(spec.ToAlgorithmIdentifier(key), data, signature);
             case SignatureKind.Ed448 when spec.Context.IsEmpty:
             case SignatureKind.MlDsa when spec.Context.IsEmpty:
+            case SignatureKind.SlhDsa when spec.Context.IsEmpty:
                 return key.VerifySignature(spec.ToAlgorithmIdentifier(key), data, signature);
             case SignatureKind.Ed448:
                 if (key.KeyAlgorithm != KeyAlgorithm.Ed448)
@@ -43,9 +44,28 @@ internal static class SignatureGlue
 
                 bool ok = key.KeyBits.Length == 57 && signature.Length == 114 && Primitives.Ed448.Verify(key.KeyBits.Span, data, spec.Context, signature);
                 return ok ? new(SignatureStatus.Valid, name, string.Empty, "RFC 8032 §5.2.7") : new(SignatureStatus.Invalid, name, "The Ed448 signature does not verify.", "RFC 8032 §5.2.7");
+            case SignatureKind.SlhDsa:
+                return VerifySlhDsaWithContext(spec, key, data, signature, name);
             default:
                 return VerifyMlDsaWithContext(spec, key, data, signature, name);
         }
+    }
+
+    private static SignatureVerification VerifySlhDsaWithContext(SignatureSpec spec, PublicKeyInfo key, ReadOnlySpan<byte> data, ReadOnlySpan<byte> signature, string name)
+    {
+        if (key.KeyAlgorithm != KeyAlgorithm.SlhDsa || !PostQuantum.TrySlhDsaSet(key.Algorithm.Oid, out Primitives.SlhDsaVariant set))
+        {
+            return new(SignatureStatus.KeyMismatch, name, $"SLH-DSA needs an SLH-DSA key; the key is {key.Algorithm.Name}.", "RFC 9909");
+        }
+
+        if (key.KeyBits.Length != Primitives.SlhDsaScheme.GetPublicKeySize(set))
+        {
+            return new(SignatureStatus.Invalid, name, "The SLH-DSA public key has the wrong length.", "FIPS 205 §10.3");
+        }
+
+        return Primitives.SlhDsaScheme.Verify(set, key.KeyBits.Span, data, spec.Context, signature)
+            ? new(SignatureStatus.Valid, name, string.Empty, "FIPS 205 §10.3")
+            : new(SignatureStatus.Invalid, name, "The SLH-DSA signature does not verify.", "FIPS 205 §10.3");
     }
 
     private static SignatureVerification VerifyMlDsaWithContext(SignatureSpec spec, PublicKeyInfo key, ReadOnlySpan<byte> data, ReadOnlySpan<byte> signature, string name)

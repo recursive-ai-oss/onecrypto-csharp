@@ -171,4 +171,57 @@ public sealed partial class PrivateKeyInfo
             CryptographicOperations.ZeroMemory(expanded);
         }
     }
+
+    /// <summary>
+    /// The key as this library's SLH-DSA private key (RFC 9909 §6: the privateKey octets are the 4n-octet FIPS 205 private key).
+    /// It runs on the library's own implementation on every platform. The caller disposes the result.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The key is not an SLH-DSA key.</exception>
+    /// <exception cref="PkcsParseException">The private key has the wrong length for its parameter set.</exception>
+    public SlhDsaPrivateKey ToSlhDsaPrivateKey()
+    {
+        Require(KeyAlgorithm.SlhDsa);
+        if (!PostQuantum.TrySlhDsaSet(Algorithm.Oid, out SlhDsaVariant set))
+        {
+            throw new NotSupportedException("Unknown SLH-DSA parameter set.");
+        }
+
+        if (PrivateKey.Length != SlhDsaScheme.GetPrivateKeySize(set))
+        {
+            throw PkcsFail.Invalid("SLH-DSA-PrivateKey", $"{Algorithm.Name} private keys are {SlhDsaScheme.GetPrivateKeySize(set)} octets (RFC 9909 §6).");
+        }
+
+        try
+        {
+            return SlhDsaPrivateKey.FromPrivateKey(set, PrivateKey);
+        }
+        catch (CryptographicException ex)
+        {
+            throw PkcsFail.Invalid("SLH-DSA-PrivateKey", ex.Message);
+        }
+    }
+
+    /// <summary>An SLH-DSA key as PKCS#8 (RFC 9909 §6: the FIPS 205 private key as the privateKey octets).</summary>
+    public static PrivateKeyInfo FromSlhDsaPrivateKey(SlhDsaPrivateKey key)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        byte[] sk = new byte[SlhDsaScheme.GetPrivateKeySize(key.ParameterSet)];
+        try
+        {
+            key.ExportPrivateKey(sk);
+            var w = new Asn1Writer();
+            w.PushSequence();
+            w.WriteInteger(0);
+            w.PushSequence();
+            w.WriteObjectIdentifier(PostQuantum.SlhDsaOid(key.ParameterSet));
+            w.Pop();
+            w.WriteOctetString(sk);
+            w.Pop();
+            return Wrap(w);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(sk);
+        }
+    }
 }

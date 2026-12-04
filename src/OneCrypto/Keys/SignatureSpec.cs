@@ -18,6 +18,8 @@ public enum SignatureKind
     Ed448 = 5,
     /// <summary>ML-DSA over the message with a context, empty by default (FIPS 204 §5.2). The parameter set follows the key.</summary>
     MlDsa = 6,
+    /// <summary>SLH-DSA over the message with a context, empty by default (FIPS 205 §10.2, the pure scheme). The parameter set follows the key.</summary>
+    SlhDsa = 7,
 }
 
 /// <summary>How a signature is encoded on the wire.</summary>
@@ -111,6 +113,18 @@ public sealed class SignatureSpec : IEquatable<SignatureSpec>
         return new(SignatureKind.MlDsa, default, EcdsaSignatureFormat.Der, context.ToArray());
     }
 
+    /// <summary>SLH-DSA (the pure signing of FIPS 205 Algorithm 22) with a context of at most 255 octets; empty is what RFC 9909 uses in X.509.</summary>
+    /// <exception cref="ArgumentException">The context is longer than 255 octets.</exception>
+    public static SignatureSpec SlhDsa(ReadOnlySpan<byte> context = default)
+    {
+        if (context.Length > 255)
+        {
+            throw new ArgumentException("An SLH-DSA context is at most 255 octets.", nameof(context));
+        }
+
+        return new(SignatureKind.SlhDsa, default, EcdsaSignatureFormat.Der, context.ToArray());
+    }
+
     /// <summary>
     /// The spec a key of this kind uses unless told otherwise: RSA gets PKCS #1 v1.5 with SHA-256 (PSS for an RSA-PSS key), ECDSA the hash that matches the
     /// curve (SHA-256, SHA-384, SHA-512), and EdDSA and ML-DSA their only form.
@@ -128,6 +142,7 @@ public sealed class SignatureSpec : IEquatable<SignatureSpec>
             case KeyAlgorithm.Ed25519: return Ed25519();
             case KeyAlgorithm.Ed448: return Ed448();
             case KeyAlgorithm.MlDsa: return MlDsa();
+            case KeyAlgorithm.SlhDsa: return SlhDsa();
             default: throw new ArgumentException($"A {key.Algorithm.Name} key has no signature scheme here.", nameof(key));
         }
     }
@@ -175,9 +190,10 @@ public sealed class SignatureSpec : IEquatable<SignatureSpec>
             case SignatureKind.Ed25519: return AlgorithmIdentifier.Create(KnownOids.Ed25519);
             case SignatureKind.Ed448: return AlgorithmIdentifier.Create(KnownOids.Ed448);
             default:
-                if (key is null || key.KeyAlgorithm != KeyAlgorithm.MlDsa)
+                KeyAlgorithm expected = Kind == SignatureKind.SlhDsa ? KeyAlgorithm.SlhDsa : KeyAlgorithm.MlDsa;
+                if (key is null || key.KeyAlgorithm != expected)
                 {
-                    throw new NotSupportedException("The ML-DSA identifier follows the key's parameter set; pass the public key.");
+                    throw new NotSupportedException($"The {(Kind == SignatureKind.SlhDsa ? "SLH-DSA" : "ML-DSA")} identifier follows the key's parameter set; pass the public key.");
                 }
 
                 return AlgorithmIdentifier.Create(key.Algorithm.Oid);
@@ -195,6 +211,7 @@ public sealed class SignatureSpec : IEquatable<SignatureSpec>
             SignatureKind.Ecdsa => key.KeyAlgorithm == KeyAlgorithm.EllipticCurve,
             SignatureKind.Ed25519 => key.KeyAlgorithm == KeyAlgorithm.Ed25519,
             SignatureKind.Ed448 => key.KeyAlgorithm == KeyAlgorithm.Ed448,
+            SignatureKind.SlhDsa => key.KeyAlgorithm == KeyAlgorithm.SlhDsa,
             _ => key.KeyAlgorithm == KeyAlgorithm.MlDsa,
         };
     }
@@ -243,6 +260,7 @@ public sealed class SignatureSpec : IEquatable<SignatureSpec>
         SignatureKind.Ecdsa => $"ECDSA {Hash.Name} ({Format})",
         SignatureKind.Ed25519 => "Ed25519",
         SignatureKind.Ed448 => "Ed448",
+        SignatureKind.SlhDsa => "SLH-DSA",
         _ => "ML-DSA",
     };
 
@@ -273,7 +291,7 @@ public sealed class SignatureSpec : IEquatable<SignatureSpec>
         byte[] ctx = s.ReadOctetStringBytes();
         s.ThrowIfNotEmpty();
         bool digestKind = kind is SignatureKind.RsaPkcs1 or SignatureKind.RsaPss or SignatureKind.Ecdsa;
-        bool contextKind = kind is SignatureKind.Ed448 or SignatureKind.MlDsa;
+        bool contextKind = kind is SignatureKind.Ed448 or SignatureKind.MlDsa or SignatureKind.SlhDsa;
 
         // One canonical encoding per spec: fields that do not apply to a scheme must be empty, so a state re-encodes to the octets it was read from.
         if (!Enum.IsDefined(kind) || !Enum.IsDefined(format) || ctx.Length > 255
@@ -290,6 +308,7 @@ public sealed class SignatureSpec : IEquatable<SignatureSpec>
             SignatureKind.Ecdsa => Ecdsa(new HashAlgorithmName(hash), format),
             SignatureKind.Ed25519 => Ed25519(),
             SignatureKind.Ed448 => Ed448(ctx),
+            SignatureKind.SlhDsa => SlhDsa(ctx),
             _ => MlDsa(ctx),
         };
     }

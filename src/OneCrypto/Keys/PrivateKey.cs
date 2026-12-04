@@ -119,6 +119,13 @@ public static class PrivateKey
         return new MlDsaBackend(key, ownsKey);
     }
 
+    /// <summary>Wraps one of the library's SLH-DSA private keys (FIPS 205). This is the default route on every platform.</summary>
+    public static ISigningKey FromSlhDsa(SlhDsaPrivateKey key, bool ownsKey = false)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        return new SlhDsaBackend(key, ownsKey);
+    }
+
     /// <summary>
     /// Wraps one of the library's ML-KEM decapsulation keys (FIPS 203). This is the default route on every platform.
     /// </summary>
@@ -429,6 +436,38 @@ public static class PrivateKey
         }
 
         public byte[] SignDigest(ReadOnlySpan<byte> digest, SignatureSpec spec) => throw new NotSupportedException("ML-DSA signs the message, not a digest.");
+    }
+
+    private sealed class SlhDsaBackend : Backend<SlhDsaPrivateKey>, ISigningKey
+    {
+        public SlhDsaBackend(SlhDsaPrivateKey key, bool owns)
+            : base(key, owns, Ed(PostQuantum.SlhDsaOid(key.ParameterSet), key.PublicKey.ToArray()), KeyCapabilities.Sign)
+        {
+        }
+
+        public SignatureSpec DefaultSpec => SignatureSpec.SlhDsa();
+
+        public bool Supports(SignatureSpec spec) => spec.Kind == SignatureKind.SlhDsa;
+
+        public byte[] Sign(ReadOnlySpan<byte> data, SignatureSpec spec)
+        {
+            Live();
+            if (!Supports(spec))
+            {
+                throw NotThis(spec, "SLH-DSA");
+            }
+
+            // FIPS 205 §10.2.1: the hedged variant draws fresh randomness for every signature.
+            var sig = new byte[SlhDsaScheme.GetSignatureSize(Key.ParameterSet)];
+            if (!Key.TrySign(data, sig, out int written, spec.Context) || written != sig.Length)
+            {
+                throw new CryptographicException("SLH-DSA signing failed.");
+            }
+
+            return sig;
+        }
+
+        public byte[] SignDigest(ReadOnlySpan<byte> digest, SignatureSpec spec) => throw new NotSupportedException("SLH-DSA signs the message, not a digest.");
     }
 
     private sealed class OwnMlKemBackend : Backend<MlKemDecapsulationKey>, IDecryptionKey

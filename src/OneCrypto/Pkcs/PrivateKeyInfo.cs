@@ -518,6 +518,12 @@ public sealed partial class PrivateKeyInfo : IDisposable
                     return Spki(k.EncapsulationKey.ToArray());
                 }
 
+            case KeyAlgorithm.SlhDsa:
+                using (SlhDsaPrivateKey k = ToSlhDsaPrivateKey())
+                {
+                    return Spki(k.PublicKey.ToArray());
+                }
+
             default:
                 throw new NotSupportedException($"A public key cannot be derived for {Algorithm.Name}.");
         }
