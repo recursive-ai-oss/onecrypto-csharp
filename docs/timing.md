@@ -382,3 +382,24 @@ data-independent part alone, so there is no Argon2id target. Argon2d and scrypt 
 | arm64 (Apple M2) | 1.68 | 0.78 |
 
 Both pass (threshold 4.5). The Argon2id step that derives the key is data-dependent by design and is not covered by the claim.
+
+## ML-KEM
+
+Targets in `tests/Timing/MlKemTargets.cs` for the three parameter sets. The classes differ only in a secret:
+
+- `decapsulate-key-valid-ct`, `decapsulate-key-invalid-ct`: decapsulation under keys that share one public encapsulation key, so the matrix sampling (whose length depends on the public seed rho) is identical in both classes. The Fixed class has the real secret vector and implicit-rejection value, the Random class fresh random ones (the expanded key is imported with the checks of section 7.3, which look only at the public part). With a valid ciphertext the Fixed class accepts and the Random class rejects, so that target also covers the selection between the two outcomes; with an invalid ciphertext both reject.
+- `pair-decapsulate-valid-vs-invalid-ct`: one fixed key; the Fixed class decapsulates a valid ciphertext, the Random class that ciphertext with its last bit flipped.
+- `encapsulate-message`: fixed public key, secret message m.
+- `keygen-secret-stage-sigma`: the part of key generation that handles the secret (sampling s and e from sigma, the NTTs, the products, the encodings), with the matrix and rho fixed. A first version timed whole key generation and decapsulation under keys with different seeds; it flagged both (max |t| 557 for key generation, 11 and 96 for decapsulation) because the sampling of the public matrix takes a number of Keccak blocks that depends on rho, and rho differs between random keys but not between repeats of the fixed one. That is public data by design, so the targets were changed to hold rho fixed rather than to be read around.
+- `control-decapsulate-key-valid-ct`: both classes random.
+
+Run with `tools/timing.sh` or directly: `OneCrypto.Timing run ML-KEM-768 --n 100000` from the repository root, with `DOTNET_TieredCompilation=0`.
+
+**Results, indicative** (`class: heavy`, shared machines, 100,000 measurements per class; threshold 4.5):
+
+| Machine | Targets | Max abs t | Result |
+|---|---|---|---|
+| x64 Linux, 32 threads, load 1 to 10, .NET 10.0.402 | 15 targets over the three sets, plus the control | 2.82 (control 1.90) | all pass |
+| arm64 macOS, Apple silicon, load 4 to 10, .NET 10.0.403 | the same | 3.20 (control 1.61) | all pass |
+
+The compiled form of `Decaps`, `KPkeDecrypt`, `KPkeEncrypt`, `SamplePolyCbd`, `Ntt`, `InvNtt`, `MultiplyAccumulate`, `ByteEncode` and `ByteDecode` on x64 was read for conditional jumps: those that remain are bounds checks and loop counters. The selection of the shared secret compiles to a negate, or, shift, subtract and and/or masks over all 32 bytes.

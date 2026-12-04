@@ -105,6 +105,38 @@ Documented exceptions to the bar:
 2. **AES key wrap on x64** is 1.52×: RFC 3394 key wrap is a chain of dependent single-block AES calls, and the cost is the platform's per-call overhead; OneCrypto does not reimplement AES.
 3. **ECDSA P-256 verification**, worst row: 1.68× for a certificate, 1.69× for a 1 KiB CMS message and 1.66× for a P-256 time-stamp token on x64 (1.16 and 1.15 on arm64). Verification calls the platform's ECDSA and is within 4% of the platform called directly; the area geomeans meet the bar.
 
+## ML-KEM (FIPS 203)
+
+OneCrypto's own implementation, used on every platform ([pq.md](pq.md#ml-kem-fips-203)). Counts are cases run / passed / failed / skipped.
+
+| Suite | Result |
+|---|---|
+| NIST ACVP `ML-KEM-keyGen-FIPS203` | 75 / 75 / 0 / 0 |
+| NIST ACVP `ML-KEM-encapDecap-FIPS203` | 165 / 165 / 0 / 0 |
+| NIST ACVP `ML-KEM-encapDecap-FIPS203-tr1` (seed and expanded decapsulation, key checks) | 261 / 261 / 0 / 0 |
+| Wycheproof `mlkem_{512,768,1024}_test` | 200, 201, 202 cases, all passed |
+| Wycheproof `_encaps_test` | 261, 265, 269 cases, all passed |
+| Wycheproof `_keygen_seed_test` | 100 each, all passed |
+| Wycheproof `_semi_expanded_decaps_test` | 9 each, all passed |
+| C2SP CCTV intermediate values | 12 checks per set, all passed |
+| C2SP CCTV modulus (every invalid encapsulation key) | 775, 780, 1040 keys, all rejected |
+| C2SP CCTV strcmp, unlucky sampling | 1 vector per set each, all passed |
+| C2SP CCTV accumulated, 10,000 tests per set | hash matches for all three sets |
+| openssl 3.5.9 (derive from seed, then each side decapsulates the other's ciphertext) | 3 sets x 3 rounds, no difference |
+| Platform `MLKem` (where present) | 5 rounds per set, keys, secrets and implicit-rejection secrets equal |
+
+The suites ran on x64 Linux; on macOS arm64 the CCTV files pass as well (the NIST and Wycheproof files were not fetched there).
+
+**Speed (indicative, `class: heavy` runs on shared machines, not publishable).** Median time per operation, ours / BouncyCastle 2.7.0, ratio below 1 is faster; ours allocates nothing on the span path, BouncyCastle 12 to 32 KB per call.
+
+| Operation | x64 (512 / 768 / 1024) | arm64 (512 / 768 / 1024) |
+|---|---|---|
+| Key generation from a seed | 0.59 / 0.59 / 0.54 | 0.78 / 0.79 / 0.77 |
+| Encapsulation | 0.85 / 0.82 / 0.74 | 1.09 / 1.10 / 1.06 |
+| Decapsulation | 0.73 / 0.74 / 0.67 | 0.96 / 0.95 / 0.94 |
+
+On arm64, encapsulation is above the bar's geomean of 1.0 (worst row 1.10, inside the 1.25 row limit): there is no vectorised four-way Keccak there yet. The platform's `MLKem` was not available on either machine, so no native row. Machines: x64, a 32-thread Linux host with .NET 10.0.402 and load 1 to 9 during the runs; arm64, an Apple-silicon Mac with .NET 10.0.403 and load 4 to 10.
+
 ## Robustness
 
 Every parser has a fuzz target (`fuzz/`). All 30 targets ran 600 s each on the 0.4 tree, libFuzzer with SharpFuzz, four at a time with their own work directories, with no crash, hang or memory blow-up and no finding. The three added since 0.3 are `agents` (the Assuan, S-expression and ssh-agent readers), `csc` (Cloud Signature Consortium responses) and `pkcs11attrs` (lengths and attributes a PKCS #11 module reports). Every finding made during development is a committed regression test. Limits are on by default. The batches were built before the last small changes of the release (a type move in `.OpenPgp` and the help text of the tool), which touch no parser.
@@ -142,6 +174,7 @@ Secret-handling code is written without secret-dependent branches, memory indice
   - **Claimed on arm64 only; x64 pending a publishable run:** Twofish and Camellia-128 key setup, ChaCha20-Poly1305 and IDEA with secret data, and the ChaCha20-Poly1305 key targets (withdrawn on x64 for 0.4: a publishable 0.4 x64 run flagged `encrypt-key-17B` 6.49 and `decrypt-wrong-tag-key-100B` 8.43; under investigation). Each flagged in at least one 0.3 x64 run, by 0.1–15 ns. The causes were found for 0.4 (the platform's zeroing inside the timed key-setup call, a store-to-load pattern in the ChaCha20-Poly1305 fallback that is now fixed, and a harness effect for IDEA), and the 0.4 arm64 run passes everywhere; the 0.4 x64 runs were not publishable ([timing.md](timing.md#results-04-release-runs)).
   - **No claim:** the RSA PKCS #1 session-key path, which has a residual in the platform's RSA decryption.
   - **Argon2i** keeps its claim from the 0.1 runs on both machines; it is not part of the release groups.
+- **ML-KEM (indicative short runs, 100,000 measurements per class, x64 and arm64):** no secret-dependent branch or index in key generation from a seed, encapsulation and decapsulation, and no division by a variable value. Measured on x64 and arm64 with every target below the 4.5 threshold ([timing.md](timing.md#ml-kem)): decapsulation under keys that differ in the secret vector and implicit-rejection value, with valid and with invalid ciphertexts; the implicit-rejection path (the same key given a valid and an invalid ciphertext); encapsulation with a secret message; the secret stage of key generation with a secret sigma. The claim does not cover the duration of sampling the public matrix, which depends on the public seed rho and is therefore different for different keys. Not yet a publishable-run claim.
 - **Argon2id** uses data-dependent memory access after its first half-pass by design (RFC 9106 §3.4); only Argon2i is data-independent.
 
 This library has not been independently audited.
