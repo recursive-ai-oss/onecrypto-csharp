@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using RecursiveAI.OneCrypto.Asn1;
 using RecursiveAI.OneCrypto.Internal;
 using RecursiveAI.OneCrypto.Keys;
+using RecursiveAI.OneCrypto.Policy;
 using RecursiveAI.OneCrypto.Primitives;
 using RecursiveAI.OneCrypto.Wire.Cms;
 using RecursiveAI.OneCrypto.X509;
@@ -82,6 +83,9 @@ public abstract class CmsDecryptionKey : IDisposable
 
     /// <summary>An ML-KEM private key; the key stays owned by the caller.</summary>
     public static CmsDecryptionKey FromMLKem(MLKem key, Certificate? certificate = null) => new KeyAdapter(PrivateKey.FromMLKem(key), certificate, true);
+
+    /// <summary>An ML-KEM decapsulation key of this library; the key stays owned by the caller.</summary>
+    public static CmsDecryptionKey FromMlKemDecapsulationKey(MlKemDecapsulationKey key, Certificate? certificate = null) => new KeyAdapter(PrivateKey.FromMlKemDecapsulationKey(key), certificate, true);
 
     /// <summary>A symmetric key-encryption key and the identifier senders name it by.</summary>
     public static CmsDecryptionKey FromKeyEncryptionKey(ReadOnlySpan<byte> kek, ReadOnlySpan<byte> keyIdentifier) => new KekKey(kek, keyIdentifier);
@@ -404,6 +408,14 @@ public abstract class CmsRecipient
         return new KemRecipient(certificate, identifier);
     }
 
+    /// <summary>As <see cref="Kem(Certificate, CmsIdentifierKind)"/>, with the policy deciding where ML-KEM runs: the platform in FIPS mode, the library's own code otherwise.</summary>
+    public static CmsRecipient Kem(Certificate certificate, CmsIdentifierKind identifier, CryptoPolicy policy)
+    {
+        ArgumentNullException.ThrowIfNull(certificate);
+        ArgumentNullException.ThrowIfNull(policy);
+        return new KemRecipient(certificate, identifier) { UsePlatform = policy.FipsMode };
+    }
+
     private static byte[] Octets(byte[] v) => DerWriter.OctetString(v);
 
     private sealed class KeyTransportRecipient : CmsRecipient
@@ -621,6 +633,8 @@ public abstract class CmsRecipient
             _kind = kind;
         }
 
+        internal bool UsePlatform { get; init; }
+
         internal override PublicKeyInfo? PublicKey => _cert.PublicKey;
 
         internal override int Version => 0;
@@ -632,12 +646,24 @@ public abstract class CmsRecipient
                 throw new ArgumentException("The certificate does not carry an ML-KEM key.");
             }
 
-            Platform.RequireMlKem();
+            byte[] ciphertext;
+            byte[] secret;
+            if (UsePlatform)
+            {
+                PlatformPostQuantum.MlKemEncapsulate(_cert.PublicKey.Encoded.Span, out ciphertext, out secret);
+            }
+            else
+            {
+                MlKemSet set = _cert.PublicKey.Algorithm.Oid switch { KnownOids.MlKem512 => MlKemSet.MlKem512, KnownOids.MlKem768 => MlKemSet.MlKem768, _ => MlKemSet.MlKem1024 };
+                MlKemEncapsulationKey ek = MlKemEncapsulationKey.FromBytes(set, _cert.PublicKey.KeyBits.Span);
+                ciphertext = new byte[MlKemFips203.CiphertextSize(set)];
+                secret = new byte[MlKemFips203.SharedSecretSize];
+                if (!ek.TryEncapsulate(ciphertext, secret))
+                {
+                    throw new CryptographicException("ML-KEM encapsulation failed.");
+                }
+            }
 
-#pragma warning disable SYSLIB5006 // The platform ML-KEM key import is experimental; this is the only file that touches it, and results say preview.
-            using MLKem kem = MLKem.ImportSubjectPublicKeyInfo(_cert.PublicKey.Encoded.Span);
-#pragma warning restore SYSLIB5006
-            kem.Encapsulate(out byte[] ciphertext, out byte[] secret);
             AlgorithmIdentifier wrap = AlgorithmIdentifier.Create(CmsOids.Aes256Wrap);
             byte[] kek = CmsCiphers.KemKek(CmsOids.HkdfSha256, secret, wrap, 32, default);
             byte[] wrapped = CmsCiphers.AesWrap(kek, cek);

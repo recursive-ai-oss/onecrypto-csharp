@@ -801,7 +801,7 @@ internal sealed class CryptoLoader
                     owned.Add(signing);
                     break;
                 case KeyAlgorithm.MlKem:
-                    decryption = Keys.PrivateKey.FromMLKem(info.ToMLKem(), ownsKey: true);
+                    decryption = Keys.PrivateKey.FromMlKemDecapsulationKey(info.ToMlKemDecapsulationKey(), ownsKey: true);
                     owned.Add(decryption);
                     break;
             }

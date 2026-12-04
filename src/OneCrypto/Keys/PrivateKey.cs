@@ -119,7 +119,19 @@ public static class PrivateKey
         return new MlDsaBackend(key, ownsKey);
     }
 
-    /// <summary>Wraps an ML-KEM private key for decapsulation (FIPS 203). Needs a platform with ML-KEM.</summary>
+    /// <summary>
+    /// Wraps one of the library's ML-KEM decapsulation keys (FIPS 203). This is the default route on every platform.
+    /// </summary>
+    public static IDecryptionKey FromMlKemDecapsulationKey(MlKemDecapsulationKey key, bool ownsKey = false)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        return new OwnMlKemBackend(key, ownsKey);
+    }
+
+    /// <summary>
+    /// Wraps a platform ML-KEM private key for decapsulation (FIPS 203): for keys the operating system, a TPM or an HSM holds, and for FIPS mode.
+    /// Needs a platform with ML-KEM.
+    /// </summary>
     public static IDecryptionKey FromMLKem(MLKem key, bool ownsKey = false)
     {
         ArgumentNullException.ThrowIfNull(key);
@@ -417,6 +429,37 @@ public static class PrivateKey
         }
 
         public byte[] SignDigest(ReadOnlySpan<byte> digest, SignatureSpec spec) => throw new NotSupportedException("ML-DSA signs the message, not a digest.");
+    }
+
+    private sealed class OwnMlKemBackend : Backend<MlKemDecapsulationKey>, IDecryptionKey
+    {
+        public OwnMlKemBackend(MlKemDecapsulationKey key, bool owns)
+            : base(key, owns, MlPublic(MlKemName(key.Set), key.EncapsulationKey.ToArray()), KeyCapabilities.Decrypt)
+        {
+        }
+
+        private static string MlKemName(MlKemSet set) => set switch { MlKemSet.MlKem512 => "ML-KEM-512", MlKemSet.MlKem768 => "ML-KEM-768", _ => "ML-KEM-1024" };
+
+        public bool Supports(DecryptionSpec spec) => spec.Kind == DecryptionKind.MlKem;
+
+        public byte[] Decrypt(ReadOnlySpan<byte> ciphertext, DecryptionSpec spec)
+        {
+            Live();
+            if (!Supports(spec))
+            {
+                throw new NotSupportedException($"An ML-KEM key cannot decrypt with {spec}.");
+            }
+
+            // FIPS 203 §6.3: decapsulation never fails on a well-sized ciphertext (implicit rejection); a wrong size is the caller's error.
+            var secret = new byte[MlKemFips203.SharedSecretSize];
+            if (!Key.TryDecapsulate(ciphertext, secret))
+            {
+                CryptographicOperations.ZeroMemory(secret);
+                throw new CryptographicException("The ML-KEM ciphertext has the wrong length for this key.");
+            }
+
+            return secret;
+        }
     }
 
     private sealed class MlKemBackend : Backend<MLKem>, IDecryptionKey

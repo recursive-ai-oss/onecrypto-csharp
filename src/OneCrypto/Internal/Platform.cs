@@ -12,6 +12,9 @@ internal enum Provider
     /// <summary>The platform lacks it and a narrow managed fallback does it (verify-only, or written with no secret-dependent branch or index).</summary>
     Fallback,
 
+    /// <summary>The library's own implementation, used on every platform by default (post-quantum algorithms).</summary>
+    Own,
+
     /// <summary>Neither: calls throw <see cref="AlgorithmNotSupportedException"/>.</summary>
     Unsupported,
 }
@@ -254,13 +257,13 @@ internal static class Platform
         new(what + " on this curve", Describe(), "the platform lacks the curve or its parameters; private-key operations have no managed fallback", cause);
 
     /// <summary>Throws unless the platform has ML-KEM (FIPS 203).</summary>
-    public static void RequireMlKem() => Require("ML-KEM", MLKem.IsSupported);
+    public static void RequireMlKem() => Require("ML-KEM", PlatformPostQuantum.MlKemSupported);
 
     /// <summary>Throws unless the platform has ML-DSA (FIPS 204).</summary>
-    public static void RequireMlDsa() => Require("ML-DSA", MLDsa.IsSupported);
+    public static void RequireMlDsa() => Require("ML-DSA", PlatformPostQuantum.MlDsaSupported);
 
     /// <summary>Throws unless the platform has SLH-DSA (FIPS 205).</summary>
-    public static void RequireSlhDsa() => Require("SLH-DSA", IsSlhDsaSupported());
+    public static void RequireSlhDsa() => Require("SLH-DSA", PlatformPostQuantum.SlhDsaSupported);
 
     private static string DefaultReason() =>
         OpenSslVersion is { } v
@@ -341,9 +344,10 @@ internal static class Platform
             new("AES-CCM (CMS AuthEnvelopedData when asked for)", HasAes && AesCcm.IsSupported ? Provider.Bcl : Provider.Unsupported, string.Empty),
             new("RSA sign, decrypt", NoFallback(!IsBrowserLike), "no fallback: private-key operations are never done in managed code"),
             new("ECDSA, ECDH sign and agree", NoFallback(!IsBrowserLike), "no fallback: private-key operations are never done in managed code"),
-            new("ML-KEM", NoFallback(MLKem.IsSupported), "no fallback"),
-            new("ML-DSA", NoFallback(MLDsa.IsSupported), "no fallback"),
-            new("SLH-DSA", NoFallback(IsSlhDsaSupported()), "no fallback; the platform's API is a preview"),
+            new("ML-KEM, ML-DSA, SLH-DSA, LMS/HSS, XMSS/XMSS^MT", Provider.Own, "the library's own implementation, on every platform"),
+            new("ML-KEM on the platform", NoFallback(PlatformPostQuantum.MlKemSupported), "FIPS mode and OS/HSM keys only"),
+            new("ML-DSA on the platform", NoFallback(PlatformPostQuantum.MlDsaSupported), "FIPS mode and OS/HSM keys only"),
+            new("SLH-DSA on the platform", NoFallback(PlatformPostQuantum.SlhDsaSupported), "FIPS mode and OS/HSM keys only"),
         };
         return rows;
     }
@@ -364,6 +368,7 @@ internal static class Platform
             {
                 Provider.Bcl => "platform",
                 Provider.Fallback => "managed fallback",
+                Provider.Own => "library",
                 _ => "not supported",
             };
             sb.Append("| ").Append(row.Algorithm).Append(" | ").Append(by).Append(" | ").Append(row.Note).Append(" |\n");
@@ -375,10 +380,6 @@ internal static class Platform
 
     private static Provider NoFallback(bool bcl) => bcl ? Provider.Bcl : Provider.Unsupported;
 
-    // The platform's SLH-DSA API is marked experimental (SYSLIB5006); the single use is this probe, which is one property read.
-#pragma warning disable SYSLIB5006
-    private static bool IsSlhDsaSupported() => SlhDsa.IsSupported;
-#pragma warning restore SYSLIB5006
 
     private sealed class Scope : IDisposable
     {

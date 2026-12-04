@@ -41,7 +41,7 @@ internal sealed class RecipientKit
 
     public CmsDecryptionKey Key() => _open();
 
-    public static bool IsAvailable(RecipKind k) => k != RecipKind.MlKem768 || MLKem.IsSupported;
+    public static bool IsAvailable(RecipKind k) => true;
 
     public static RecipientKit Get(RecipKind kind)
     {
@@ -119,13 +119,12 @@ internal sealed class RecipientKit
 
             default:
                 {
-#pragma warning disable SYSLIB5006 // ML-KEM key import and export are experimental in the platform; the tests use them to build keys.
-                    var kem = MLKem.GenerateKey(MLKemAlgorithm.MLKem768);
-                    Certificate c = Issue("Mia Recipient", PublicKeyInfo.Parse(kem.ExportSubjectPublicKeyInfo()), KeyUsages.KeyEncipherment);
+var kem = RecursiveAI.OneCrypto.Primitives.MlKemDecapsulationKey.Generate(RecursiveAI.OneCrypto.Primitives.MlKemSet.MlKem768);
                     // RFC 9935: the seed-only private key form.
-                    byte[] pkcs8 = [.. Convert.FromHexString("3054020100300b0609608648016503040402" + "04428040"), .. kem.ExportPrivateSeed()];
-#pragma warning restore SYSLIB5006
-                    return new RecipientKit(kind, c, () => CmsDecryptionKey.FromMLKem(kem, c), Pem(pkcs8));
+                    using RecursiveAI.OneCrypto.Pkcs.PrivateKeyInfo info = RecursiveAI.OneCrypto.Pkcs.PrivateKeyInfo.FromMlKemDecapsulationKey(kem);
+                    Certificate c = Issue("Mia Recipient", info.GetPublicKey(), KeyUsages.KeyEncipherment);
+                    byte[] pkcs8 = info.ExportEncoded();
+                    return new RecipientKit(kind, c, () => CmsDecryptionKey.FromMlKemDecapsulationKey(kem, c), Pem(pkcs8));
                 }
         }
     }
