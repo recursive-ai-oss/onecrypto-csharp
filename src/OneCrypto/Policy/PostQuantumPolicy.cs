@@ -73,9 +73,10 @@ public sealed partial record CryptoPolicy
     public PostQuantumMode PostQuantum { get; init; } = PostQuantumMode.Hybrid;
 
     /// <summary>
-    /// When true, a quantum-vulnerable public key is flagged (rule <c>key.quantum-vulnerable</c>) every time it is verified with or decrypted to, with the
-    /// transition dates of NIST IR 8547 and CNSA 2.0. The data is still accepted unless <see cref="PostQuantum"/> is <see cref="PostQuantumMode.PostQuantumOnly"/>
-    /// and the use is new data. Default true, except under <see cref="Permissive"/>. A flag is a note, not a failure: <see cref="PolicyDecision.IsAllowed"/> stays true.
+    /// When true, a quantum-vulnerable public key carries an advisory (<see cref="PolicyDecision.Advisory"/>, collected in <see cref="PolicyReport.Advisories"/>)
+    /// every time it is verified with or decrypted to, naming the NIST IR 8547 and CNSA 2.0 transition dates. Under <see cref="Standard"/> and <see cref="Strict"/>
+    /// the verdict does not change. Under <see cref="PostQuantumMode.PostQuantumOnly"/> it becomes a Flagged finding (rule <c>key.quantum-vulnerable</c>) when
+    /// reading and a rejection for new data. Default true, except under <see cref="Permissive"/>.
     /// </summary>
     public bool FlagQuantumVulnerable { get; init; } = true;
 
@@ -136,10 +137,13 @@ public sealed partial record CryptoPolicy
 
             if (FlagQuantumVulnerable && PostQuantum != PostQuantumMode.Off && !isNew)
             {
-                // Not passed through Finish: a quantum-vulnerable key is a note until the transition dates, so Strict flags it rather than rejecting it.
-                return new(PolicyVerdict.Flagged, use, name, "key.quantum-vulnerable",
-                    "A large quantum computer breaks this algorithm (Shor); NIST IR 8547 deprecates it after 2030 and disallows it after 2035, CNSA 2.0 requires PQ-only by 2030-2035.",
-                    "NIST IR 8547 §4; NSA CNSA 2.0 algorithm requirements");
+                const string Why = "A large quantum computer breaks this algorithm (Shor); NIST IR 8547 deprecates it after 2030 and disallows it after 2035, CNSA 2.0 requires post-quantum algorithms alone by 2030 to 2035.";
+                const string Ref = "NIST IR 8547 §4; NSA CNSA 2.0 algorithm requirements";
+
+                // Under CNSA 2.0 reading classical data is a warning; elsewhere it is a note only, so classical signatures keep verifying as before.
+                return PostQuantum == PostQuantumMode.PostQuantumOnly
+                    ? new(PolicyVerdict.Flagged, use, name, "key.quantum-vulnerable", Why, Ref) { Advisory = Why }
+                    : new(PolicyVerdict.Accepted, use, name, string.Empty, string.Empty, Ref) { Advisory = "key.quantum-vulnerable: " + Why };
             }
 
             return null;

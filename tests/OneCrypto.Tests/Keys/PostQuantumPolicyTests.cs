@@ -31,17 +31,21 @@ public class PostQuantumPolicyTests
     [Theory]
     [InlineData(CryptoUse.Verify)]
     [InlineData(CryptoUse.Decrypt)]
-    public void ClassicalKeysAreFlaggedWhenReadUnderStandardAndCnsa2(CryptoUse use)
+    public void ClassicalKeysCarryAnAdvisoryUnderStandardAndAreFlaggedUnderCnsa2(CryptoUse use)
     {
-        foreach (CryptoPolicy p in new[] { CryptoPolicy.Standard, CryptoPolicy.Strict, CryptoPolicy.Cnsa2 })
+        foreach (CryptoPolicy p in new[] { CryptoPolicy.Standard, CryptoPolicy.Strict })
         {
             PolicyDecision d = p.CheckKey(Rsa(), use, Now);
-            Assert.Equal(PolicyVerdict.Flagged, d.Verdict);
-            Assert.Equal("key.quantum-vulnerable", d.Rule);
-            Assert.True(d.IsAllowed);
+            Assert.Equal(PolicyVerdict.Accepted, d.Verdict);
+            Assert.Contains("key.quantum-vulnerable", d.Advisory);
+            Assert.Single(new PolicyReport([d]).Advisories);
         }
 
-        Assert.Equal(PolicyVerdict.Accepted, CryptoPolicy.Permissive.CheckKey(Rsa(), use, Now).Verdict);
+        PolicyDecision c = CryptoPolicy.Cnsa2.CheckKey(Rsa(), use, Now);
+        Assert.Equal(PolicyVerdict.Flagged, c.Verdict);
+        Assert.Equal("key.quantum-vulnerable", c.Rule);
+        Assert.True(c.IsAllowed);
+        Assert.Equal(string.Empty, CryptoPolicy.Permissive.CheckKey(Rsa(), use, Now).Advisory);
     }
 
     [Fact]
