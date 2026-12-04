@@ -155,7 +155,7 @@ internal static class MlDsaCore
     /// A half-byte is rejected when it is out of range. The rejected values are discarded, so what varies with the seed is how many
     /// half-bytes are read, not any value that is kept.
     /// </summary>
-    internal static void ExpandS(MlDsaParameters p, ReadOnlySpan<byte> rhoPrime, int index, Span<int> s)
+    internal static void ExpandS(MlDsaParameters p, ReadOnlySpan<byte> rhoPrime, int index, Span<int> s, out int halfBytesRead)
     {
         Span<byte> counter = stackalloc byte[2];
         counter[0] = (byte)index;
@@ -168,11 +168,13 @@ internal static class MlDsaCore
             Span<byte> stream = heap is null ? stack : heap;
             Keccak.Hash(Keccak.RateShake256, Keccak.SuffixShake, stream[..length], rhoPrime, counter);
             int count = 0;
+            int examined = 0;
             for (int pos = 0; pos < length && count < N; pos++)
             {
                 int b = stream[pos];
                 for (int half = 0; half < 2 && count < N; half++)
                 {
+                    examined++;
                     int nibble = (b >> (4 * half)) & 15;
                     if (p.Eta == 2)
                     {
@@ -197,6 +199,7 @@ internal static class MlDsaCore
 
             if (count == N)
             {
+                halfBytesRead = examined;
                 return;
             }
 
@@ -267,6 +270,29 @@ internal static class MlDsaCore
         }
     }
 
+    /// <summary>
+    /// The number of half-bytes that sampling s1 and s2 reads for a seed: the one thing about key generation that varies with the seed
+    /// by design. The timing tests use it to compare seeds that cost the same.
+    /// </summary>
+    internal static int SamplingCost(MlDsaParameters p, ReadOnlySpan<byte> seed)
+    {
+        Span<byte> parameters = stackalloc byte[2];
+        parameters[0] = (byte)p.K;
+        parameters[1] = (byte)p.L;
+        Span<byte> expanded = stackalloc byte[128];
+        Keccak.Hash(Keccak.RateShake256, Keccak.SuffixShake, expanded, seed, parameters);
+        using var work = new MlDsaWork(1);
+        int total = 0;
+        for (int r = 0; r < p.L + p.K; r++)
+        {
+            ExpandS(p, expanded.Slice(32, 64), r, work.Poly(0), out int read);
+            total += read;
+        }
+
+        CryptographicOperations.ZeroMemory(expanded);
+        return total;
+    }
+
     /// <summary>KeyGen_internal (Algorithm 6): derives the public key and the expanded signing key from the 32-byte seed xi.</summary>
     internal static void KeyGen(MlDsaParameters p, ReadOnlySpan<byte> seed, Span<byte> publicKey, Span<byte> secretKey)
     {
@@ -286,7 +312,7 @@ internal static class MlDsaCore
         Span<int> t0 = work.Polys(p.L + (2 * p.K), p.K);
         for (int r = 0; r < p.L + p.K; r++)
         {
-            ExpandS(p, rhoPrime, r, work.Poly(r));
+            ExpandS(p, rhoPrime, r, work.Poly(r), out _);
         }
 
         DeriveT(p, rho, s1, s2, t1, t0);
@@ -396,7 +422,14 @@ internal static class MlDsaCore
         EncodePublicKey(p, secretKey[..32], t1, publicKey);
         Span<byte> tr = stackalloc byte[MlDsaParameters.TrSize];
         Keccak.Hash(Keccak.RateShake256, Keccak.SuffixShake, tr, publicKey[..p.PublicKeySize]);
-        bool t0Matches = decoded.Slice((p.L + p.K) * N, p.K * N).SequenceEqual(t0); // t0 is part of the key being checked, not a secret under attack
+        ReadOnlySpan<int> storedT0 = decoded.Slice((p.L + p.K) * N, p.K * N);
+        int t0Diff = 0;
+        for (int i = 0; i < storedT0.Length; i++)
+        {
+            t0Diff |= storedT0[i] ^ t0[i];
+        }
+
+        bool t0Matches = t0Diff == 0;
         bool trMatches = CryptographicOperations.FixedTimeEquals(tr, secretKey.Slice(64, MlDsaParameters.TrSize));
         return inRange & t0Matches & trMatches;
     }

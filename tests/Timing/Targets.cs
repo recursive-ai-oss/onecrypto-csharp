@@ -20,6 +20,7 @@ internal static class Targets
         .. FallbackTargets.Targets(),
         .. OpenPgpTargets.Targets(),
         .. CmsTargets.Targets(),
+        .. MlDsaTargets.Targets(),
     ];
 }
 
