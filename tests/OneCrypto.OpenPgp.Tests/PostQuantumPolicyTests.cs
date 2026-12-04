@@ -1,4 +1,5 @@
 using System.Text;
+using RecursiveAI.OneCrypto.OpenPgp.Packets;
 using RecursiveAI.OneCrypto.Policy;
 using Xunit;
 
@@ -46,5 +47,27 @@ public class PostQuantumPolicyTests
         Assert.Equal(PgpFailure.PolicyViolation, ex.Failure);
         // The same recipient is fine under the hybrid default.
         PgpMessageWriter.Write(new MemoryStream("x"u8.ToArray()), enc, new PgpWriteOptions { Now = T1, Recipients = [classical] });
+    }
+
+    [Theory]
+    [InlineData(PgpKeyProfile.Rfc4880Curve25519, 4)]
+    [InlineData(PgpKeyProfile.Rfc9580, 6)]
+    [InlineData(PgpKeyProfile.Rfc9580Ed448, 6)]
+    public void AnExistingKeyGainsAPostQuantumEncryptionSubkeyThatIsPreferred(PgpKeyProfile profile, int version)
+    {
+        PgpCertificate key = Generate(profile);
+        using PgpSecretKey primary = PgpSecretKey.Unlock(key.Primary, []);
+        PgpCertificate more = PgpKeyEditor.AddSubkey(key, primary, PgpSubkeyKind.PostQuantumEncryption, T0.AddDays(1), null);
+        PgpKey pq = more.Keys[^1];
+        Assert.Equal(profile == PgpKeyProfile.Rfc9580Ed448 ? PublicKeyAlgorithm.MlKem1024X448 : PublicKeyAlgorithm.MlKem768X25519, pq.Algorithm);
+        Assert.Equal((byte)version, pq.Packet.Version);
+        PgpCertificate pub = PgpCertificate.Parse(more.ExportPublic(armor: true));
+        using var enc = new MemoryStream();
+        PgpMessageWriter.Write(new MemoryStream("pq"u8.ToArray()), enc, new PgpWriteOptions { Now = T1, Recipients = [pub] });
+        using var dec = new MemoryStream();
+        PgpMessageReader.Read(new MemoryStream(enc.ToArray()), dec, new PgpReadOptions { Now = T1, SecretKeys = [more] });
+        Assert.Equal("pq", Encoding.UTF8.GetString(dec.ToArray()));
+        // Only the post-quantum subkey can open it: the same message is refused by the key without it.
+        Assert.ThrowsAny<PgpException>(() => PgpMessageReader.Read(new MemoryStream(enc.ToArray()), new MemoryStream(), new PgpReadOptions { Now = T1, SecretKeys = [key] }));
     }
 }
