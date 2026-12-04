@@ -40,6 +40,8 @@ public enum KeyAlgorithm
     Xmss,
     /// <summary>XMSS^MT (RFC 8391, RFC 9802); stateful.</summary>
     XmssMt,
+    /// <summary>A composite ML-KEM key: ML-KEM with X25519, X448 or ECDH (draft-ietf-lamps-pq-composite-kem).</summary>
+    CompositeMlKem,
 }
 
 /// <summary>How a signature check ended.</summary>
@@ -170,6 +172,7 @@ public sealed class PublicKeyInfo : IEquatable<PublicKeyInfo>
         KnownOids.XmssMtHashSig => KeyAlgorithm.XmssMt,
         _ when AlgorithmNames.SlhDsaName(oid) is not null => KeyAlgorithm.SlhDsa,
         _ when SignatureAlgorithms.IsComposite(oid) => KeyAlgorithm.CompositeMlDsa,
+        _ when Primitives.CompositeMlKem.TryFromOid(oid, out _) => KeyAlgorithm.CompositeMlKem,
         _ => KeyAlgorithm.Unknown,
     };
 

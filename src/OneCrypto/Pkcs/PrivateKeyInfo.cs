@@ -518,6 +518,12 @@ public sealed partial class PrivateKeyInfo : IDisposable
                     return Spki(k.EncapsulationKey.ToArray());
                 }
 
+            case KeyAlgorithm.CompositeMlKem:
+                using (CompositeMlKemPrivateKey k = ToCompositeMlKemPrivateKey())
+                {
+                    return Spki(k.PublicKey.ToArray());
+                }
+
             case KeyAlgorithm.SlhDsa:
                 using (SlhDsaPrivateKey k = ToSlhDsaPrivateKey())
                 {

@@ -196,6 +196,8 @@ public static class AlgorithmCatalog
                 return ctx.Algorithm(AlgorithmNames.Describe(oid), AlgorithmRole.Signature, oid);
             case KeyAlgorithm.HssLms or KeyAlgorithm.Xmss or KeyAlgorithm.XmssMt:
                 return ctx.Algorithm(AlgorithmNames.Describe(oid), AlgorithmRole.Signature, oid);
+            case KeyAlgorithm.CompositeMlKem:
+                return ctx.Algorithm("Composite ML-KEM (" + oid + ")", AlgorithmRole.KeyEstablishment, oid);
             case KeyAlgorithm.CompositeMlDsa:
                 return ctx.Algorithm("Composite ML-DSA (" + oid + ")", AlgorithmRole.Signature, oid);
             default:

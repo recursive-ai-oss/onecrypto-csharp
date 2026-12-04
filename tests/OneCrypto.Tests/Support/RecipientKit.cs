@@ -57,7 +57,7 @@ internal sealed class RecipientKit
         }
     }
 
-    private static Certificate Issue(string cn, PublicKeyInfo key, KeyUsages usages)
+    public static Certificate Issue(string cn, PublicKeyInfo key, KeyUsages usages)
     {
         SignerKit issuer = CmsKeys.Get(SigKind.P256);
         return CertificateBuilder.Create(

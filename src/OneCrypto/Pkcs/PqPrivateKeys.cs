@@ -173,6 +173,49 @@ public sealed partial class PrivateKeyInfo
     }
 
     /// <summary>
+    /// The key as this library's composite ML-KEM private key (draft-ietf-lamps-pq-composite-kem §5.1: the privateKey octets are the raw
+    /// ML-KEM seed followed by the traditional private key). The caller disposes the result.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The key is not a composite ML-KEM key.</exception>
+    /// <exception cref="PkcsParseException">The octets are not a valid key for the algorithm.</exception>
+    public CompositeMlKemPrivateKey ToCompositeMlKemPrivateKey()
+    {
+        Require(KeyAlgorithm.CompositeMlKem);
+        _ = CompositeMlKem.TryFromOid(Algorithm.Oid, out CompositeMlKemSet set);
+        try
+        {
+            return CompositeMlKemPrivateKey.FromBytes(set, PrivateKey);
+        }
+        catch (CryptographicException ex)
+        {
+            throw PkcsFail.Invalid("CompositeMlKemPrivateKey", ex.Message);
+        }
+    }
+
+    /// <summary>A composite ML-KEM key as PKCS#8.</summary>
+    public static PrivateKeyInfo FromCompositeMlKemPrivateKey(CompositeMlKemPrivateKey key)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        byte[] raw = key.ExportBytes();
+        try
+        {
+            var w = new Asn1Writer();
+            w.PushSequence();
+            w.WriteInteger(0);
+            w.PushSequence();
+            w.WriteObjectIdentifier(CompositeMlKem.GetOid(key.Set));
+            w.Pop();
+            w.WriteOctetString(raw);
+            w.Pop();
+            return Wrap(w);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(raw);
+        }
+    }
+
+    /// <summary>
     /// The key as this library's SLH-DSA private key (RFC 9909 §6: the privateKey octets are the 4n-octet FIPS 205 private key).
     /// It runs on the library's own implementation on every platform. The caller disposes the result.
     /// </summary>

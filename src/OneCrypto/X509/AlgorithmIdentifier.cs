@@ -156,10 +156,12 @@ internal static class AlgorithmNames
         KnownOids.Sha3256 => "SHA3-256",
         KnownOids.Sha3384 => "SHA3-384",
         KnownOids.Sha3512 => "SHA3-512",
-        _ => SlhDsaName(oid) ?? oid,
+        _ => SlhDsaName(oid) ?? CompositeKemName(oid) ?? oid,
     };
 
-    /// <summary>FIPS 205 parameter-set names for 2.16.840.1.101.3.4.3.20 to .31 (RFC 9909).</summary>
+    private static string? CompositeKemName(string oid) => Primitives.CompositeMlKem.TryFromOid(oid, out Primitives.CompositeMlKemSet set) ? "Composite ML-KEM (" + set + ")" : null;
+
+    /// <summary>FIPS 205 parameter-set names for 2.16.840.1.101.3.4.3.20 to .31 (RFC 9909); null for any other identifier.</summary>
     public static string? SlhDsaName(string oid)
     {
         const string prefix = "2.16.840.1.101.3.4.3.";

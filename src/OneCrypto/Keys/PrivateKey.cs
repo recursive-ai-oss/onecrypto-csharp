@@ -150,6 +150,13 @@ public static class PrivateKey
         return new HashBasedBackend<XmssMtPrivateKey>(key, ownsKey, KnownOids.XmssMtHashSig, key.PublicKey.ToArray(), static (k, m) => k.Sign(m));
     }
 
+    /// <summary>Wraps a composite ML-KEM private key (ML-KEM with X25519, X448 or ECDH). Decapsulation is asked for with <see cref="DecryptionSpec.MlKem"/>.</summary>
+    public static IDecryptionKey FromCompositeMlKem(CompositeMlKemPrivateKey key, bool ownsKey = false)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        return new CompositeMlKemBackend(key, ownsKey);
+    }
+
     /// <summary>
     /// Wraps one of the library's ML-KEM decapsulation keys (FIPS 203). This is the default route on every platform.
     /// </summary>
@@ -524,6 +531,27 @@ public static class PrivateKey
         }
 
         public byte[] SignDigest(ReadOnlySpan<byte> digest, SignatureSpec spec) => throw new NotSupportedException("SLH-DSA signs the message, not a digest.");
+    }
+
+    private sealed class CompositeMlKemBackend : Backend<CompositeMlKemPrivateKey>, IDecryptionKey
+    {
+        public CompositeMlKemBackend(CompositeMlKemPrivateKey key, bool owns)
+            : base(key, owns, Ed(CompositeMlKem.GetOid(key.Set), key.PublicKey.ToArray()), KeyCapabilities.Decrypt)
+        {
+        }
+
+        public bool Supports(DecryptionSpec spec) => spec.Kind == DecryptionKind.MlKem;
+
+        public byte[] Decrypt(ReadOnlySpan<byte> ciphertext, DecryptionSpec spec)
+        {
+            Live();
+            if (!Supports(spec))
+            {
+                throw new NotSupportedException($"A composite ML-KEM key cannot decrypt with {spec}.");
+            }
+
+            return Key.Decapsulate(ciphertext);
+        }
     }
 
     private sealed class OwnMlKemBackend : Backend<MlKemDecapsulationKey>, IDecryptionKey

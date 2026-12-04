@@ -800,6 +800,10 @@ internal sealed class CryptoLoader
                     signing = Keys.PrivateKey.FromMLDsa(info.ToMLDsa(), ownsKey: true);
                     owned.Add(signing);
                     break;
+                case KeyAlgorithm.CompositeMlKem:
+                    decryption = Keys.PrivateKey.FromCompositeMlKem(info.ToCompositeMlKemPrivateKey(), ownsKey: true);
+                    owned.Add(decryption);
+                    break;
                 case KeyAlgorithm.SlhDsa:
                     signing = Keys.PrivateKey.FromSlhDsa(info.ToSlhDsaPrivateKey(), ownsKey: true);
                     owned.Add(signing);

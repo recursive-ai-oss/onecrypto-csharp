@@ -156,7 +156,7 @@ public sealed partial record CryptoPolicy
 
         switch (key.KeyAlgorithm)
         {
-            case KeyAlgorithm.CompositeMlDsa:
+            case KeyAlgorithm.CompositeMlDsa or KeyAlgorithm.CompositeMlKem:
                 return new(isNew ? PolicyVerdict.Rejected : PolicyVerdict.Flagged, use, name, "key.composite.cnsa2",
                     "CNSA 2.0 uses post-quantum algorithms alone; a composite pairs one with a classical algorithm.", "NSA CNSA 2.0 algorithm requirements");
             case KeyAlgorithm.MlDsa when !upper.EndsWith("87", StringComparison.Ordinal):

@@ -1,6 +1,7 @@
 using RecursiveAI.OneCrypto;
 using RecursiveAI.OneCrypto.Pkcs;
 using RecursiveAI.OneCrypto.Primitives;
+using RecursiveAI.OneCrypto.X509;
 using OneCrypto.Tests.Support;
 
 namespace OneCrypto.Tests.Pkcs;
@@ -70,5 +71,23 @@ public class MlKemKeyFormTests
             File.WriteAllText(path, ours.ToPem());
             Assert.Equal(spki, OpenSslTool.Run("pkey", "-in", path, "-pubout").Output.Replace("\r", string.Empty, StringComparison.Ordinal).Trim());
         }
+    }
+
+    [Theory]
+    [InlineData(CompositeMlKemSet.MlKem768X25519)]
+    [InlineData(CompositeMlKemSet.MlKem1024P521)]
+    public void CompositeKemKeyAndCmsRecipientRoundTrip(CompositeMlKemSet set)
+    {
+        using CompositeMlKemPrivateKey key = CompositeMlKemPrivateKey.Generate(set);
+        using PrivateKeyInfo info = PrivateKeyInfo.FromCompositeMlKemPrivateKey(key);
+        using PrivateKeyInfo again = PrivateKeyInfo.Parse(info.ExportEncoded());
+        Assert.Equal(key.PublicKey.ToArray(), again.GetPublicKey().KeyBits.ToArray());
+        Assert.Equal(KeyAlgorithm.CompositeMlKem, again.GetPublicKey().KeyAlgorithm);
+
+        Certificate kemCert = RecipientKit.Issue("composite kem recipient", again.GetPublicKey(), KeyUsages.KeyEncipherment);
+        byte[] content = "composite hello"u8.ToArray();
+        EnvelopedData ed = EnvelopedData.Parse(EnvelopedData.Create(content, [CmsRecipient.Kem(kemCert)]).Encoded);
+        using CmsDecryptionKey dk = CmsDecryptionKey.FromCompositeMlKem(key, kemCert);
+        Assert.Equal(content, ed.Decrypt(dk));
     }
 }

@@ -87,6 +87,9 @@ public abstract class CmsDecryptionKey : IDisposable
     /// <summary>An ML-KEM decapsulation key of this library; the key stays owned by the caller.</summary>
     public static CmsDecryptionKey FromMlKemDecapsulationKey(MlKemDecapsulationKey key, Certificate? certificate = null) => new KeyAdapter(PrivateKey.FromMlKemDecapsulationKey(key), certificate, true);
 
+    /// <summary>A composite ML-KEM private key (ML-KEM with X25519, X448 or ECDH); the key stays owned by the caller.</summary>
+    public static CmsDecryptionKey FromCompositeMlKem(CompositeMlKemPrivateKey key, Certificate? certificate = null) => new KeyAdapter(PrivateKey.FromCompositeMlKem(key), certificate, true);
+
     /// <summary>A symmetric key-encryption key and the identifier senders name it by.</summary>
     public static CmsDecryptionKey FromKeyEncryptionKey(ReadOnlySpan<byte> kek, ReadOnlySpan<byte> keyIdentifier) => new KekKey(kek, keyIdentifier);
 
@@ -193,7 +196,7 @@ public abstract class CmsDecryptionKey : IDisposable
 
         public override byte[]? Decapsulate(AlgorithmIdentifier kem, ReadOnlySpan<byte> ciphertext)
         {
-            if (_key is not IDecryptionKey dk || _key.PublicKey.KeyAlgorithm != KeyAlgorithm.MlKem || kem.Oid != _key.PublicKey.Algorithm.Oid)
+            if (_key is not IDecryptionKey dk || _key.PublicKey.KeyAlgorithm is not (KeyAlgorithm.MlKem or KeyAlgorithm.CompositeMlKem) || kem.Oid != _key.PublicKey.Algorithm.Oid)
             {
                 return null;
             }
@@ -641,14 +644,20 @@ public abstract class CmsRecipient
 
         internal override byte[] Build(ReadOnlySpan<byte> cek)
         {
-            if (_cert.PublicKey.KeyAlgorithm != KeyAlgorithm.MlKem)
+            if (_cert.PublicKey.KeyAlgorithm is not (KeyAlgorithm.MlKem or KeyAlgorithm.CompositeMlKem))
             {
                 throw new ArgumentException("The certificate does not carry an ML-KEM key.");
             }
 
             byte[] ciphertext;
             byte[] secret;
-            if (UsePlatform)
+            if (_cert.PublicKey.KeyAlgorithm == KeyAlgorithm.CompositeMlKem)
+            {
+                // draft-ietf-lamps-pq-composite-kem §3.2: the composite is a drop-in KEM whose shared secret is already 256 bits.
+                _ = CompositeMlKem.TryFromOid(_cert.PublicKey.Algorithm.Oid, out CompositeMlKemSet cset);
+                secret = CompositeMlKemPublicKey.FromBytes(cset, _cert.PublicKey.KeyBits.Span).Encapsulate(out ciphertext);
+            }
+            else if (UsePlatform)
             {
                 PlatformPostQuantum.MlKemEncapsulate(_cert.PublicKey.Encoded.Span, out ciphertext, out secret);
             }
