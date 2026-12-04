@@ -24,6 +24,7 @@ internal static class Targets
         .. MlKemTargets.Targets(),
         .. PqGlueTargets.Targets(),
         .. SlhDsaTargets.Targets(),
+        .. MlDsaTargets.Targets(),
     ];
 }
 
