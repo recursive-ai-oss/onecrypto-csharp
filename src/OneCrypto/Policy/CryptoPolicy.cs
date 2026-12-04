@@ -161,7 +161,7 @@ public sealed record AlgorithmRule(string Name, DateTimeOffset? FlagFrom, DateTi
 /// <see cref="CryptoUse.Encrypt"/> and the new-data rules the date does not matter: new data is judged by the "new" rules.</para>
 /// <para><b>Presets.</b> <see cref="Standard"/> keeps the world working: legacy data stays readable and is flagged. <see cref="Strict"/> accepts nothing deprecated.</para>
 /// </remarks>
-public sealed record CryptoPolicy
+public sealed partial record CryptoPolicy
 {
     private static readonly DateTimeOffset s_2009 = new(2009, 1, 1, 0, 0, 0, TimeSpan.Zero);
     private static readonly DateTimeOffset s_2011 = new(2011, 1, 1, 0, 0, 0, TimeSpan.Zero);
@@ -208,6 +208,10 @@ public sealed record CryptoPolicy
     public static CryptoPolicy Permissive { get; } = new()
     {
         Name = "Permissive",
+        PostQuantum = PostQuantumMode.Off,
+        FlagQuantumVulnerable = false,
+        NewSignatureSuite = PostQuantumSignatureSuite.Classical,
+        NewKemSuite = PostQuantumKemSuite.Classical,
         HashRules = [],
         MinRsaBitsNew = 0,
         MinRsaBitsVerify = 0,
@@ -292,6 +296,11 @@ public sealed record CryptoPolicy
     public PolicyDecision CheckHash(HashAlgorithmName hash, CryptoUse use, DateTimeOffset at)
     {
         string name = Canonical(hash.Name);
+        if (CheckCnsaHash(name, use) is { } cnsa)
+        {
+            return cnsa;
+        }
+
         AlgorithmRule? rule = HashRules.FirstOrDefault(r => r.Name == name);
         if (rule is null || (use == CryptoUse.Mac && name == "SHA-1"))
         {
@@ -335,6 +344,11 @@ public sealed record CryptoPolicy
         int bits = key.KeySizeBits;
         string name = bits > 0 ? $"{key.Algorithm.Name} {bits}-bit" : key.Algorithm.Name;
         bool isNew = use is CryptoUse.Sign or CryptoUse.Encrypt;
+        if (CheckQuantumKey(key, name, use) is { } pq)
+        {
+            return pq;
+        }
+
         switch (key.KeyAlgorithm)
         {
             case KeyAlgorithm.Rsa or KeyAlgorithm.RsaPss or KeyAlgorithm.RsaOaep:
