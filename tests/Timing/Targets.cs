@@ -21,6 +21,7 @@ internal static class Targets
         .. OpenPgpTargets.Targets(),
         .. CmsTargets.Targets(),
         .. HashSigTargets.Targets(),
+        .. MlKemTargets.Targets(),
     ];
 }
 

@@ -55,7 +55,8 @@ internal static class AreaSummary
                 }
 
                 string area = group.Key.Type.GetCustomAttribute<BenchmarkCategoryAttribute>()?.Categories.FirstOrDefault() ?? group.Key.Type.Name;
-                foreach (BenchmarkReport other in reports.Where(r => r != ours))
+                // A comparator that did no work (a platform without the algorithm) has no meaningful time and is left out.
+                foreach (BenchmarkReport other in reports.Where(r => r != ours && r.ResultStatistics!.Median >= 1.0))
                 {
                     rows.Add(new RowResult(
                         area,

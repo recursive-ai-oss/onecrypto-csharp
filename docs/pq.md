@@ -1,10 +1,65 @@
-# Post-quantum signatures: stateful hash-based (LMS, HSS, XMSS, XMSS^MT)
+# Post-quantum primitives
+
+OneCrypto carries its own implementations of the NIST post-quantum algorithms, in managed code on top of its own Keccak, so that every platform (Windows, Linux with any OpenSSL, macOS, mobile, the browser) gives the same results and the same tests run everywhere. They never call the platform's ML-KEM, ML-DSA or SLH-DSA; the platform types are used only as comparison oracles in the tests.
+
+## ML-KEM (FIPS 203)
+
+`RecursiveAI.OneCrypto.Primitives.MlKemFips203` (span one-shots), `MlKemEncapsulationKey` and `MlKemDecapsulationKey` (key objects), `MlKemSet` (the parameter set). The names differ from the platform's `MLKem` and `MLKemAlgorithm` so both can be imported together.
+
+### What is implemented
+
+All of FIPS 203's algorithms for ML-KEM-512, ML-KEM-768 and ML-KEM-1024:
+
+| Section | Algorithm | Where |
+|---|---|---|
+| 4.2.1 | Compress, Decompress, ByteEncode, ByteDecode | `MlKemCore` |
+| 4.3 | NTT, inverse NTT, base-case multiplication | `MlKemCore` |
+| 4.2.2 | SampleNTT (rejection sampling from SHAKE128), SamplePolyCBD | `MlKemCore` |
+| 5 | K-PKE key generation, encryption, decryption | `MlKemCore` |
+| 6.1 to 6.3 | KeyGen_internal (from the seed d and z), Encaps_internal (with a supplied message m), Decaps_internal | `MlKemFips203.TryDeriveKeyPair`, `TryEncapsulateDerandomized`, `TryDecapsulate` |
+| 7.1 to 7.3 | KeyGen with random d and z, Encaps with random m, Decaps | `TryGenerateKeyPair`, `TryEncapsulate`, and the key objects |
+
+| Set | Encapsulation key | Expanded decapsulation key | Ciphertext | Shared secret |
+|---|---|---|---|---|
+| ML-KEM-512 | 800 | 1632 | 768 | 32 |
+| ML-KEM-768 | 1184 | 2400 | 1088 | 32 |
+| ML-KEM-1024 | 1568 | 3168 | 1568 | 32 |
+
+### Key forms and input checks
+
+- The canonical private key is the 64-byte seed d || z (`MlKemDecapsulationKey.FromSeed`, `Generate`, `ExportSeed`). The expanded key (dkPKE || ek || H(ek) || z) is accepted as well (`FromExpanded`, `ExportExpanded`); a key imported that way has no seed (`HasSeed` is false).
+- Section 7.2: an encapsulation key is checked for length and for the modulus check (every 12-bit coefficient below q = 3329) before it is used. `TryEncapsulate` returns false and `MlKemEncapsulationKey.FromBytes` throws when it fails.
+- Section 7.3: an expanded decapsulation key is checked for length and for H(ek) equal to the stored hash. The embedded key is not modulus-checked by the span API, because the section does not ask for it (the reference vectors include keys whose embedded key was altered and expect a result); `MlKemDecapsulationKey.FromExpanded` does refuse an embedded key that fails the modulus check, since that key could not encapsulate. The ciphertext is checked for length only; any ciphertext of the right length decapsulates.
+- Decapsulation never reports a forged ciphertext: it returns the implicit-rejection secret J(z || c), as section 6.3 says.
+- Wrong lengths return false from `Try...` methods and raise `ArgumentException` from the key factories; an undefined `MlKemSet` raises `ArgumentOutOfRangeException`. Nothing is written to a destination when a check fails.
+
+### Secret handling
+
+- Seeds and expanded keys held by `MlKemDecapsulationKey` sit in pinned memory and are zeroed on `Dispose`. Working buffers on the stack that held secrets are zeroed before return.
+- The private-key paths have no secret-dependent branch or index. Reductions modulo q are a multiply and a shift followed by a mask, never `%` or `/` on a value that depends on a secret, so the divider-latency leaks of the "KyberSlash" kind cannot arise. In particular Compress does not divide: with the numerator `n = (x << d) + 1664`, `floor(n / q)` is computed as `(n * 20642679) >> 36`, which equals integer division for every `n` up to 22,157,056; a test checks all of that range, and every Compress and Decompress input for every d the standard uses, against real division. Selection between the accepted secret and the implicit-rejection secret is a byte mask over a full comparison of the ciphertext with its re-encryption.
+- The one data-dependent loop is the rejection sampling of the public matrix from the public seed rho (Algorithm 7). Its duration depends on rho, which is part of the encapsulation key, so the run time of key generation and of decapsulation depends on the key's public part, as it does in every implementation of the algorithm.
+- The compiled form of `Decaps` was read for conditional jumps on data: the only ones are length checks and loop counters.
+
+### Keccak
+
+All hashing inside ML-KEM (SHA3-256, SHA3-512, SHAKE128, SHAKE256) uses the library's own Keccak (`Primitives/Fallback`) on every platform. `KeccakXof` is an incremental sponge (absorb in pieces, squeeze repeatedly). `Keccak4` runs four independent permutations at once: with AVX2 on 256-bit vectors, otherwise one after the other on the scalar permutation, with identical results; ML-KEM uses it to sample the matrix four entries at a time.
+
+### Vectors and checks
+
+- NIST ACVP: `ML-KEM-keyGen-FIPS203`, `ML-KEM-encapDecap-FIPS203` and its `-tr1` revision (decapsulation from seed and from expanded keys, encapsulation, encapsulation-key and decapsulation-key checks).
+- Wycheproof: `mlkem_{512,768,1024}_{test,encaps_test,keygen_seed_test,semi_expanded_decaps_test}.json`.
+- C2SP CCTV `ML-KEM/`: intermediate values, the modulus vectors (every invalid encapsulation key is rejected), the strcmp and unlucky-sampling vectors, and the accumulated runs (10,000 tests per set in the normal suite; one million per set with `ONECRYPTO_LONG=1`). The intermediate, unlucky-sampling and accumulated files of the pinned CCTV commit were generated with the draft standard's key generation, which hashes d without the parameter byte k; the tests reproduce that single difference through an internal switch and everything else is the final standard. The ACVP vectors and Wycheproof's key generation file use the final standard and pass with k appended.
+- Differential: openssl 3.5 (`pkey`, `pkeyutl -encap/-decap`; keys derived from the same seed are identical, and each side decapsulates what the other encapsulates) and the platform's `MLKem` where the machine has it.
+- `tools/fetch-pq-vectors.sh` fetches the ACVP and CCTV files at pinned commits into `$ONECRYPTO_VECTORS` (default `~/onecrypto/vectors`); nothing from them is committed.
+- Timing: [timing.md](timing.md#ml-kem) and the claim in [conformance.md](conformance.md#constant-time).
+
+## Stateful hash-based signatures: LMS, HSS, XMSS, XMSS^MT
 
 OneCrypto implements the two stateful hash-based signature families approved for firmware and software signing by NIST SP 800-208 and
 named in CNSA 2.0, in managed code on every platform (SHA-256 and SHA-512 from the platform, SHAKE from the library's own Keccak). The
 code is in `RecursiveAI.OneCrypto.Primitives`; X.509 and CMS wiring sits above it.
 
-## What is implemented
+### What is implemented
 
 | Scheme | Specification | Parameter sets |
 |---|---|---|
@@ -20,7 +75,7 @@ Public types: `Lms`, `Hss`, `Xmss`, `XmssMt` (sizes and `Verify`), `LmsPrivateKe
 `XmssMtPrivateKey` (generate, from seed, sign, remaining count, export and import), and the state types below. The names do not
 collide with the platform's `MLDsa`/`SlhDsa` types.
 
-## Key forms
+### Key forms
 
 - **LMS/HSS public key** is the RFC 8554 encoding: for HSS the level count followed by the root tree's `lms type || LM-OTS type || I || T[1]`;
   `LmsPrivateKey.PublicKey` is the same without the level count. Signatures are RFC 8554 sections 5.4 and 6.2 byte for byte.
@@ -34,7 +89,7 @@ collide with the platform's `MLDsa`/`SlhDsa` types.
   value, and the first signature rebuilds the root tree and fails if its root is not the stored public key. The bytes are secret.
   Importing moves the store's counter forward to the exported value and never back.
 
-## State: a leaf is never used twice
+### State: a leaf is never used twice
 
 NIST SP 800-208 section 8.1 requires the incremented leaf index to be stored in nonvolatile storage before a signature is exported, and
 section 9.1 explains why a plain buffered file write is not enough. `ISignatureStateStore` is that contract:
@@ -57,20 +112,20 @@ Limits of the guarantee: it is as strong as the file system's honouring of a flu
 separately (create it before the key is used); copying a state file or restoring a backup, or a store on a file system without exclusive-open
 semantics, voids it. Exporting a private key is what SP 800-208 forbids for a validated module; `Export` exists for applications that own that risk.
 
-## Verification semantics
+### Verification semantics
 
 Lengths, type codes and the leaf index are checked before any hashing, and every failure is a `false`, never an exception. An LM-OTS set
 must match its tree's hash and node size (SP 800-208 section 4). HSS requires the signature's level count to equal the public key's and
 checks each tree's signature on the next tree's public key. XMSS rejects an index at or above 2^h.
 
-## Constant time
+### Constant time
 
 The secrets are the seeds. They only feed hash inputs; no branch, loop bound or index depends on them. Chain lengths come from the message
 digest (public), and verification handles public data only. Timing evidence: see [timing.md](timing.md), "Stateful hash-based signatures".
 The claim is limited to the targets listed there (LM-OTS signing and key generation, WOTS+ signing and key generation, LMS key generation
 from a seed); it does not cover the platform's SHA-2 or the library's Keccak beyond what those targets exercise.
 
-## Interoperability
+### Interoperability
 
 LMS/HSS and XMSS agree with Botan 3.10.0 in both directions for every set Botan offers (see [conformance.md](conformance.md)); the
 SHA-256/192 LMS sets and all XMSS^MT sets have no second implementation available and stand on the ACVP vectors and on code shared with
@@ -81,7 +136,7 @@ themselves (sign, verify, tamper and mutation runs) and share the WOTS+, L-tree 
 and 3.6.2 offer no LMS (and no XMSS), so they are not oracles for any set in this section; the OpenSSL two-way runs elsewhere in
 this document cover the lattice and hash-based algorithms OpenSSL has.
 
-## Speed
+### Speed
 
 The per-call cost of the platform's SHA-256 is the floor for the SHA-256 sets: every chain step is one call on a 55-byte input. On a
 Ryzen 9 7950X3D (Linux, .NET 10.0.15) one `SHA256.HashData` call takes about 385 ns whatever the input size up to two blocks; on an Apple M2

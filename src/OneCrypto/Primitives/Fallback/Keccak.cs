@@ -25,7 +25,7 @@ internal static class Keccak
     /// <summary>Domain-separation bits and first padding bit of SHAKE: 1111 then 1 (FIPS 202 section 6.2).</summary>
     internal const byte SuffixShake = 0x1F;
 
-    private const int MaxRate = 168;
+    internal static ReadOnlySpan<ulong> RoundConstantTable => RoundConstants;
 
     private static ReadOnlySpan<ulong> RoundConstants =>
     [
@@ -51,80 +51,19 @@ internal static class Keccak
     /// <param name="d">The fourth piece, if any.</param>
     public static void Hash(int rate, byte suffix, Span<byte> output, ReadOnlySpan<byte> a, ReadOnlySpan<byte> b = default, ReadOnlySpan<byte> c = default, ReadOnlySpan<byte> d = default)
     {
-        Span<ulong> state = stackalloc ulong[25]; // fixed small buffers
-        Span<byte> block = stackalloc byte[MaxRate];
-        state.Clear();
-        block = block[..rate];
-        int pos = 0;
-        Absorb(state, block, ref pos, a);
-        Absorb(state, block, ref pos, b);
-        Absorb(state, block, ref pos, c);
-        Absorb(state, block, ref pos, d);
-        // FIPS 202 section B.2: pad10*1 after the domain bits.
-        block[pos..].Clear();
-        block[pos] ^= suffix;
-        block[rate - 1] ^= 0x80;
-        XorBlock(state, block);
-        int done = 0;
-        while (true)
-        {
-            Permute(state);
-            int n = Math.Min(rate, output.Length - done);
-            for (int i = 0; i < n; i++)
-            {
-                output[done + i] = (byte)(state[i >> 3] >> (8 * (i & 7)));
-            }
-
-            done += n;
-            if (done == output.Length)
-            {
-                break;
-            }
-        }
-
-        state.Clear();
-        block.Clear();
-    }
-
-    private static void XorBlock(Span<ulong> state, ReadOnlySpan<byte> block)
-    {
-        for (int i = 0; i < block.Length / 8; i++)
-        {
-            state[i] ^= BinaryPrimitives.ReadUInt64LittleEndian(block[(8 * i)..]);
-        }
-    }
-
-    private static void Absorb(Span<ulong> state, Span<byte> block, ref int pos, ReadOnlySpan<byte> data)
-    {
-        int rate = block.Length;
-        while (data.Length > 0)
-        {
-            if (pos == 0 && data.Length >= rate)
-            {
-                // Whole blocks straight from the input, no copy.
-                XorBlock(state, data[..rate]);
-                Permute(state);
-                data = data[rate..];
-                continue;
-            }
-
-            int n = Math.Min(rate - pos, data.Length);
-            data[..n].CopyTo(block[pos..]);
-            pos += n;
-            data = data[n..];
-            if (pos == rate)
-            {
-                XorBlock(state, block);
-                Permute(state);
-                pos = 0;
-            }
-        }
+        var xof = new KeccakXof(rate, suffix);
+        xof.Absorb(a);
+        xof.Absorb(b);
+        xof.Absorb(c);
+        xof.Absorb(d);
+        xof.Squeeze(output);
+        xof.Clear();
     }
 
     /// <summary>Keccak-f[1600] (FIPS 202 section 3), the 24 rounds written out on 25 local lanes. Generated from the round
     /// definition: theta, then rho and pi folded into one rotate-and-place step, chi, iota.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)] // kept separate so its compiled form can be inspected
-    private static void Permute(Span<ulong> state)
+    internal static void Permute(Span<ulong> state)
     {
         ReadOnlySpan<ulong> rc = RoundConstants;
         ulong a00 = state[0];

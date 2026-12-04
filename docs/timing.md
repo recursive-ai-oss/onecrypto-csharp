@@ -402,3 +402,23 @@ x64: AMD Ryzen 9 7950X3D under other load; arm64: Apple M2, 8 cores, load averag
 far below the 200,000 of the short preset for the slow targets, so the evidence is weaker than for the curves; the milestone run uses the
 full preset. The compiled code of `Chain` and `PrivateElement` was inspected on x64: conditional jumps only on loop counters, length checks
 and the hash kind.
+## ML-KEM
+
+Targets in `tests/Timing/MlKemTargets.cs` for the three parameter sets. The classes differ only in a secret:
+
+- `decapsulate-key-valid-ct`, `decapsulate-key-invalid-ct`: decapsulation under keys that share one public encapsulation key, so the matrix sampling (whose length depends on the public seed rho) is identical in both classes. The Fixed class has the real secret vector and implicit-rejection value, the Random class fresh random ones (the expanded key is imported with the checks of section 7.3, which look only at the public part). With a valid ciphertext the Fixed class accepts and the Random class rejects, so that target also covers the selection between the two outcomes; with an invalid ciphertext both reject.
+- `pair-decapsulate-valid-vs-invalid-ct`: one fixed key; the Fixed class decapsulates a valid ciphertext, the Random class that ciphertext with its last bit flipped.
+- `encapsulate-message`: fixed public key, secret message m.
+- `keygen-secret-stage-sigma`: the part of key generation that handles the secret (sampling s and e from sigma, the NTTs, the products, the encodings), with the matrix and rho fixed. A first version timed whole key generation and decapsulation under keys with different seeds; it flagged both (max |t| 557 for key generation, 11 and 96 for decapsulation) because the sampling of the public matrix takes a number of Keccak blocks that depends on rho, and rho differs between random keys but not between repeats of the fixed one. That is public data by design, so the targets were changed to hold rho fixed rather than to be read around.
+- `control-decapsulate-key-valid-ct`: both classes random.
+
+Run with `tools/timing.sh` or directly: `OneCrypto.Timing run ML-KEM-768 --n 100000` from the repository root, with `DOTNET_TieredCompilation=0`.
+
+**Results, indicative** (`class: heavy`, shared machines, 100,000 measurements per class; threshold 4.5):
+
+| Machine | Targets | Max abs t | Result |
+|---|---|---|---|
+| x64 Linux, 32 threads, load 1 to 10, .NET 10.0.402 | 16 targets over the three sets, plus the control | 2.82 (control 1.90) | all pass |
+| arm64 macOS, Apple silicon, load 4 to 10, .NET 10.0.403 | the same | 3.20 (control 1.61) | all pass |
+
+The compiled form of `Decaps` on x64 was read for conditional jumps: those that remain are length checks and loop counters, and the selection of the shared secret compiles to a negate, or, shift, subtract and and/or masks over all 32 bytes. The other methods of the private-key path were written to the same rules but their compiled forms were not individually read; the timing results are the evidence for them.
