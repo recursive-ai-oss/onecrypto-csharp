@@ -26,6 +26,12 @@ mkdir -p "$out"/{x509,keys,pkcs12,cms,ssh,openpgp,gnupg-home}
   echo "gpg: $($GPG --version | head -1)"
 } > "$out/VERSIONS.txt"
 
+# A source-built OpenSSL has no default configuration file; give it the smallest one the commands here need.
+if [ -z "${OPENSSL_CONF:-}" ] && [ ! -f "$($OPENSSL version -d | sed 's/.*"\(.*\)"/\1/')/openssl.cnf" ]; then
+  printf '[req]\ndistinguished_name = dn\nprompt = no\n[dn]\n' > "$tmp/minimal.cnf"
+  export OPENSSL_CONF="$tmp/minimal.cnf"
+fi
+
 ossl() { $OPENSSL "$@" 2>/dev/null; }
 
 # ---- X.509 -------------------------------------------------------------------------------------------------------------------
@@ -91,6 +97,29 @@ ossl pkey -in "$out/keys/ec-p256.key.pem" -pubout -out "$out/keys/ec-p256.pub.pe
 ossl genpkey -algorithm ML-KEM-768 -out "$out/keys/mlkem768.key.pem"
 ossl pkey -in "$out/keys/mlkem768.key.pem" -pubout -out "$out/keys/mlkem768.pub.pem"
 ossl genpkey -algorithm ML-KEM-1024 -out "$out/keys/mlkem1024.key.pem"
+# The three private-key forms OpenSSL writes for ML-DSA and ML-KEM: seed only, expanded key only, and both.
+for f in seed-only priv-only seed-priv; do
+  ossl genpkey -algorithm ML-DSA-65 -provparam ml-dsa.output_formats=$f -out "$out/keys/mldsa65.$f.key.pem"
+  ossl genpkey -algorithm ML-KEM-768 -provparam ml-kem.output_formats=$f -out "$out/keys/mlkem768.$f.key.pem"
+done
+ossl genpkey -algorithm ML-DSA-44 -provparam ml-dsa.output_formats=priv-only -out "$out/keys/mldsa44.priv-only.key.pem"
+ossl genpkey -algorithm ML-DSA-87 -provparam ml-dsa.output_formats=seed-only -out "$out/keys/mldsa87.seed-only.key.pem"
+ossl genpkey -algorithm SLH-DSA-SHAKE-256f -out "$out/keys/slhdsa-shake-256f.key.pem"
+# Certificate requests with post-quantum keys.
+for k in mldsa44 mldsa65 mldsa87 slhdsa-sha2-128s; do
+  ossl req -new -key "$out/keys/$k.key.pem" -subj "/CN=$k.csr.example.test" -out "$out/x509/$k.csr.pem"
+done
+# An ML-KEM recipient certificate (a KEM key cannot sign, so the ML-DSA-65 corpus certificate issues it) and a CMS message to it (KEMRecipientInfo).
+ossl pkey -in "$out/keys/mlkem768.key.pem" -pubout -out "$tmp/mlkem-recipient.pub"
+ossl x509 -new -force_pubkey "$tmp/mlkem-recipient.pub" -subj "/CN=mlkem768.example.test/O=Corpus" -CA "$out/x509/mldsa65.pem" -CAkey "$out/keys/mldsa65.key.pem" -days 3650 -out "$out/x509/mlkem768.pem"
+printf 'cms kem payload\n' > "$tmp/kem-msg.txt"
+# OpenSSL 3.5 cannot encrypt to an ML-KEM recipient (3.6 can): OPENSSL_KEM names a 3.6 or later binary for this one file.
+KEMSSL="${OPENSSL_KEM:-$OPENSSL}"
+if $KEMSSL cms -encrypt -binary -in "$tmp/kem-msg.txt" -aes-256-cbc -recip "$out/x509/mlkem768.pem" -outform DER -out "$out/cms/enveloped-mlkem768-aes256cbc.p7m" 2>/dev/null; then
+  echo "cms ML-KEM: $($KEMSSL version)" >> "$out/VERSIONS.txt"
+else
+  rm -f "$out/cms/enveloped-mlkem768-aes256cbc.p7m"
+fi
 ossl genpkey -algorithm X25519 -out "$out/keys/x25519.key.pem"
 ossl genpkey -algorithm ED25519 -out "$out/keys/ed25519-plain.key.pem"
 ossl pkcs8 -topk8 -in "$out/keys/rsa2048-sha256.key.pem" -v2 aes-256-cbc -v2prf hmacWithSHA256 -passout pass:$pw -out "$out/keys/rsa2048.enc-pbes2-aes256.pem"

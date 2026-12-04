@@ -465,5 +465,11 @@ if (!await OneCrypto.Smoke.AgentSmoke.Run())
     return 1;
 }
 
+if (!OneCrypto.Smoke.ScanSmoke.Run())
+{
+    Console.Error.WriteLine("the inventory scan failed");
+    return 1;
+}
+
 Console.WriteLine("OneCrypto AOT smoke: ok");
 return 0;

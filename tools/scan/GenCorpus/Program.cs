@@ -1,9 +1,11 @@
+using System.Linq;
 // Writes the parts of the scan corpus that need library code: signed PDFs made with the corpus keys.
 //   dotnet run --project tools/scan/GenCorpus -- <corpus dir>
 using System.Text;
 using RecursiveAI.OneCrypto;
 using RecursiveAI.OneCrypto.Pdf;
 using OnePdf;
+using RecursiveAI.OneMail.Conversion.Stores;
 
 string corpus = Path.GetFullPath(args.Length > 0 ? args[0] : "testdata/scan");
 Directory.CreateDirectory(Path.Combine(corpus, "pdf"));
@@ -38,6 +40,22 @@ File.WriteAllBytes(Path.Combine(corpus, "pdf", "unsigned.pdf"), pdf);
 Sign("x509/rsa2048-sha256.pem", "keys/rsa2048-sha256.key.pem", "signed-rsa2048.pdf");
 Sign("x509/ec-p256.pem", "keys/ec-p256.key.pem", "signed-ecdsa-p256.pdf");
 Console.WriteLine("pdf corpus written to " + corpus);
+
+// Outlook stores holding the mail messages: the mbox as a PST, each message as an MSG file.
+string mailDir = Path.Combine(corpus, "mail");
+if (File.Exists(Path.Combine(mailDir, "all.mbox")))
+{
+    string pst = Path.Combine(mailDir, "all.pst");
+    File.Delete(pst);
+    var converter = new StoreConverter();
+    await converter.ConvertAsync(Path.Combine(mailDir, "all.mbox"), ConvertFormat.Pst, pst);
+    Console.WriteLine("pst written: " + new FileInfo(pst).Length + " bytes");
+    string msgDir = Path.Combine(mailDir, "msg");
+    if (Directory.Exists(msgDir)) Directory.Delete(msgDir, true);
+    await new StoreConverter().ConvertAsync(Path.Combine(mailDir, "all.mbox"), ConvertFormat.Msg, msgDir);
+
+    Console.WriteLine("msg files: " + (Directory.Exists(msgDir) ? Directory.GetFiles(msgDir).Length : 0));
+}
 
 void Sign(string certFile, string keyFile, string name)
 {

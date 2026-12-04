@@ -196,12 +196,15 @@ public sealed class BuiltInClassifier : IReadinessClassifier
 
 /// <summary>The CNSA 2.0 and NIST transition dates the fix list quotes.</summary>
 /// <remarks>
-/// Sources: NSA, "Commercial National Security Algorithm Suite 2.0" (CSA, September 2022, with the FAQ revisions since):
-/// software and firmware signing support and prefer CNSA 2.0 by 2025 and use it exclusively by 2030; web browsers, servers and cloud
-/// services 2025 and 2033; traditional networking equipment (VPNs, routers) 2026 and 2030; operating systems 2027 and 2033; custom and
-/// legacy applications updated or replaced by 2033. New National Security System acquisitions have to be CNSA 2.0 compliant from
-/// 2027-01-01. NIST IR 8547 (initial public draft, November 2024): quantum-vulnerable public-key algorithms are deprecated after 2030
-/// and disallowed after 2035.
+/// NSA, "Announcing the Commercial National Security Algorithm Suite 2.0" (Cybersecurity Advisory, September 2022, Ver. 1.0), section
+/// "Other requirements for NSS", and the same list in "The Commercial National Security Algorithm Suite 2.0 and Quantum Computing FAQ"
+/// (Cybersecurity Information Sheet, April 2024, Ver. 2.0), section "Timeframe":
+/// software and firmware signing: support and prefer CNSA 2.0 by 2025, exclusively by 2030; web browsers, servers and cloud services:
+/// 2025 and 2033; traditional networking equipment (virtual private networks, routers): 2026 and 2030; operating systems: 2027 and 2033;
+/// niche equipment: 2030 and 2033; custom applications and legacy equipment: update or replace by 2033; all NSS quantum-resistant by 2035.
+/// NIST IR 8547, "Transition to Post-Quantum Cryptography Standards" (final, October 2026), section 4 and Tables 2 and 4: quantum-vulnerable
+/// signature (ECDSA, EdDSA, RSA) and key-establishment (finite-field and elliptic-curve DH and MQV, RSA) schemes are deprecated after 2030 and
+/// disallowed after 2035.
 /// </remarks>
 public static class Cnsa20
 {
@@ -211,8 +214,8 @@ public static class Cnsa20
         UseContext.Signing => "CNSA 2.0: prefer by 2025, exclusive by 2030 (software and firmware signing)",
         UseContext.Web => "CNSA 2.0: prefer by 2025, exclusive by 2033 (web servers, browsers, cloud)",
         UseContext.Network => "CNSA 2.0: prefer by 2026, exclusive by 2030 (network equipment and VPNs)",
-        UseContext.Encryption => "CNSA 2.0: exclusive by 2033 (applications); NIST IR 8547: deprecated 2030, disallowed 2035",
-        _ => "NIST IR 8547: deprecated after 2030, disallowed after 2035; CNSA 2.0 for new national-security systems from 2027-01-01",
+        UseContext.Encryption => "NIST IR 8547: deprecated after 2030, disallowed after 2035; CNSA 2.0: custom applications and legacy equipment updated or replaced by 2033",
+        _ => "NIST IR 8547: deprecated after 2030, disallowed after 2035; CNSA 2.0: all national security systems quantum-resistant by 2035",
     };
 
     /// <summary>The last day a quantum-vulnerable certificate should still be valid on: the start of the CNSA 2.0 exclusive window.</summary>

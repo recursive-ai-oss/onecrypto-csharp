@@ -9,6 +9,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../../../src/OneCrypto.Pdf/OneCrypto.Pdf.csproj" />
+    <PackageReference Include="RecursiveAI.OneMail" />
   </ItemGroup>
 
 </Project>
