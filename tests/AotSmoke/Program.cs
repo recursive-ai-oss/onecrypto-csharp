@@ -404,6 +404,23 @@ using (RecursiveAI.OneCrypto.Pkcs.PrivateKeyInfo pk = RecursiveAI.OneCrypto.Pkcs
     }
 }
 
+// ML-DSA (FIPS 204), the library's own implementation: generate, sign (hedged, deterministic, pre-hashed, from mu) and verify for each parameter set.
+foreach (var mlSet in new[] { RecursiveAI.OneCrypto.Primitives.MlDsaParameterSet.MlDsa44, RecursiveAI.OneCrypto.Primitives.MlDsaParameterSet.MlDsa65, RecursiveAI.OneCrypto.Primitives.MlDsaParameterSet.MlDsa87 })
+{
+    using var mlKey = RecursiveAI.OneCrypto.Primitives.MlDsaPrivateKey.Generate(mlSet);
+    byte[] mlSig = new byte[RecursiveAI.OneCrypto.Primitives.MlDsaScheme.GetSignatureSize(mlSet)], mlMu = new byte[64];
+    mlKey.PublicKey.ComputeMu("smoke"u8, "ctx"u8, mlMu);
+    bool mlOk = mlKey.TrySign("smoke"u8, "ctx"u8, mlSig, out _) && mlKey.PublicKey.Verify("smoke"u8, "ctx"u8, mlSig) && !mlKey.PublicKey.Verify("smokf"u8, "ctx"u8, mlSig)
+        && mlKey.TrySignPreHash(RecursiveAI.OneCrypto.Primitives.MlDsaPreHash.Sha256, "smoke"u8, [], RecursiveAI.OneCrypto.Primitives.MlDsaScheme.DeterministicRandomness, mlSig, out _)
+        && mlKey.PublicKey.VerifyPreHash(RecursiveAI.OneCrypto.Primitives.MlDsaPreHash.Sha256, "smoke"u8, [], mlSig)
+        && mlKey.TrySignMu(mlMu, RecursiveAI.OneCrypto.Primitives.MlDsaScheme.DeterministicRandomness, mlSig, out _) && mlKey.PublicKey.VerifyMu(mlMu, mlSig);
+    if (!mlOk)
+    {
+        Console.Error.WriteLine("ML-DSA failed");
+        return 1;
+    }
+}
+
 // Camellia (RFC 3713 Appendix A) and the decrypt-only legacy ciphers (RFC 2144 B.1 for CAST5, the published Twofish known answer).
 using (var cam = new RecursiveAI.OneCrypto.Primitives.Camellia(Convert.FromHexString("0123456789abcdeffedcba9876543210")))
 using (var cast = new RecursiveAI.OneCrypto.Primitives.Cast5(Convert.FromHexString("0123456712345678234567893456789A")))
