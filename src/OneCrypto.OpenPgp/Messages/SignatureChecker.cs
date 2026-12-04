@@ -197,6 +197,12 @@ internal static class SignatureChecker
                 return new PgpSignatureResult(sig, PgpSignatureStatus.KeyNotValid, k, hashDecision, reasons);
             }
 
+            if (policy.PostQuantum != PostQuantumMode.Off && policy.FlagQuantumVulnerable && !IsPostQuantumSignature(k.Algorithm))
+            {
+                // The verdict stays valid: the note says a large quantum computer could forge this kind of signature (NIST IR 8547 §4; rule key.quantum-vulnerable).
+                reasons.Add("key.quantum-vulnerable: the signing key's algorithm is broken by a large quantum computer; a post-quantum or hybrid signature is not.");
+            }
+
             return new PgpSignatureResult(sig, PgpSignatureStatus.Valid, k, hashDecision, reasons);
         }
 
@@ -214,6 +220,10 @@ internal static class SignatureChecker
 
         return new PgpSignatureResult(sig, worst, tried, hashDecision, reasons);
     }
+
+    /// <summary>The RFC 9980 signature algorithms: the ML-DSA composites hold a post-quantum component, SLH-DSA is post-quantum alone.</summary>
+    private static bool IsPostQuantumSignature(PublicKeyAlgorithm a) =>
+        a is PublicKeyAlgorithm.MlDsa65Ed25519 or PublicKeyAlgorithm.MlDsa87Ed448 or PublicKeyAlgorithm.SlhDsaShake128s or PublicKeyAlgorithm.SlhDsaShake128f or PublicKeyAlgorithm.SlhDsaShake256s;
 
     private static List<PgpKey> Find(SignaturePacket sig, IReadOnlyList<PgpCertificate> certificates)
     {

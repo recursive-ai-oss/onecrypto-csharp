@@ -503,6 +503,8 @@ public static partial class PgpMessageWriter
             : "No recipient announces anything newer than SEIPD v1.");
     }
 
+    private static bool IsPostQuantum(PgpKey k) => k.Algorithm is PublicKeyAlgorithm.MlKem768X25519 or PublicKeyAlgorithm.MlKem1024X448 or PublicKeyAlgorithm.LibrePgpKyber;
+
     private static PgpKey EncryptionKey(PgpCertificate c, DateTimeOffset now, CryptoPolicy policy)
     {
         PgpKey? best = null;
@@ -524,10 +526,17 @@ public static partial class PgpMessageWriter
                 continue;
             }
 
-            if (best is null || k.Packet.CreationTime > best.Packet.CreationTime)
+            // A recipient that offers a post-quantum encryption key gets it, whatever the creation times: a classical subkey added later must not
+            // turn a hybrid message back into a quantum-vulnerable one. The policy's mode only decides whether classical-only recipients are refused.
+            if (best is null || (IsPostQuantum(k), k.Packet.CreationTime).CompareTo((IsPostQuantum(best), best.Packet.CreationTime)) > 0)
             {
                 best = k;
             }
+        }
+
+        if (best is not null && policy.PostQuantum == PostQuantumMode.PostQuantumOnly && !IsPostQuantum(best))
+        {
+            throw new PgpException(PgpFailure.PolicyViolation, "The policy allows only post-quantum encryption keys for new data and the certificate has none.");
         }
 
         return best ?? throw (tooSmall

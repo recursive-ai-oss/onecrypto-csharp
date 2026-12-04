@@ -154,6 +154,28 @@ public static class PgpKeyGenerator
         return options.Password is { } pw ? PgpKeyEditor.SetPassword(cert, [], pw, policy) : cert;
     }
 
+    /// <summary>
+    /// The key profile a policy asks for when a caller names none. <see cref="PostQuantumMode.Off"/> gives <see cref="PgpKeyProfile.Rfc9580"/>;
+    /// <see cref="PostQuantumMode.Hybrid"/> follows <see cref="CryptoPolicy.NewSignatureSuite"/> (the ML-DSA-65 + Ed25519 composite, or ML-DSA-87 + Ed448);
+    /// <see cref="PostQuantumMode.PostQuantumOnly"/> gives ML-DSA-87 + Ed448 with ML-KEM-1024 + X448. RFC 9980 defines no standalone ML-DSA or ML-KEM for
+    /// OpenPGP, so the traditional component stays in every post-quantum profile.
+    /// </summary>
+    public static PgpKeyProfile ProfileFor(CryptoPolicy policy)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        return policy.PostQuantum switch
+        {
+            PostQuantumMode.Off => PgpKeyProfile.Rfc9580,
+            PostQuantumMode.PostQuantumOnly => PgpKeyProfile.Rfc9980PqcHigh,
+            _ => policy.NewSignatureSuite switch
+            {
+                PostQuantumSignatureSuite.Classical => PgpKeyProfile.Rfc9580,
+                PostQuantumSignatureSuite.MlDsa87 => PgpKeyProfile.Rfc9980PqcHigh,
+                _ => PgpKeyProfile.Rfc9980Pqc,
+            },
+        };
+    }
+
     internal enum KeyKind
     {
         Ed25519, X25519, Ed448, X448, EdDsaLegacy, EcdhCurve25519, Rsa3072, EcdsaP256, EcdsaP384, EcdsaP521, EcdhP256, EcdhP384, EcdhP521,
