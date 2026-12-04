@@ -440,3 +440,25 @@ SK.seed and SK.prf are measured apart because the hypertree path comes from H_ms
 | SHA2-128f keygen-sk-seed | not run | 1.60 |
 
 The arm64 SHAKE-128f sign-sk-seed flag is a 0.03% difference (fixed class 31,193 us, random 31,184 us on a 31 ms call) that held in two halves (6.64 and 6.88) and in a second run; an earlier run of four targets at once on a loaded machine flagged it too, together with two other signing targets that did not repeat when run in pairs. The control passes, so the harness is not inventing it, and the cause is not found. It is not claimed.
+## ML-DSA (indicative)
+
+Targets: `ML-DSA-44|65|87/keygen-from-secrets` (secret: the sampled vectors s1 and s2; rho, K and the output buffers are fixed) and `ML-DSA-44|65|87/sign-attempt-key` (secret: the expanded signing key; one attempt: decoding the key, the NTT of the secrets, the mask, w, the commitment hash, c, z, the r0 check, c t0 and the hint), each with an A/A control in which both classes are random. The attempt target gives every call a fresh message representative and every key the same rho, so the fixed class does not repeat one computation and train the branch predictor on the two places where public data decides the work (matrix expansion from rho and SampleInBall from the commitment hash).
+Not measured and not claimed: sampling s1 and s2 from the seed and the number of attempts of a whole signing call.
+
+Two measurement lessons, recorded because both looked like leaks and were not arithmetic:
+
+- Timing the whole key derivation from a seed showed |t| 83 (ML-DSA-44) and 102 (ML-DSA-65) even with random-class seeds chosen to read exactly as many half-bytes as the fixed seed: a repeated seed repeats the branch pattern of the rejection sampling and the predictor learns it (fixed 208.6 us, random 217.8 us for ML-DSA-65). The sampling branch is the one FIPS 204 accepts (it reads discarded candidates only), so the target starts from sampled vectors.
+- One attempt with one fixed message representative and keys with different rho flagged ML-DSA-44 (|t| 16 at N=60,000 and 7.2 at N=40,000, a 0.02% mean difference) for the same reason; with a fresh message representative per call and one rho, it passes.
+
+Results (heavy leases, short runs, full-opt JIT with `DOTNET_TieredCompilation=0 DOTNET_TieredPGO=0`, threshold |t| > 4.5; indicative, not exclusive machines):
+
+| target | x64 (Linux, shared host): N, max abs t | arm64 (Apple M2, macOS): N, max abs t |
+|---|---|---|
+| ML-DSA-44 keygen-from-secrets / control | 150,000: 1.48 / 1.21 | 100,000: 1.91 / 1.27 |
+| ML-DSA-44 sign-attempt-key / control | 150,000: 2.52 / 1.82 | 100,000: 2.22 / 1.47 |
+| ML-DSA-65 keygen-from-secrets / control | 60,000: 2.37 / 3.23 | 100,000: 1.84 / 1.76 |
+| ML-DSA-65 sign-attempt-key / control | 40,000: 1.59 / 1.47 | 100,000: 2.21 / 1.40 |
+| ML-DSA-87 keygen-from-secrets / control | 40,000: 2.80 / 1.35 | 100,000: 1.71 / 1.52 |
+| ML-DSA-87 sign-attempt-key / control | 40,000: 2.16 / 3.29 | 100,000: 2.17 / 1.28 |
+
+The x64 runs were on shared Linux hosts under other load (load average 5 to 30 during them), so they are indicative. The publishable runs at 1,000,000 measurements are part of the stage gate.
