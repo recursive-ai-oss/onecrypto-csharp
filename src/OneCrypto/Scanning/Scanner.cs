@@ -211,7 +211,7 @@ public sealed class InventoryScanner
     {
         _options = options ?? new ScanOptions();
         _detectors = _options.Detectors ?? CoreDetectors.Default;
-        _classifier = _options.Classifier ?? new BuiltInClassifier();
+        _classifier = _options.Classifier ?? Policy.CryptoPolicy.Standard.AsClassifier();
         _at = _options.ReferenceTime ?? _options.TimeProvider.GetUtcNow();
     }
 
