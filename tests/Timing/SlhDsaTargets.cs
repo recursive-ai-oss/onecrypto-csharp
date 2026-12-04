@@ -28,18 +28,22 @@ internal static class SlhDsaTargets
             byte[] rand = new byte[n];
             byte[] sigBuffer = new byte[SlhDsaScheme.GetSignatureSize(set)];
 
-            // SK.seed is the secret; SK.prf, PK.seed, PK.root, message and randomiser are fixed.
-            yield return TimingTarget.FromBytes(name, "sign-sk-seed", n, seed =>
+            // SK.seed is the secret; SK.prf, PK.seed, PK.root, message and randomiser are fixed. The control runs the same call with both
+            // classes drawing fresh random seeds, so whatever it shows is the machine, not the secret.
+            foreach (bool control in new[] { false, true })
             {
-                Span<byte> sk = stackalloc byte[4 * SlhParams.MaxN];
-                sk = sk[..(4 * n)];
-                seed.CopyTo(sk);
-                fixedPrf.CopyTo(sk[n..]);
-                pkSeed.CopyTo(sk[(2 * n)..]);
-                pkRoot.CopyTo(sk[(3 * n)..]);
-                SlhDsaScheme.TrySignInternal(set, sk, message, rand, sigBuffer, out int w);
-                s_sink += sigBuffer[0] + w;
-            });
+                yield return TimingTarget.FromBytes(name, control ? "sign-sk-seed-control" : "sign-sk-seed", n, seed =>
+                {
+                    Span<byte> sk = stackalloc byte[4 * SlhParams.MaxN];
+                    sk = sk[..(4 * n)];
+                    seed.CopyTo(sk);
+                    fixedPrf.CopyTo(sk[n..]);
+                    pkSeed.CopyTo(sk[(2 * n)..]);
+                    pkRoot.CopyTo(sk[(3 * n)..]);
+                    SlhDsaScheme.TrySignInternal(set, sk, message, rand, sigBuffer, out int w);
+                    s_sink += sigBuffer[0] + w;
+                }, control: control);
+            }
 
             yield return TimingTarget.FromBytes(name, "sign-sk-prf", n, prf =>
             {

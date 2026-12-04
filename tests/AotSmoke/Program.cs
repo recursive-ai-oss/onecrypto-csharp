@@ -332,6 +332,18 @@ using (var xb4 = RecursiveAI.OneCrypto.Primitives.X448PrivateKey.Generate())
     }
 }
 
+// SLH-DSA (FIPS 205): the SHAKE and the SHA2 instantiation of the fast 128-bit set, key generation, signing, verification and a rejection.
+foreach (var variant in new[] { RecursiveAI.OneCrypto.Primitives.SlhDsaVariant.Shake128f, RecursiveAI.OneCrypto.Primitives.SlhDsaVariant.Sha2128f })
+{
+    using var slh = RecursiveAI.OneCrypto.Primitives.SlhDsaPrivateKey.Generate(variant);
+    byte[] slhSig = new byte[RecursiveAI.OneCrypto.Primitives.SlhDsaScheme.GetSignatureSize(variant)];
+    if (!slh.TrySign("smoke"u8, slhSig, out _, "ctx"u8) || !slh.PublicKey.Verify("smoke"u8, slhSig, "ctx"u8) || slh.PublicKey.Verify("smokf"u8, slhSig, "ctx"u8))
+    {
+        Console.Error.WriteLine("SLH-DSA failed");
+        return 1;
+    }
+}
+
 // Password-based key derivation: RFC 9106 Argon2id and RFC 7914 scrypt vectors, and a bcrypt-pbkdf run.
 byte[] argon = Argon2.DeriveKey(
     Argon2Type.Argon2id, Enumerable.Repeat((byte)1, 32).ToArray(), Enumerable.Repeat((byte)2, 16).ToArray(), 32, 3, 4, 32,

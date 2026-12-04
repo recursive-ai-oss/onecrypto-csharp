@@ -92,7 +92,7 @@ internal readonly ref struct SlhCtx
             return;
         }
 
-        Sha2Tweak(false, adrs, m, default, output);
+        Sha2Tweak(false, adrs, m, default, output, secret: true); // chain inputs can be secret WOTS+ elements
     }
 
     /// <summary>H: two child nodes to a parent. Output may alias either input.</summary>
@@ -139,19 +139,20 @@ internal readonly ref struct SlhCtx
 
         // The PRF always uses SHA-256 (section 11.2.1 and 11.2.2).
         Span<byte> buf = stackalloc byte[Sha512Block + 22 + SlhParams.MaxN]; // fixed small buffer
-        Sha2Tweak(false, adrs, SkSeed, default, output, buf);
+        Sha2Tweak(false, adrs, SkSeed, default, output, buf, secret: true);
     }
 
-    private void Sha2Tweak(bool sha512, in SlhAdrs adrs, ReadOnlySpan<byte> a, ReadOnlySpan<byte> b, Span<byte> output) =>
-        Sha2Tweak(sha512, adrs, a, b, output, stackalloc byte[Sha512Block + 22 + 2 * SlhParams.MaxN]);
+    private void Sha2Tweak(bool sha512, in SlhAdrs adrs, ReadOnlySpan<byte> a, ReadOnlySpan<byte> b, Span<byte> output, bool secret = false) =>
+        Sha2Tweak(sha512, adrs, a, b, output, stackalloc byte[Sha512Block + 22 + 2 * SlhParams.MaxN], secret);
 
     // PK.seed || toByte(0, block - n) || ADRSc || M, hashed and cut to n bytes (section 11.2). The padding makes the seed fill one
     // whole hash block, which is what lets an implementation with access to the compression function reuse the state.
-    private void Sha2Tweak(bool sha512, in SlhAdrs adrs, ReadOnlySpan<byte> a, ReadOnlySpan<byte> b, Span<byte> output, Span<byte> buf)
+    private void Sha2Tweak(bool sha512, in SlhAdrs adrs, ReadOnlySpan<byte> a, ReadOnlySpan<byte> b, Span<byte> output, Span<byte> buf, bool secret = false)
     {
         int n = P.N;
         int block = sha512 ? Sha512Block : Sha256Block;
-        buf.Clear();
+        // The padding must be zero whatever the buffer held before.
+        buf[n..block].Clear();
         PkSeed.CopyTo(buf);
         adrs.Write22(buf[block..]);
         int pos = block + 22;
@@ -170,8 +171,12 @@ internal readonly ref struct SlhCtx
         }
 
         digest[..n].CopyTo(output);
-        CryptographicOperations.ZeroMemory(buf);
-        CryptographicOperations.ZeroMemory(digest);
+        if (secret)
+        {
+            // Only the PRF call puts SK.seed in the buffer; the other tweaks hash public values.
+            CryptographicOperations.ZeroMemory(buf);
+            CryptographicOperations.ZeroMemory(digest);
+        }
     }
 
     /// <summary>PRF_msg: the randomiser R from SK.prf, the per-signature random bytes and the message (Table 5 / 6).</summary>
