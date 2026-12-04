@@ -11,7 +11,7 @@ internal static class PqcSessionKeys
     private static readonly byte[] DomSep = "OpenPGPCompositeKDFv1"u8.ToArray();
 
     /// <summary>RFC 9980 §4.2.1: KEK = SHA3-256(mlkemShare || ecdhShare || ecdhCiphertext || ecdhPublicKey || algId || domSep || len(domSep)).</summary>
-    private static byte[] Combine(byte[] mlkemShare, byte[] ecdhShare, byte[] ecdhCiphertext, byte[] ecdhPublic, PublicKeyAlgorithm algorithm)
+    internal static byte[] Combine(byte[] mlkemShare, byte[] ecdhShare, byte[] ecdhCiphertext, byte[] ecdhPublic, PublicKeyAlgorithm algorithm)
     {
         byte[] input = [.. mlkemShare, .. ecdhShare, .. ecdhCiphertext, .. ecdhPublic, (byte)algorithm, .. DomSep, (byte)DomSep.Length];
         byte[] kek = new byte[32];
