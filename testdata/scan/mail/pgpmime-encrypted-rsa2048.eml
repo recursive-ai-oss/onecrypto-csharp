@@ -1,0 +1,30 @@
+From: alice@example.test
+To: bob@example.test
+Subject: pgp/mime encrypted
+Date: Fri, 04 Dec 2026 10:00:00 +0000
+Message-ID: <pgpmime-enc@example.test>
+MIME-Version: 1.0
+Content-Type: multipart/encrypted; protocol="application/pgp-encrypted"; boundary="B1"
+
+--B1
+Content-Type: application/pgp-encrypted
+
+Version: 1
+
+--B1
+Content-Type: application/octet-stream
+
+-----BEGIN PGP MESSAGE-----
+
+hQEMA1AXft5eVM/rAQf/ZY12kkdMBRU/2fEwLLZX+qRN4gLp4HDf9YEY9Nivzjjj
+UK8tZd8XV7NcUvZCMt/jf9U9W5SjUalCG+nD/Q5UC3h/ODN0/rHWhlI0qpeox2BR
+j16aEF2MVP0B1kI582jUhiaCAP2kthMAtStjwzBs3t6zr2N3j03z6lwONaGmktDq
+8tKaS8cBBqwb0od1wkLOtVjtTVaDAxYcmEijwfdGch7Viw5UHyhqETtbjh8ESxUk
+FCA71RtgwFMhWJsIWowDXDnsIA5n6N8mG7squPHjicGTHED3O+24p+knNBn18foi
+ZC5zS7K4XrBTh3PizQSXE75Zy9iv7zOu0MMzkPHx4dJmAXe82amimh+w/qcjK5F9
+cNoTySzrvEDoJTr4ru5Dyn6hzoFPf77bnqEjlnD0XTIxnpHODWNxzFAZoVMSIohj
+A+V9nXFdUfYBbF1IPFuAwZ3fzEWRvhoSlcUrIoQ+1QkfyRF2JzJh
+=CL4z
+-----END PGP MESSAGE-----
+
+--B1--

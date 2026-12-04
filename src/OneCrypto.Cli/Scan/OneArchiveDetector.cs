@@ -39,7 +39,7 @@ internal sealed class OneArchiveDetector : IAssetDetector
 
             int members = 0;
             bool reportedEncrypted = false;
-            foreach (ArchiveEntry entry in archive.EnumerateEntries())
+            foreach (ArchiveEntry entry in archive.Entries)
             {
                 context.CancellationToken.ThrowIfCancellationRequested();
                 if (entry.Kind != ArchiveEntryKind.File)
@@ -56,6 +56,8 @@ internal sealed class OneArchiveDetector : IAssetDetector
                 ScanLocation at = where.Child(entry.Name);
                 if (!Interesting(entry.Name) && entry.Size > context.Options.MaxMemberBytes)
                 {
+                    // Large members are not opened (an expansion bomb looks exactly like this), and the report says so.
+                    context.Issue(at, ScanIssueKind.LimitExceeded, $"The member expands to {entry.Size} bytes, over the {context.Options.MaxMemberBytes} byte member limit; not examined.");
                     continue;
                 }
 

@@ -18,7 +18,7 @@ tmp="$(mktemp -d "${TMPDIR:-/tmp}/scan-corpus.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 pw=corpus-test-password
 
-rm -rf "$out/x509" "$out/keys" "$out/pkcs12" "$out/cms" "$out/ssh" "$out/openpgp" "$out/gnupg-home"
+rm -rf "$out/pdf" "$out/x509" "$out/keys" "$out/pkcs12" "$out/cms" "$out/ssh" "$out/openpgp" "$out/gnupg-home"
 mkdir -p "$out"/{x509,keys,pkcs12,cms,ssh,openpgp,gnupg-home}
 {
   echo "openssl: $($OPENSSL version)"
@@ -196,6 +196,9 @@ gpgconf --kill gpg-agent 2>/dev/null || true
 cp "$GNUPGHOME/pubring.kbx" "$out/gnupg-home/pubring.kbx"
 mkdir -p "$out/gnupg-home/private-keys-v1.d"; cp "$GNUPGHOME"/private-keys-v1.d/*.key "$out/gnupg-home/private-keys-v1.d/" 2>/dev/null || true
 [ -f "$GNUPGHOME/trustdb.gpg" ] && cp "$GNUPGHOME/trustdb.gpg" "$out/gnupg-home/trustdb.gpg"
+
+# ---- Mail and archives built from the files above ----
+"$here/gen-containers.sh" "$out"
 
 # ---- Library-written parts ---------------------------------------------------------------------------------------------------
 if [ -z "${SKIP_LIBRARY:-}" ]; then

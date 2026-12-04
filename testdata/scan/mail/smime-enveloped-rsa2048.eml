@@ -1,0 +1,23 @@
+From: alice@example.test
+To: bob@example.test
+Subject: enveloped rsa
+Date: Fri, 04 Dec 2026 10:00:00 +0000
+Message-ID: <env-rsa@example.test>
+MIME-Version: 1.0
+MIME-Version: 1.0
+Content-Disposition: attachment; filename="smime.p7m"
+Content-Type: application/x-pkcs7-mime; smime-type=enveloped-data; name="smime.p7m"
+Content-Transfer-Encoding: base64
+
+MIIB4wYJKoZIhvcNAQcDoIIB1DCCAdACAQAxggFrMIIBZwIBADBPMDcxJDAiBgNV
+BAMMG3JzYTIwNDgtc2hhMjU2LmV4YW1wbGUudGVzdDEPMA0GA1UECgwGQ29ycHVz
+AhQpA6IOZ1vG85wa2AWFSdzbbBLSQzANBgkqhkiG9w0BAQEFAASCAQCcWqsl/K9x
+UA+DV/svv5QtEhFnzT6nUvkKY7W5Rl1GbvI7ZX3eYdLAtuUnVpdZWcVg+KUDsL7b
+/jFrSF8kzNynkhAxnwjknB4fEmxzjLY1opL3GGYOAP10iU8VpRQWEb1u3+L3XN7o
+rJ8X4QAsFs8Vsjv236qy7aE9LqGCq47wR8BMTE0CgPPkc+W4Y52aX6O3zZHP2jF/
+NKLh8hpT5E/PgLkPrb3v1KcW/kHHyYUW3lBWQAkDuq+UrgKd0MyKSHEq6DjF92Ra
+iP/cbj3y64hKcCUD+oBJKaSHAZjQmNZL88Ddd8CAlzDBU5rWMpBz+xsgHrUvlFD9
+CgAqhSGLPOpnMFwGCSqGSIb3DQEHATAdBglghkgBZQMEASoEEEwWLSZfVWZRlN8e
+BJbTfUKAMGgWId4bs7vDdgQ3yWyIDpGQvOPMD/THQIdV6ij4SrVYIZ4wDyliO5G6
+sDnpXsNlFw==
+

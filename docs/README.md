@@ -20,4 +20,5 @@ Normative, language-neutral notes on behaviour: verification semantics, policy p
 - [openpgp-trust.md](openpgp-trust.md): the flow-based web of trust and the classic GnuPG trust model: rules, settled behaviour, limits and checks.
 - [pdf.md](pdf.md): the PDF bridge: PAdES signing from B-B to B-LTA, augmentation, two-step signing, the verifier's rules and time model, and how Adobe Reader treats the files.
 - [policy.md](policy.md): `CryptoPolicy`, the reference-time contract, the dated rules and the presets.
+- [scan.md](scan.md): `onecrypto scan`: the inventory, its classification and fix list, the CycloneDX CBOM mapping, the TLS probe and the limits.
 - [sop.md](sop.md): the `onecrypto sop` command, the interoperability scoreboard and how to run it.
