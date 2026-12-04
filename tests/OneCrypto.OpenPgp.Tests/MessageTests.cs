@@ -347,7 +347,8 @@ public class MessageTests
     [InlineData("A_4", "A_4_msg.asc")]
     public void Rfc9980MessagesDecryptAndVerify(string key, string message)
     {
-        Assert.SkipUnless(System.Security.Cryptography.MLKem.IsSupported && System.Security.Cryptography.MLDsa.IsSupported, "ML-KEM/ML-DSA are not available on this platform");
+        // A.1 and A.2 use Ed25519 and ML-KEM only; A.3 and A.4 need ML-DSA, which comes with the library once it lands.
+        Assert.SkipWhen(key is "A_3" or "A_4" && !System.Security.Cryptography.MLDsa.IsSupported, "ML-DSA is not available on this platform");
         PgpCertificate secret = PgpCertificate.Parse(Pqc(key + "_sec.asc"));
         PgpCertificate pub = PgpCertificate.Parse(Pqc(key + "_pub.asc"));
         using var output = new MemoryStream();
@@ -366,6 +367,30 @@ public class MessageTests
         PgpReadResult r = PgpMessageReader.VerifyDetached(new MemoryStream("Testing\n"u8.ToArray()), new MemoryStream(Pqc(sig)), new PgpReadOptions { Now = Now, Certificates = [pub] });
         Assert.True(r.Signatures.Single().IsValid, string.Join("; ", r.Signatures[0].Reasons));
         Assert.False(PgpMessageReader.VerifyDetached(new MemoryStream("Testing!\n"u8.ToArray()), new MemoryStream(Pqc(sig)), new PgpReadOptions { Now = Now, Certificates = [pub] }).Signatures.Single().IsValid);
+    }
+
+    [Fact]
+    public void Rfc9980SlhDsaMessageDecryptsAndVerifies()
+    {
+        // RFC 9980 Appendix A.5: SLH-DSA-SHAKE-128s signature, ML-KEM-768 + X25519 encryption.
+        PgpCertificate secret = PgpCertificate.Parse(Pqc("A_5_sec.asc"));
+        PgpCertificate pub = PgpCertificate.Parse(Pqc("A_5_pub.asc"));
+        using var output = new MemoryStream();
+        PgpReadResult r = PgpMessageReader.Read(new MemoryStream(Pqc("A_5_msg.asc")), output, new PgpReadOptions { Now = Now, SecretKeys = [secret], Certificates = [pub] });
+        Assert.Equal("Testing\n", Encoding.UTF8.GetString(output.ToArray()));
+        Assert.True(r.Signatures.Single().IsValid, string.Join("; ", r.Signatures[0].Reasons));
+    }
+
+    [Theory]
+    [InlineData("A_5")]
+    [InlineData("A_6")]
+    [InlineData("A_7")]
+    public void Rfc9980SlhDsaDetachedSignaturesVerify(string key)
+    {
+        PgpCertificate pub = PgpCertificate.Parse(Pqc(key + "_pub.asc"));
+        PgpReadResult r = PgpMessageReader.VerifyDetached(new MemoryStream("Testing\n"u8.ToArray()), new MemoryStream(Pqc(key + "_sig.asc")), new PgpReadOptions { Now = Now, Certificates = [pub] });
+        Assert.True(r.Signatures.Single().IsValid, string.Join("; ", r.Signatures[0].Reasons));
+        Assert.False(PgpMessageReader.VerifyDetached(new MemoryStream("Testing!\n"u8.ToArray()), new MemoryStream(Pqc(key + "_sig.asc")), new PgpReadOptions { Now = Now, Certificates = [pub] }).Signatures.Single().IsValid);
     }
 
     [Fact]

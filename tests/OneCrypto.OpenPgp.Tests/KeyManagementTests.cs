@@ -91,7 +91,7 @@ public class KeyManagementTests
         Assert.True(pub.Primary.StateAt(T1).IsValid);
         Assert.Equal(2, pub.Keys.Count);
         Assert.Equal(PgpKeyUsage.Certify | PgpKeyUsage.Sign, pub.Primary.StateAt(T1).Usage);
-        byte expectedVersion = profile is PgpKeyProfile.Rfc9580 or PgpKeyProfile.Rfc9580Ed448 or PgpKeyProfile.Rfc9580Rsa or PgpKeyProfile.Rfc9980Pqc or PgpKeyProfile.Rfc9980PqcHigh ? (byte)6 : (byte)4;
+        byte expectedVersion = profile is PgpKeyProfile.Rfc9580 or PgpKeyProfile.Rfc9580Ed448 or PgpKeyProfile.Rfc9580Rsa or PgpKeyProfile.Rfc9980Pqc or PgpKeyProfile.Rfc9980PqcHigh or PgpKeyProfile.Rfc9980SlhDsa128s or PgpKeyProfile.Rfc9980SlhDsa128f or PgpKeyProfile.Rfc9980SlhDsa256s ? (byte)6 : (byte)4;
         Assert.All(pub.Keys, k => Assert.Equal(expectedVersion, k.Packet.Version));
 
         byte[] password = protectedKey ? Pw("correct horse") : [];

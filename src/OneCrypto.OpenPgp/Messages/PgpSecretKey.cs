@@ -305,6 +305,14 @@ public sealed class PgpSecretKey : IDisposable
                 parts.Add(Take(ref m, 57));
                 parts.Add(Take(ref m, 32));
                 break;
+            case PublicKeyAlgorithm.SlhDsaShake128s:
+            case PublicKeyAlgorithm.SlhDsaShake128f:
+                // RFC 9980 §6.2.2.2: the whole SLH-DSA private key, 4n octets.
+                parts.Add(Take(ref m, 64));
+                break;
+            case PublicKeyAlgorithm.SlhDsaShake256s:
+                parts.Add(Take(ref m, 128));
+                break;
             case PublicKeyAlgorithm.Rsa:
             case PublicKeyAlgorithm.RsaEncryptOnly:
             case PublicKeyAlgorithm.RsaSignOnly:
@@ -377,6 +385,34 @@ public sealed class PgpSecretKey : IDisposable
         int n = (bits + 7) / 8;
         m = m[2..];
         return Take(ref m, n);
+    }
+
+    /// <summary>RFC 9980 §6.1.2: signs the digest with the hedged pure SLH-DSA and an empty context.</summary>
+    internal byte[] SignSlhDsa(byte[] digest)
+    {
+        List<byte[]> p = Parts();
+        try
+        {
+            using SlhDsaPrivateKey slh = SlhDsaPrivateKey.FromPrivateKey(PgpAlgorithms.SlhDsaSet(Key.Algorithm), p[0]);
+            byte[] sig = new byte[SlhDsaScheme.GetSignatureSize(PgpAlgorithms.SlhDsaSet(Key.Algorithm))];
+            if (!slh.TrySign(digest, sig, out int written) || written != sig.Length)
+            {
+                throw new PgpException(PgpFailure.KeyCannotPerform, "The SLH-DSA signature could not be made.");
+            }
+
+            return sig;
+        }
+        catch (ArgumentException)
+        {
+            throw new PgpException(PgpFailure.KeyCannotPerform, "The SLH-DSA secret key is not valid.");
+        }
+        finally
+        {
+            foreach (byte[] b in p)
+            {
+                CryptographicOperations.ZeroMemory(b);
+            }
+        }
     }
 
     /// <summary>RFC 9980 §5.2.2: signs the digest with both components of an ML-DSA + EdDSA key and returns the EdDSA signature followed by the ML-DSA signature.</summary>

@@ -46,6 +46,15 @@ public enum PgpKeyProfile
 
     /// <summary>Version 6 ML-DSA-87 + Ed448 primary key and ML-KEM-1024 + X448 subkey (RFC 9980). Needs a platform with ML-DSA and ML-KEM.</summary>
     Rfc9980PqcHigh,
+
+    /// <summary>Version 6 SLH-DSA-SHAKE-128s primary key (small signatures, slow signing) and ML-KEM-768 + X25519 subkey (RFC 9980).</summary>
+    Rfc9980SlhDsa128s,
+
+    /// <summary>Version 6 SLH-DSA-SHAKE-128f primary key (fast signing, large signatures) and ML-KEM-768 + X25519 subkey (RFC 9980).</summary>
+    Rfc9980SlhDsa128f,
+
+    /// <summary>Version 6 SLH-DSA-SHAKE-256s primary key and ML-KEM-1024 + X448 subkey (RFC 9980).</summary>
+    Rfc9980SlhDsa256s,
 }
 
 /// <summary>Settings for <see cref="PgpKeyGenerator.Generate"/>.</summary>
@@ -148,7 +157,7 @@ public static class PgpKeyGenerator
     internal enum KeyKind
     {
         Ed25519, X25519, Ed448, X448, EdDsaLegacy, EcdhCurve25519, Rsa3072, EcdsaP256, EcdsaP384, EcdsaP521, EcdhP256, EcdhP384, EcdhP521,
-        MlDsa65Ed25519, MlDsa87Ed448, MlKem768X25519, MlKem1024X448,
+        MlDsa65Ed25519, MlDsa87Ed448, MlKem768X25519, MlKem1024X448, SlhDsaShake128s, SlhDsaShake128f, SlhDsaShake256s,
     }
 
     private static (KeyKind Primary, KeyKind? Sub, byte Version) Plan(PgpKeyProfile profile) => profile switch
@@ -164,6 +173,9 @@ public static class PgpKeyGenerator
         PgpKeyProfile.NistP521 => (KeyKind.EcdsaP521, KeyKind.EcdhP521, 4),
         PgpKeyProfile.Rfc9980Pqc => (KeyKind.MlDsa65Ed25519, KeyKind.MlKem768X25519, 6),
         PgpKeyProfile.Rfc9980PqcHigh => (KeyKind.MlDsa87Ed448, KeyKind.MlKem1024X448, 6),
+        PgpKeyProfile.Rfc9980SlhDsa128s => (KeyKind.SlhDsaShake128s, KeyKind.MlKem768X25519, 6),
+        PgpKeyProfile.Rfc9980SlhDsa128f => (KeyKind.SlhDsaShake128f, KeyKind.MlKem768X25519, 6),
+        PgpKeyProfile.Rfc9980SlhDsa256s => (KeyKind.SlhDsaShake256s, KeyKind.MlKem1024X448, 6),
         _ => throw new ArgumentOutOfRangeException(nameof(profile)),
     };
 
@@ -308,6 +320,17 @@ public static class PgpKeyGenerator
                         using MLDsa ml = MLDsa.GenerateKey(small ? MLDsaAlgorithm.MLDsa65 : MLDsaAlgorithm.MLDsa87);
                         byte[] mlSeed = ml.ExportMLDsaPrivateSeed();
                         return (small ? PublicKeyAlgorithm.MlDsa65Ed25519 : PublicKeyAlgorithm.MlDsa87Ed448, [.. edPub, .. ml.ExportMLDsaPublicKey()], [.. seed, .. mlSeed]);
+                    }
+
+                case KeyKind.SlhDsaShake128s:
+                case KeyKind.SlhDsaShake128f:
+                case KeyKind.SlhDsaShake256s:
+                    {
+                        PublicKeyAlgorithm alg = kind == KeyKind.SlhDsaShake128s ? PublicKeyAlgorithm.SlhDsaShake128s : kind == KeyKind.SlhDsaShake128f ? PublicKeyAlgorithm.SlhDsaShake128f : PublicKeyAlgorithm.SlhDsaShake256s;
+                        using SlhDsaPrivateKey slh = SlhDsaPrivateKey.Generate(PgpAlgorithms.SlhDsaSet(alg));
+                        byte[] priv = new byte[SlhDsaScheme.GetPrivateKeySize(slh.ParameterSet)];
+                        slh.ExportPrivateKey(priv);
+                        return (alg, slh.PublicKey.ToArray(), priv);
                     }
 
                 case KeyKind.MlKem768X25519:

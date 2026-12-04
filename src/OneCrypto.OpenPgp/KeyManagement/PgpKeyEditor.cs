@@ -633,6 +633,11 @@ public static class PgpKeyEditor
 
             case PublicKeyAlgorithm.MlDsa65Ed25519:
                 return enc ? PgpKeyGenerator.KeyKind.MlKem768X25519 : PgpKeyGenerator.KeyKind.MlDsa65Ed25519;
+            case PublicKeyAlgorithm.SlhDsaShake128s:
+            case PublicKeyAlgorithm.SlhDsaShake128f:
+                return enc ? PgpKeyGenerator.KeyKind.MlKem768X25519 : PgpKeyGenerator.KeyKind.SlhDsaShake128f;
+            case PublicKeyAlgorithm.SlhDsaShake256s:
+                return enc ? PgpKeyGenerator.KeyKind.MlKem1024X448 : PgpKeyGenerator.KeyKind.SlhDsaShake256s;
             case PublicKeyAlgorithm.MlDsa87Ed448:
                 return enc ? PgpKeyGenerator.KeyKind.MlKem1024X448 : PgpKeyGenerator.KeyKind.MlDsa87Ed448;
             default:
