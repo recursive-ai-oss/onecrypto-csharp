@@ -99,13 +99,21 @@ public sealed class CmpInteropTests
 
     private sealed class Scenario : IDisposable
     {
-        public Scenario(bool signedServer = false)
+        public Scenario(bool signedServer = false, bool postQuantum = false)
         {
             OpenSslTool.RequireOrSkip();
             World w = World.Get();
             Dir = IssuanceKit.Dir("cmp-" + Guid.NewGuid().ToString("N")[..6]);
-            ClientEc = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-            ClientKey = PrivateKey.FromECDsa(ClientEc);
+            if (postQuantum)
+            {
+                ClientKey = PrivateKey.FromMlDsaPrivateKey(RecursiveAI.OneCrypto.Primitives.MlDsaPrivateKey.Generate(RecursiveAI.OneCrypto.Primitives.MlDsaParameterSet.MlDsa65), ownsKey: true);
+            }
+            else
+            {
+                ClientEc = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+                ClientKey = PrivateKey.FromECDsa(ClientEc);
+            }
+
             Subject = DistinguishedName.Parse("CN=cmp client");
             ClientCert = w.Intermediate.Issue(ClientKey.PublicKey, Subject, new CertificateIssueOptions { Profile = CertificateProfile.TlsClient, NotBefore = DateTimeOffset.UtcNow.AddDays(-1), Validity = TimeSpan.FromDays(30) });
             var args = new List<string>
@@ -128,7 +136,7 @@ public sealed class CmpInteropTests
 
         public string Dir { get; }
 
-        public ECDsa ClientEc { get; }
+        public ECDsa? ClientEc { get; }
 
         public ISigningKey ClientKey { get; }
 
@@ -170,7 +178,7 @@ public sealed class CmpInteropTests
         {
             Server.Dispose();
             ClientKey.Dispose();
-            ClientEc.Dispose();
+            ClientEc?.Dispose();
             ServerEc?.Dispose();
         }
     }
@@ -237,5 +245,17 @@ public sealed class CmpInteropTests
         using var s = new Scenario();
         CmpStatusInfo rv = await s.Client(CmpProtection.PasswordBasedMac("secret"u8.ToArray(), "ref1"u8.ToArray())).RevokeAsync(s.ClientCert, CmpRevocationReason.Superseded);
         Assert.True(rv.IsGranted, s.Server.Log);
+    }
+
+    [Fact]
+    public async Task APostQuantumKeyEnrolsWithAMacAndUpdatesWithItsOwnSignature()
+    {
+        using var s = new Scenario(signedServer: true, postQuantum: true);
+        World w = World.Get();
+        CmpCertificateResult ir = await s.RunAsync(async () => await s.Client(CmpProtection.PasswordBasedMac("secret"u8.ToArray(), "ref1"u8.ToArray())).RequestCertificateAsync(CmpRequestType.Initialization, new CmpCertificateRequest { Subject = s.Subject, Key = s.ClientKey }));
+        Assert.True(ir.Status.IsGranted, s.Server.Log);
+        CmpClient client = s.Client(CmpProtection.Signature(s.ClientCert, s.ClientKey, [w.Intermediate.Certificate]));
+        CmpCertificateResult kur = await s.RunAsync(async () => await client.RequestCertificateAsync(CmpRequestType.KeyUpdate, new CmpCertificateRequest { Subject = s.Subject, Key = s.ClientKey, OldCertificate = s.ClientCert }));
+        Assert.True(kur.Status.IsGranted, s.Server.Log);
     }
 }
