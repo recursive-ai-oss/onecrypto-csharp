@@ -92,7 +92,7 @@ public sealed partial class DssInteropTests
     private static IReadOnlyList<SignatureValidationResult> Results(CadesReport r) => [.. r.Signers.Select(static s => s.Validation)];
 
     private static IReadOnlyList<SignatureValidationResult> Results(AsicReport r) =>
-        [.. r.Signatures.SelectMany(static s => s.Cades is { } c ? c.Signers.Select(static x => x.Validation) : s.Validations)];
+        [.. r.Signatures.SelectMany(static s => s.Validations.Count > 0 ? s.Validations : s.Cades is { } c ? c.Signers.Select(static x => x.Validation) : s.Validations)];
 
     private AsicVerifyOptions AsicOurs() => new()
     {
@@ -287,6 +287,7 @@ public sealed partial class DssInteropTests
     [InlineData("S", "LTA")]
     [InlineData("E", "T")]
     [InlineData("E", "LT")]
+    [InlineData("E", "LTA")]
     public async Task AsicCadesDssMadeAgree(string kind, string level)
     {
         Needs();
@@ -294,6 +295,56 @@ public sealed partial class DssInteropTests
         (int code, string output) = Dss("sign", "--in", "doc.txt", "--out", file, "--p12", "signer.p12", "--pass", "dss", "--level", level, "--anchor", "root.cer", "--tsa", _url + "/tsa", "--asic", kind);
         Assert.True(code == 0, output);
         Same($"ASiC-{kind} CAdES-{level} DSS-made", file, Results(await AsicVerifier.VerifyAsync(File.ReadAllBytes(P(file)), AsicOurs())));
+    }
+
+    // ---- ASiC long-term chains: ASiCArchiveManifest (EN 319 162-1 §A.7), and ASiC-XAdES raised or extended in place ---------------------------------
+
+    private AsicArchiveOptions ArchiveOptions()
+    {
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        return new AsicArchiveOptions { Timestamp = _kit.Tsa(now), ValidationData = _kit.Validation(now, AdesKit.Merge(Live(), _kit.Ocsp(now, _cert, _kit.TsaCertificate))) };
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task AsicExtendedCadesWithArchiveManifestsAgree(int links)
+    {
+        Needs();
+        AsicContainer c = await AsicSigner.SignExtendedAsync([new("doc.txt", Content), new("two.txt", "second"u8.ToArray())], new CmsSignerSpec { Certificate = _cert, Key = _key }, CadesFor(CadesLevel.Timestamped, false));
+        for (int i = 0; i < links; i++)
+        {
+            c = await AsicArchive.AddAsync(c, ArchiveOptions());
+        }
+
+        string file = $"diff-asice-cades-archive{links}.asice";
+        File.WriteAllBytes(P(file), c.Write());
+        Same($"ASiC-E CAdES with {links} archive manifest(s) ours", file, Results(await AsicVerifier.VerifyAsync(c.Write(), AsicOurs())));
+    }
+
+    [Fact]
+    public async Task AsicExtendedCadesWithArchiveManifestTamperedAgree()
+    {
+        Needs();
+        AsicContainer c = await AsicSigner.SignExtendedAsync([new("doc.txt", Content), new("two.txt", "second"u8.ToArray())], new CmsSignerSpec { Certificate = _cert, Key = _key }, CadesFor(CadesLevel.Timestamped, false));
+        c = await AsicArchive.AddAsync(c, ArchiveOptions());
+        AsicContainer bad = c.With(new AsicEntry("two.txt", "seconD"u8.ToArray()));
+        File.WriteAllBytes(P("diff-asice-cades-archive-tampered.asice"), bad.Write());
+        Same("ASiC-E CAdES with an archive manifest, tampered data file", "diff-asice-cades-archive-tampered.asice", Results(await AsicVerifier.VerifyAsync(bad.Write(), AsicOurs())));
+    }
+
+    [Fact]
+    public async Task AsicXadesRaisedInPlaceAndWithASecondSignatureFileAgree()
+    {
+        Needs();
+        AsicContainer c = await AsicXadesSigner.SignExtendedAsync([new("doc.txt", Content), new("two.txt", "second"u8.ToArray())], XadesSignFor(_cert), _key);
+        c = await AsicXadesSigner.AugmentAsync(c, XadesLevel.LongTerm, XadesAugmentFor(false));
+        File.WriteAllBytes(P("diff-asice-xades-raised.asice"), c.Write());
+        Same("ASiC-E XAdES raised in place to LT", "diff-asice-xades-raised.asice", Results(await AsicVerifier.VerifyAsync(c.Write(), AsicOurs())));
+
+        AsicContainer two = await AsicXadesSigner.AddSignatureAsync(c, ["two.txt"], XadesSignFor(_cert), _key, XadesLevel.Timestamped, XadesAugmentFor(false));
+        File.WriteAllBytes(P("diff-asice-xades-two-files.asice"), two.Write());
+        Same("ASiC-E XAdES with a second signature file", "diff-asice-xades-two-files.asice", Results(await AsicVerifier.VerifyAsync(two.Write(), AsicOurs())));
     }
 
     [Fact]
