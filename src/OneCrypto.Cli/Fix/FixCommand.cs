@@ -5,6 +5,7 @@ using RecursiveAI.OneCrypto.Fixing;
 using RecursiveAI.OneCrypto.Online;
 using RecursiveAI.OneCrypto.OpenPgp;
 using RecursiveAI.OneCrypto.Pdf;
+using RecursiveAI.OneCrypto.Policy;
 using RecursiveAI.OneCrypto.Scanning;
 
 namespace RecursiveAI.OneCrypto.Cli.Fixes;
@@ -32,7 +33,7 @@ internal static class FixCommand
           rotate      OpenSSH key to Ed25519 (no post-quantum SSH key
                       type exists)
 
-        Targets (--to): ml-dsa-44, ml-dsa-65, ml-dsa-87, ml-kem-512,
+        Targets (--to): ml-dsa-44, ml-dsa-65, ml-dsa-87, ml-dsa-65-ed25519, ml-kem-512,
           ml-kem-768, ml-kem-1024, x25519-ml-kem-768, x448-ml-kem-1024,
           ed25519. Without --to the policy chooses.
 
@@ -188,7 +189,7 @@ internal static class FixCommand
             Now = now,
             Apply = apply,
             Output = outp,
-            Preset = policy == "cnsa2" ? FixPreset.Cnsa2 : FixPreset.Standard,
+            Policy = policy == "cnsa2" ? CryptoPolicy.Cnsa2 : CryptoPolicy.Standard,
             CaCertificate = ca,
             CaKey = caKey,
             SignerCertificate = signerCert,

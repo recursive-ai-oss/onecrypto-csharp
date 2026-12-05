@@ -137,7 +137,7 @@ public static partial class CmsFix
     }
 
     // ML-KEM keys (RFC 9935), and the composite ML-KEM keys once the key algorithm list has them.
-    internal static bool IsPostQuantumKem(Certificate c) => c.PublicKey.KeyAlgorithm == KeyAlgorithm.MlKem;
+    internal static bool IsPostQuantumKem(Certificate c) => c.PublicKey.KeyAlgorithm is KeyAlgorithm.MlKem or KeyAlgorithm.CompositeMlKem;
 
     /// <summary>Checks, without decrypting anything, that a message file is one this fix can handle and that the new recipients include a post-quantum one.</summary>
     internal static void Check(string path, IReadOnlyList<Certificate> recipients)

@@ -4,6 +4,8 @@ using RecursiveAI.OneCrypto.Fixing;
 using RecursiveAI.OneCrypto.Keys;
 using RecursiveAI.OneCrypto.Scanning;
 
+using RecursiveAI.OneCrypto.Policy;
+
 namespace RecursiveAI.OneCrypto.Pdf;
 
 /// <summary>
@@ -63,7 +65,7 @@ public sealed class PdfFixHandler : IFixHandler
             res.Add(FixAction.Skipped, "original-check", $"Forced. The original did not verify ({string.Join("; ", broken.Take(4))}). Reason given: {request.ForceReason}");
         }
 
-        FixTarget target = request.Target is { IsSignature: true } t ? t : request.Preset == FixPreset.Cnsa2 ? FixTarget.MlDsa87 : FixTarget.MlDsa65;
+        FixTarget target = request.Target is { IsSignature: true } t ? t : FixTarget.DefaultSignature(request.Policy ?? CryptoPolicy.Standard);
         Certificate? prior = before.Signatures.Select(static s => (s.Cms is { Signers.Count: > 0 } c0 ? c0.Signers[0].Certificate : null)).FirstOrDefault(static c => c is not null);
         using FixSignerIdentity identity = FixSignerIdentity.Resolve(request, target, prior);
 

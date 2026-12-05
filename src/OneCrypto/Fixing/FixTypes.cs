@@ -1,6 +1,8 @@
 using System.Linq;
 using System.Diagnostics.CodeAnalysis;
 
+using RecursiveAI.OneCrypto.Policy;
+
 namespace RecursiveAI.OneCrypto.Fixing;
 
 /// <summary>The algorithm a fix moves an asset to.</summary>
@@ -12,6 +14,8 @@ public enum FixTargetKind
     MlDsa65,
     /// <summary>ML-DSA-87 (FIPS 204), signature, security category 5.</summary>
     MlDsa87,
+    /// <summary>ML-DSA-65 together with Ed25519 as one composite signature (a composite key in X.509 and CMS): the signature default of the standard policy.</summary>
+    CompositeMlDsa65Ed25519,
     /// <summary>ML-KEM-512 (FIPS 203), key encapsulation.</summary>
     MlKem512,
     /// <summary>ML-KEM-768 (FIPS 203), key encapsulation.</summary>
@@ -46,7 +50,7 @@ public sealed class FixTarget : IEquatable<FixTarget>
     public string Name { get; }
 
     /// <summary>True for a signature algorithm (ML-DSA, Ed25519): the target can sign and be certified for signing.</summary>
-    public bool IsSignature => Kind is FixTargetKind.MlDsa44 or FixTargetKind.MlDsa65 or FixTargetKind.MlDsa87 or FixTargetKind.Ed25519;
+    public bool IsSignature => Kind is FixTargetKind.MlDsa44 or FixTargetKind.MlDsa65 or FixTargetKind.MlDsa87 or FixTargetKind.CompositeMlDsa65Ed25519 or FixTargetKind.Ed25519;
 
     /// <summary>True for a key-establishment algorithm (ML-KEM and the hybrids): the target can receive encrypted data.</summary>
     public bool IsEncryption => !IsSignature && Kind != FixTargetKind.Same;
@@ -60,6 +64,8 @@ public sealed class FixTarget : IEquatable<FixTarget>
     public static FixTarget MlDsa65 { get; } = new(FixTargetKind.MlDsa65, "ml-dsa-65");
     /// <summary>ML-DSA-87.</summary>
     public static FixTarget MlDsa87 { get; } = new(FixTargetKind.MlDsa87, "ml-dsa-87");
+    /// <summary>ML-DSA-65 with Ed25519, composite.</summary>
+    public static FixTarget CompositeMlDsa65Ed25519 { get; } = new(FixTargetKind.CompositeMlDsa65Ed25519, "ml-dsa-65-ed25519");
     /// <summary>ML-KEM-512.</summary>
     public static FixTarget MlKem512 { get; } = new(FixTargetKind.MlKem512, "ml-kem-512");
     /// <summary>ML-KEM-768.</summary>
@@ -75,10 +81,39 @@ public sealed class FixTarget : IEquatable<FixTarget>
     /// <summary>Keep the algorithm.</summary>
     public static FixTarget Same { get; } = new(FixTargetKind.Same, "same");
 
+    /// <summary>
+    /// The signature algorithm the policy asks new signatures to use when a fix names none: composite ML-DSA-65 with Ed25519 under <see cref="CryptoPolicy.Standard"/>,
+    /// ML-DSA-87 under <see cref="CryptoPolicy.Cnsa2"/>.
+    /// </summary>
+    /// <exception cref="FixException">The policy asks for a classical signature, so there is nothing to move to (<see cref="FixFailure.UnsupportedTarget"/>).</exception>
+    public static FixTarget DefaultSignature(CryptoPolicy policy)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        return policy.NewSignatureSuite switch
+        {
+            PostQuantumSignatureSuite.CompositeMlDsa65Ed25519 => CompositeMlDsa65Ed25519,
+            PostQuantumSignatureSuite.MlDsa87 => MlDsa87,
+            _ => throw new FixException(FixFailure.UnsupportedTarget, $"The policy '{policy.Name}' asks for classical signatures, so there is no post-quantum signature algorithm to move to. Name one with --to."),
+        };
+    }
+
+    /// <summary>The key-establishment algorithm the policy asks for when a fix names none: ML-KEM-768 with X25519 under <see cref="CryptoPolicy.Standard"/>, ML-KEM-1024 under <see cref="CryptoPolicy.Cnsa2"/>.</summary>
+    /// <exception cref="FixException">The policy asks for classical key establishment (<see cref="FixFailure.UnsupportedTarget"/>).</exception>
+    public static FixTarget DefaultEncryption(CryptoPolicy policy)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        return policy.NewKemSuite switch
+        {
+            PostQuantumKemSuite.X25519MlKem768 => X25519MlKem768,
+            PostQuantumKemSuite.MlKem1024 => MlKem1024,
+            _ => throw new FixException(FixFailure.UnsupportedTarget, $"The policy '{policy.Name}' asks for classical key establishment, so there is no post-quantum algorithm to move to. Name one with --to."),
+        };
+    }
+
     /// <summary>Reads a target name (case-insensitive; <c>-</c> and <c>_</c> are alike).</summary>
     /// <exception cref="FormatException">The name is not one of the targets.</exception>
     public static FixTarget Parse(string name) =>
-        TryParse(name, out FixTarget? t) ? t : throw new FormatException($"'{name}' is not a fix target. Use one of ml-dsa-44, ml-dsa-65, ml-dsa-87, ml-kem-512, ml-kem-768, ml-kem-1024, x25519-ml-kem-768, x448-ml-kem-1024, ed25519, same.");
+        TryParse(name, out FixTarget? t) ? t : throw new FormatException($"'{name}' is not a fix target. Use one of ml-dsa-44, ml-dsa-65, ml-dsa-87, ml-dsa-65-ed25519, ml-kem-512, ml-kem-768, ml-kem-1024, x25519-ml-kem-768, x448-ml-kem-1024, ed25519, same.");
 
     /// <summary>Reads a target name; false when it is not one of the targets.</summary>
     public static bool TryParse(string? name, [NotNullWhen(true)] out FixTarget? target)
@@ -88,6 +123,7 @@ public sealed class FixTarget : IEquatable<FixTarget>
             "ml-dsa-44" => MlDsa44,
             "ml-dsa-65" => MlDsa65,
             "ml-dsa-87" => MlDsa87,
+            "ml-dsa-65-ed25519" => CompositeMlDsa65Ed25519,
             "ml-kem-512" => MlKem512,
             "ml-kem-768" => MlKem768,
             "ml-kem-1024" => MlKem1024,

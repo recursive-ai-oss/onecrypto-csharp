@@ -10,15 +10,6 @@ using RecursiveAI.OneCrypto.X509;
 
 namespace RecursiveAI.OneCrypto.Fixing;
 
-/// <summary>The profile that decides a fix's target when none is named.</summary>
-public enum FixPreset
-{
-    /// <summary>ML-DSA-65 for signatures, ML-KEM-768 with X25519 for encryption.</summary>
-    Standard,
-    /// <summary>The CNSA 2.0 sizes: ML-DSA-87 for signatures, ML-KEM-1024 for encryption.</summary>
-    Cnsa2,
-}
-
 /// <summary>One fix to carry out: the verb, the file, the target and the keys and certificates the verb needs.</summary>
 public sealed class FixRequest
 {
@@ -28,17 +19,14 @@ public sealed class FixRequest
     /// <summary>The file to fix. A scan location with archive members (<c>file!member</c>) is not a file and is skipped with a reason.</summary>
     public required string Path { get; init; }
 
-    /// <summary>The algorithm to move to; null takes the verb's default (ML-DSA-65 for signatures, ML-KEM-768 with X25519 for encryption, Ed25519 for SSH).</summary>
+    /// <summary>The algorithm to move to; null takes the default of the policy (<see cref="FixTarget.DefaultSignature"/>, <see cref="FixTarget.DefaultEncryption"/>; Ed25519 for SSH).</summary>
     public FixTarget? Target { get; init; }
 
     /// <summary>The reference time for the fix: the new certificates start here. Required: nothing here reads the clock.</summary>
     public required DateTimeOffset Now { get; init; }
 
-    /// <summary>The policy; null is <see cref="CryptoPolicy.Standard"/>.</summary>
+    /// <summary>The policy; null is <see cref="CryptoPolicy.Standard"/>. It also picks the target when none is named: <see cref="CryptoPolicy.Cnsa2"/> asks for ML-DSA-87 and ML-KEM-1024.</summary>
     public CryptoPolicy? Policy { get; init; }
-
-    /// <summary>Which preset picks the target when none is named: <see cref="FixPreset.Standard"/> (ML-DSA-65, ML-KEM-768 with X25519) or <see cref="FixPreset.Cnsa2"/> (ML-DSA-87, ML-KEM-1024).</summary>
-    public FixPreset Preset { get; init; }
 
     /// <summary>Write the results. False (the default) is a dry run: everything is checked and computed, nothing is written to disk.</summary>
     public bool Apply { get; init; }
@@ -208,7 +196,6 @@ public static class Fix
         Target = target is { Kind: FixTargetKind.Same } ? t.Target : target ?? t.Target,
         Now = t.Now,
         Policy = t.Policy,
-        Preset = t.Preset,
         Apply = t.Apply,
         Output = t.Output,
         CaCertificate = t.CaCertificate,

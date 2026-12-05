@@ -1,12 +1,10 @@
-using System.Runtime.InteropServices;
-using System.Security.Cryptography;
 using RecursiveAI.OneCrypto.Keys;
 using RecursiveAI.OneCrypto.Pkcs;
+using RecursiveAI.OneCrypto.Primitives;
 
 namespace RecursiveAI.OneCrypto.Fixing;
 
-// This file is the only place the fixes touch the post-quantum key objects, so moving them to another implementation changes this file alone.
-#pragma warning disable SYSLIB5006 // The platform marks these experimental; kept to this file.
+// The fixes make post-quantum keys with the library's own implementations on every platform; this file is the only place they touch the key objects.
 internal static partial class FixKeys
 {
     private static partial FixKey? GeneratePostQuantum(FixTarget target)
@@ -15,28 +13,33 @@ internal static partial class FixKeys
         {
             case FixTargetKind.MlDsa44 or FixTargetKind.MlDsa65 or FixTargetKind.MlDsa87:
             {
-                MLDsaAlgorithm a = target.Kind switch { FixTargetKind.MlDsa44 => MLDsaAlgorithm.MLDsa44, FixTargetKind.MlDsa65 => MLDsaAlgorithm.MLDsa65, _ => MLDsaAlgorithm.MLDsa87 };
-                if (!MLDsa.IsSupported)
-                {
-                    throw new AlgorithmNotSupportedException(target.Name, RuntimeInformation.OSDescription, "the platform has no implementation");
-                }
-
-                MLDsa k = MLDsa.GenerateKey(a);
-                PrivateKeyInfo info = PrivateKeyInfo.FromMLDsa(k);
-                return new FixKey(target, info, info.GetPublicKey(), PrivateKey.FromMLDsa(k, ownsKey: true), null);
+                MlDsaParameterSet set = target.Kind switch { FixTargetKind.MlDsa44 => MlDsaParameterSet.MlDsa44, FixTargetKind.MlDsa65 => MlDsaParameterSet.MlDsa65, _ => MlDsaParameterSet.MlDsa87 };
+                MlDsaPrivateKey k = MlDsaPrivateKey.Generate(set);
+                PrivateKeyInfo info = PrivateKeyInfo.FromMlDsaPrivateKey(k);
+                return new FixKey(target, info, info.GetPublicKey(), PrivateKey.FromMlDsaPrivateKey(k, ownsKey: true), null);
             }
 
             case FixTargetKind.MlKem512 or FixTargetKind.MlKem768 or FixTargetKind.MlKem1024:
             {
-                MLKemAlgorithm a = target.Kind switch { FixTargetKind.MlKem512 => MLKemAlgorithm.MLKem512, FixTargetKind.MlKem768 => MLKemAlgorithm.MLKem768, _ => MLKemAlgorithm.MLKem1024 };
-                if (!MLKem.IsSupported)
-                {
-                    throw new AlgorithmNotSupportedException(target.Name, RuntimeInformation.OSDescription, "the platform has no implementation");
-                }
+                MlKemSet set = target.Kind switch { FixTargetKind.MlKem512 => MlKemSet.MlKem512, FixTargetKind.MlKem768 => MlKemSet.MlKem768, _ => MlKemSet.MlKem1024 };
+                MlKemDecapsulationKey k = MlKemDecapsulationKey.Generate(set);
+                PrivateKeyInfo info = PrivateKeyInfo.FromMlKemDecapsulationKey(k);
+                return new FixKey(target, info, info.GetPublicKey(), null, PrivateKey.FromMlKemDecapsulationKey(k, ownsKey: true));
+            }
 
-                MLKem k = MLKem.GenerateKey(a);
-                PrivateKeyInfo info = PrivateKeyInfo.FromMLKem(k);
-                return new FixKey(target, info, info.GetPublicKey(), null, PrivateKey.FromMLKem(k, ownsKey: true));
+            case FixTargetKind.CompositeMlDsa65Ed25519:
+            {
+                CompositeMlDsaPrivateKey k = CompositeMlDsaPrivateKey.Generate(CompositeMlDsaSet.MlDsa65Ed25519);
+                PrivateKeyInfo info = PrivateKeyInfo.FromCompositeMlDsaPrivateKey(k);
+                return new FixKey(target, info, info.GetPublicKey(), PrivateKey.FromCompositeMlDsa(k, ownsKey: true), null);
+            }
+
+            case FixTargetKind.X25519MlKem768 or FixTargetKind.X448MlKem1024:
+            {
+                CompositeMlKemSet set = target.Kind == FixTargetKind.X25519MlKem768 ? CompositeMlKemSet.MlKem768X25519 : CompositeMlKemSet.MlKem1024X448;
+                CompositeMlKemPrivateKey k = CompositeMlKemPrivateKey.Generate(set);
+                PrivateKeyInfo info = PrivateKeyInfo.FromCompositeMlKemPrivateKey(k);
+                return new FixKey(target, info, info.GetPublicKey(), null, PrivateKey.FromCompositeMlKem(k, ownsKey: true));
             }
 
             default:

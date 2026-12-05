@@ -45,7 +45,7 @@ internal sealed class CoreFixHandler : IFixHandler
             if (items.Certificates.Count > 0)
             {
                 Certificate old = items.Certificates[0];
-                FixTarget target = r.Target is { Kind: not FixTargetKind.Same } t ? t : DefaultFor(old, r.Preset);
+                FixTarget target = r.Target is { Kind: not FixTargetKind.Same } t ? t : DefaultFor(old, r.Policy ?? CryptoPolicy.Standard);
                 using FixInputs.AuthorityScope? scope = FixInputs.LoadAuthority(r);
                 FixResult res = CertificateFix.Reissue(old, target, new ReissueOptions { Authority = scope?.Authority, Now = now, Policy = r.Policy });
                 if (items.Certificates.Count > 1)
@@ -59,7 +59,7 @@ internal sealed class CoreFixHandler : IFixHandler
             if (items.CertificateRequests.Count > 0)
             {
                 CertificateSigningRequest old = items.CertificateRequests[0];
-                FixTarget target = r.Target is { IsSignature: true } t ? t : SignatureDefault(r);
+                FixTarget target = r.Target is { IsSignature: true } t ? t : FixTarget.DefaultSignature(r.Policy ?? CryptoPolicy.Standard);
                 using FixKey key = FixKeys.Generate(target);
                 var res = new FixResult("reissue");
                 res.AddFile("private-key", Encoding.ASCII.GetBytes(key.ToPem()), $"A new {target.Name} private key (unencrypted PKCS #8).");
@@ -73,7 +73,7 @@ internal sealed class CoreFixHandler : IFixHandler
 
             if (items.PrivateKeys.Count > 0 && items.SshPublicKeys.Count == 0 && items.PrivateKeys[0].SshPublicKey is null)
             {
-                FixTarget target = r.Target is { Kind: not FixTargetKind.Same } t ? t : SignatureDefault(r);
+                FixTarget target = r.Target is { Kind: not FixTargetKind.Same } t ? t : FixTarget.DefaultSignature(r.Policy ?? CryptoPolicy.Standard);
                 using FixKey key = FixKeys.Generate(target);
                 var res = new FixResult("reissue") { Style = NameStyle.Key };
                 res.AddFile("private-key", Encoding.ASCII.GetBytes(key.ToPem()), $"A new {target.Name} private key (unencrypted PKCS #8) to replace the {items.PrivateKeys[0].Algorithm} key.");
@@ -85,13 +85,11 @@ internal sealed class CoreFixHandler : IFixHandler
         }
     }
 
-    private static FixTarget SignatureDefault(FixRequest r) => r.Preset == FixPreset.Cnsa2 ? FixTarget.MlDsa87 : FixTarget.MlDsa65;
-
-    private static FixTarget DefaultFor(Certificate old, FixPreset preset)
+    private static FixTarget DefaultFor(Certificate old, CryptoPolicy policy)
     {
         KeyUsages ku = old.KeyUsage?.Usages ?? KeyUsages.None;
         bool encryption = ku != KeyUsages.None && (ku & (KeyUsages.DigitalSignature | KeyUsages.NonRepudiation | KeyUsages.KeyCertSign | KeyUsages.CrlSign)) == 0;
-        return preset == FixPreset.Cnsa2 ? (encryption ? FixTarget.MlKem1024 : FixTarget.MlDsa87) : encryption ? FixTarget.X25519MlKem768 : FixTarget.MlDsa65;
+        return encryption ? FixTarget.DefaultEncryption(policy) : FixTarget.DefaultSignature(policy);
     }
 
     // ---- CMS ----
@@ -135,7 +133,7 @@ internal sealed class CoreFixHandler : IFixHandler
             return null;
         }
 
-        FixTarget target = r.Target is { IsSignature: true } t ? t : SignatureDefault(r);
+        FixTarget target = r.Target is { IsSignature: true } t ? t : FixTarget.DefaultSignature(r.Policy ?? CryptoPolicy.Standard);
         Certificate? prior = old.Certificates.FirstOrDefault(static c => c.BasicConstraints?.IsCA != true);
         using FixSignerIdentity identity = FixSignerIdentity.Resolve(r, target, prior);
         ReadOnlyMemory<byte> detached = default;

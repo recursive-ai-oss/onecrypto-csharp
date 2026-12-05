@@ -295,7 +295,7 @@ public sealed class PgpFixHandler : IFixHandler
     // without applying it, because revoking is the owner's decision (RFC 9580 §5.2.3.31, §10.1.2).
     private static FixResult Rotate(FixRequest r)
     {
-        FixTarget target = r.Target is { Kind: not FixTargetKind.Same } t ? t : r.Preset == FixPreset.Cnsa2 ? FixTarget.X448MlKem1024 : FixTarget.X25519MlKem768;
+        FixTarget target = r.Target is { Kind: not FixTargetKind.Same } t ? t : FixTarget.DefaultEncryption(r.Policy ?? CryptoPolicy.Standard) is { Kind: FixTargetKind.MlKem1024 } ? FixTarget.X448MlKem1024 : FixTarget.X25519MlKem768;
         PgpCertificate cert = PgpCertificate.ParseAll(File.ReadAllBytes(r.Path)).FirstOrDefault(static c => c.HasSecretKeyMaterial)
             ?? throw new FixException(FixFailure.MissingInput, $"'{r.Path}' holds no secret key; rotating needs it to sign the change.");
         byte[][] passwords = r.Password?.Invoke(r.Path) is { } pw ? [Encoding.UTF8.GetBytes(pw)] : [];

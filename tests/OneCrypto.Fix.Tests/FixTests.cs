@@ -4,6 +4,7 @@ using RecursiveAI.OneCrypto.Fixing;
 using RecursiveAI.OneCrypto.Issuance;
 using RecursiveAI.OneCrypto.Keys;
 using RecursiveAI.OneCrypto.Pkcs;
+using RecursiveAI.OneCrypto.Policy;
 using RecursiveAI.OneCrypto.Scanning;
 using RecursiveAI.OneCrypto.Wire.Ssh;
 using RecursiveAI.OneCrypto.X509;
@@ -313,5 +314,30 @@ public sealed class ReEncryptTests
         Assert.Equal(FixFailure.UnsupportedTarget, o.Failure);
         Assert.False(File.Exists(w.File("m.pq.p7m")));
         _ = leaf;
+    }
+}
+
+public sealed class PolicyDefaultTests
+{
+    [Fact]
+    public void ThePolicyChoosesTheTargetWhenNoneIsNamed()
+    {
+        Assert.Equal(FixTarget.CompositeMlDsa65Ed25519, FixTarget.DefaultSignature(CryptoPolicy.Standard));
+        Assert.Equal(FixTarget.X25519MlKem768, FixTarget.DefaultEncryption(CryptoPolicy.Standard));
+        Assert.Equal(FixTarget.MlDsa87, FixTarget.DefaultSignature(CryptoPolicy.Cnsa2));
+        Assert.Equal(FixTarget.MlKem1024, FixTarget.DefaultEncryption(CryptoPolicy.Cnsa2));
+        Assert.Equal(FixFailure.UnsupportedTarget, Assert.Throws<FixException>(() => FixTarget.DefaultSignature(CryptoPolicy.Permissive)).Failure);
+    }
+
+    [Theory]
+    [InlineData(false, KeyAlgorithm.CompositeMlDsa)]
+    [InlineData(true, KeyAlgorithm.MlDsa)]
+    public void AReissueWithoutATargetFollowsThePolicy(bool cnsa2, KeyAlgorithm expected)
+    {
+        using var w = new Workdir();
+        w.MakePki();
+        FixOutcome o = Fixing.Fix.Run(new FixRequest { Verb = FixVerb.Reissue, Path = w.File("ca.pem"), Now = Workdir.Now, Apply = true, Policy = cnsa2 ? CryptoPolicy.Cnsa2 : CryptoPolicy.Standard });
+        Assert.True(o.Ran, o.Refusal);
+        Assert.Equal(expected, Certificate.FromPem(File.ReadAllText(w.File("ca.pq.pem"))).PublicKey.KeyAlgorithm);
     }
 }

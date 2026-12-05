@@ -52,6 +52,8 @@ public sealed class ReEncryptRoundTripTests
     [InlineData("ml-kem-768", false, false)]
     [InlineData("ml-kem-1024", true, false)]
     [InlineData("ml-kem-768", false, true)]
+    [InlineData("x25519-ml-kem-768", false, false)]
+    [InlineData("x448-ml-kem-1024", true, false)]
     public void TheNewKeyOpensTheReEncryptedMessage(string target, bool authenticated, bool pem)
     {
         using var w = new Workdir();

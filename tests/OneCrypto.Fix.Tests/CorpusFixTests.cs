@@ -146,6 +146,6 @@ public sealed class CorpusFixTests
         Assert.True(fresh.AsSpan(0, before.Length).SequenceEqual(before), "an incremental update leaves the old bytes as they were");
         PadesReport report = PadesVerifier.Verify(fresh, new PadesVerifyOptions { ReferenceTime = Workdir.Now });
         Assert.Equal(2, report.Signatures.Count);
-        Assert.Contains(Scan(w.File("signed-rsa2048.pq.pdf")).Assets.SelectMany(a => a.Algorithms), u => u.Verdict == PqVerdict.PostQuantum);
+        Assert.Contains(Scan(w.File("signed-rsa2048.pq.pdf")).Assets.SelectMany(a => a.Algorithms), u => u.Verdict is PqVerdict.PostQuantum or PqVerdict.Hybrid);
     }
 }
