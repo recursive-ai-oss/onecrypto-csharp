@@ -6,6 +6,10 @@ XAdES baseline signatures (ETSI EN 319 132-1 and -2) from B-B to B-LTA over the 
 
 `XadesSigner.Sign(request, options, key)` (or `Prepare` → `Complete` for two-phase signing; the prepared state serialises) writes `SignedProperties` with `SigningTime`, `SigningCertificateV2`, `DataObjectFormat`, and optionally `CommitmentTypeIndication`, `SignerRoleV2`, `SignaturePolicyIdentifier` (explicit, or implied by default), and puts the chain in `KeyInfo`. The request is `XadesSignRequest.Enveloped(tree, parent?)`, `EnvelopingXml(string)`, `Enveloping(bytes, mime)` or `Detached(uri, bytes, mime)`.
 
+## In ASiC-E
+
+`AsicXadesSigner` writes ASiC-S and ASiC-E containers with XAdES signatures (EN 319 162-2): `SignSimpleAsync`, `SignExtendedAsync` (one signature per data file, each referencing its file by percent-encoded name), `AddSignatureAsync`, and `AugmentAsync`, which raises the signatures in place to B-T, B-LT or B-LTA and leaves the data files byte-identical. An ASiC-E carries `META-INF/manifest.xml` (ODF manifest) listing the files. The container is read through the same validator as a loose XAdES signature ([asic.md](asic.md)).
+
 ## Augmentation
 
 `XadesAugmenter.AugmentAsync(document, level, options)` takes a signature to B-T (`SignatureTimeStamp`), B-LT (`CertificateValues`, `RevocationValues`, and `TimeStampValidationData` for the time-stamp authorities) and B-LTA (`ArchiveTimeStamp`); `AddArchiveTimeStampAsync` renews. Validation data is collected from sources the caller names in `XadesValidationData` (trust anchors, certificates, a `RevocationData`); nothing is fetched. The time-stamp function is a delegate (`XadesTimestampFunction`), so any `.Online` TSA client or a local authority plugs in.

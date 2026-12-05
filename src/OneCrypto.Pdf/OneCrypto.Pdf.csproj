@@ -19,6 +19,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../OneCrypto/OneCrypto.csproj" />
+    <ProjectReference Include="../OneCrypto.AdES/OneCrypto.AdES.csproj" />
     <PackageReference Include="RecursiveAI.OnePdf" />
   </ItemGroup>
 

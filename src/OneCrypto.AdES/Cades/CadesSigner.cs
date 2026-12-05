@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using RecursiveAI.OneCrypto.Wire.Cms;
 
 namespace RecursiveAI.OneCrypto.AdES.Cades;
@@ -24,6 +25,48 @@ public static class CadesSigner
         CheckOptions(options);
         SignedData basic = SignedData.Create(content.Span, [Specify(signer, options)], CmsOptions(options));
         return await Raise(basic, content, options, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Signs a detached CAdES signature over a stream. The content is read once, from its current position, through the hashes the signature and its archive
+    /// time-stamp need, so memory stays constant however large it is; the message carries no content.
+    /// </summary>
+    /// <param name="content">The signed data. It is read to its end and not closed.</param>
+    /// <param name="signer">The certificate and key.</param>
+    /// <param name="options">The level, signing time, optional attributes and what the higher levels need. <see cref="CadesSignOptions.Detached"/> is implied.</param>
+    /// <param name="cancellationToken">Cancels the read and the calls to the time-stamp function and the sources.</param>
+    /// <returns>The detached SignedData message.</returns>
+    /// <exception cref="CadesException">The options are unusable, the time-stamp is refused or a chain cannot be built.</exception>
+    public static async ValueTask<SignedData> SignDetachedAsync(Stream content, CmsSignerSpec signer, CadesSignOptions options, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        ArgumentNullException.ThrowIfNull(signer);
+        ArgumentNullException.ThrowIfNull(options);
+        CheckOptions(options);
+        CmsSignerSpec spec = Specify(signer, options);
+        HashAlgorithmName signHash = SignedData.HashAlgorithmFor(spec, options.Policy);
+        List<HashAlgorithmName> wanted = [signHash];
+        if (options.Level == CadesLevel.LongTermArchive)
+        {
+            wanted.Add(options.TimestampHash);
+        }
+
+        Dictionary<HashAlgorithmName, byte[]> digests = await CadesStreaming.HashAsync(content, wanted, cancellationToken).ConfigureAwait(false);
+        SignedData basic = SignedData.CreateDetachedFromDigest(digests[signHash], signHash, [spec], CmsOptions(options.AsDetached()));
+        if (options.Level == CadesLevel.Basic)
+        {
+            return basic;
+        }
+
+        return await CadesAugmenter.AugmentAsync(basic, new CadesAugmentOptions
+        {
+            Level = options.Level,
+            Timestamp = options.Timestamp,
+            TimestampHash = options.TimestampHash,
+            ValidationData = options.ValidationData,
+            Policy = options.Policy,
+            DetachedContentDigests = digests,
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Synchronous twin of <see cref="SignAsync"/>.</summary>

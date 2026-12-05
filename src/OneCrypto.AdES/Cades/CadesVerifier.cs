@@ -123,7 +123,60 @@ public static class CadesVerifier
     {
         ArgumentNullException.ThrowIfNull(cms);
         ArgumentNullException.ThrowIfNull(options);
-        IReadOnlyList<SignatureValidationInput> inputs = CadesReader.ToValidationInputs(cms, options.DetachedContent);
+        return Verify(cms, options, new DetachedContent(options.DetachedContent, null));
+    }
+
+    /// <summary>
+    /// Verifies a detached signature whose content is a stream. The content is read once, to its end, through the hashes the signers and their time-stamps need, so memory
+    /// stays constant; <see cref="CadesVerifyOptions.DetachedContent"/> is ignored. A signer without signed attributes signs the content itself, which a stream does not give
+    /// back: its content reference is reported unresolved and it cannot be valid.
+    /// </summary>
+    /// <param name="cms">The message, as received.</param>
+    /// <param name="content">The signed data, read from its current position.</param>
+    /// <param name="options">Anchors, the reference time and the policy.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    public static async ValueTask<CadesReport> VerifyDetachedAsync(SignedData cms, Stream content, CadesVerifyOptions options, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(cms);
+        ArgumentNullException.ThrowIfNull(content);
+        ArgumentNullException.ThrowIfNull(options);
+        var wanted = new List<HashAlgorithmName>();
+        foreach (SignerInfo si in cms.Signers)
+        {
+            if (DigestNames.TryGetHashAlgorithmName(si.DigestAlgorithm.Oid, out HashAlgorithmName h))
+            {
+                wanted.Add(h);
+            }
+
+            // The hash a time-stamp's message imprint uses may differ from the signer's (a content or archive time-stamp).
+            foreach (SignedData token in CadesAugmenter.Tokens(cms, si, out _))
+            {
+                if (token.HasEncapsulatedContent && TstInfo.TryParse(token.EncapsulatedContent, out TstInfo? info) && info is not null
+                    && DigestNames.TryGetHashAlgorithmName(info.HashAlgorithm.Oid, out HashAlgorithmName t))
+                {
+                    wanted.Add(t);
+                }
+            }
+        }
+
+        Dictionary<HashAlgorithmName, byte[]> digests = await CadesStreaming.HashAsync(content, wanted, cancellationToken).ConfigureAwait(false);
+        return Verify(cms, options, new DetachedContent(default, digests));
+    }
+
+    /// <summary>Parses encoded SignedData and verifies it against a streamed detached content; see <see cref="VerifyDetachedAsync(SignedData, Stream, CadesVerifyOptions, CancellationToken)"/>.</summary>
+    /// <param name="signature">The message octets.</param>
+    /// <param name="content">The signed data.</param>
+    /// <param name="options">Anchors, the reference time and the policy.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <returns>A report; input that is not SignedData gives a report without signers (the stream is not read).</returns>
+    public static async ValueTask<CadesReport> VerifyDetachedAsync(ReadOnlyMemory<byte> signature, Stream content, CadesVerifyOptions options, CancellationToken cancellationToken = default) =>
+        SignedData.TryParse(signature, out SignedData? cms, null, allowTrailingZeros: true) && cms is not null
+            ? await VerifyDetachedAsync(cms, content, options, cancellationToken).ConfigureAwait(false)
+            : new CadesReport([]);
+
+    private static CadesReport Verify(SignedData cms, CadesVerifyOptions options, DetachedContent content)
+    {
+        IReadOnlyList<SignatureValidationInput> inputs = CadesReader.ToValidationInputs(cms, content);
         var signers = new List<CadesSignerReport>();
         for (int i = 0; i < cms.Signers.Count; i++)
         {
@@ -209,7 +262,7 @@ public static class CadesVerifier
         };
     }
 
-    internal static CadesTimeStampReport VerifyTimeStamp(TimeStampEvidence evidence, List<Certificate> pool, RevocationData revocation, CadesVerifyOptions options)
+    internal static CadesTimeStampReport VerifyTimeStamp(TimeStampEvidence evidence, List<Certificate> pool, RevocationData revocation, CadesVerifyOptions options, DateTimeOffset? revocationDataTime = null)
     {
         var checks = new List<CmsCheck>();
         if (!SignedData.TryParse(evidence.Token, out SignedData? token, null, allowTrailingZeros: true) || token is null || !token.HasEncapsulatedContent
@@ -241,6 +294,7 @@ public static class CadesVerifier
             TrustAnchors = options.TrustAnchors,
             Revocation = revocation,
             RevocationModel = RevocationModel.PastTime,
+            RevocationDataTime = revocationDataTime,
             RevocationRequired = options.RequireRevocation ? RevocationScope.AllCertificates : RevocationScope.None,
         });
         checks.AddRange(report.Checks);

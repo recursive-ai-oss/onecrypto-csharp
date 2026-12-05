@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using RecursiveAI.OneCrypto;
 using RecursiveAI.OneCrypto.AdES.Asic;
+using RecursiveAI.OneCrypto.AdES.Tests;
 using RecursiveAI.OneCrypto.AdES.Cades;
 using RecursiveAI.OneCrypto.AdES.Xades;
 using RecursiveAI.OneCrypto.Keys;
@@ -62,6 +63,18 @@ internal static class AsicTarget
 
         yield return AsicSigner.SignSimpleAsync("doc.txt", doc, spec, options).AsTask().GetAwaiter().GetResult().Write();
         yield return AsicSigner.SignExtendedAsync([new("a.txt", doc), new("dir/b.txt", doc)], spec, options).AsTask().GetAwaiter().GetResult().Write();
+
+        // An ASiC-E with a long-term chain (ASiCArchiveManifest and its token), renewed once, so mutations reach the archive manifest reader and the chain checks.
+        XadesKit kit = XadesKit.Shared;
+        using TestIdentity id = kit.Signer("p256");
+        var archiveSpec = new CmsSignerSpec { Certificate = id.Certificate, Key = id.Key };
+        AsicContainer chained = AsicSigner.SignExtendedAsync([new("a.txt", doc), new("b.txt", doc)], archiveSpec, new CadesSignOptions { SigningTime = kit.Now, Certificates = kit.Chain }).AsTask().GetAwaiter().GetResult();
+        CadesTimestampFunction stamp = async (request, ct) => await kit.Tsa(kit.Now.AddMinutes(5))(request, ct);
+        for (int i = 0; i < 2; i++)
+        {
+            chained = AsicArchive.AddAsync(chained, new AsicArchiveOptions { Timestamp = stamp }).AsTask().GetAwaiter().GetResult();
+            yield return chained.Write();
+        }
 
         // The same document under a XAdES signature, so mutations reach the signatures file reader as well.
         byte[] xades = XadesSigner.Sign(XadesSignRequest.Detached("doc.txt", doc, "text/plain"), new XadesSignOptions { SigningTime = At, SignerCertificate = cert, Chain = [cert] }, key);

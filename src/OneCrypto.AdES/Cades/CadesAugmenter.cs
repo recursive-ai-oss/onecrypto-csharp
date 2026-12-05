@@ -87,6 +87,37 @@ public static class CadesAugmenter
         return cms;
     }
 
+    /// <summary>
+    /// Augments a detached signature whose content is a stream, hashing it once and in constant memory for the archive time-stamp (EN 319 122-1 §5.5.3 step 2). The
+    /// stream is read only when the level asks for an archive time-stamp.
+    /// </summary>
+    /// <param name="signature">The detached SignedData.</param>
+    /// <param name="content">The signed data, read from its start.</param>
+    /// <param name="options">The level, the time-stamp function and what to collect; its <see cref="CadesAugmentOptions.DetachedContent"/> is ignored.</param>
+    /// <param name="cancellationToken">Cancels the read and the calls to the time-stamp function and the sources.</param>
+    public static async ValueTask<SignedData> AugmentDetachedAsync(SignedData signature, Stream content, CadesAugmentOptions options, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(signature);
+        ArgumentNullException.ThrowIfNull(content);
+        ArgumentNullException.ThrowIfNull(options);
+        Dictionary<HashAlgorithmName, byte[]>? digests = null;
+        if (options.Level == CadesLevel.LongTermArchive && !signature.HasEncapsulatedContent)
+        {
+            digests = await CadesStreaming.HashAsync(content, [options.TimestampHash], cancellationToken).ConfigureAwait(false);
+        }
+
+        return await AugmentAsync(signature, new CadesAugmentOptions
+        {
+            Level = options.Level,
+            Timestamp = options.Timestamp,
+            TimestampHash = options.TimestampHash,
+            ValidationData = options.ValidationData,
+            RenewArchiveTimeStamp = options.RenewArchiveTimeStamp,
+            Policy = options.Policy,
+            DetachedContentDigests = digests,
+        }, cancellationToken).ConfigureAwait(false);
+    }
+
     /// <summary>Augments encoded SignedData; see <see cref="AugmentAsync(SignedData, CadesAugmentOptions, CancellationToken)"/>.</summary>
     /// <param name="signature">The SignedData octets.</param>
     /// <param name="options">The level, the time-stamp function and what to collect.</param>
@@ -218,7 +249,37 @@ public static class CadesAugmenter
         }
 
         targets.Insert(0, (signerCert, signerAt, false));
+        return await CollectTargetsAsync(targets, pool, vd, ct).ConfigureAwait(false);
+    }
 
+    /// <summary>
+    /// Makes a stand-alone time-stamp token carry what is needed to validate it: its authority's chain and the revocation values for that chain at the token's own
+    /// time, in the SignedData <c>certificates</c> and <c>crls</c> fields (EN 319 162-1 §A.7 point 2: the token applied to the last ASiCArchiveManifest
+    /// "shall include the full information required for its validation"). The signed part is untouched, so the token stays valid.
+    /// </summary>
+    internal static async ValueTask<SignedData> CompleteTokenAsync(SignedData token, CadesValidationData vd, CancellationToken ct)
+    {
+        if (vd.TrustAnchors.Count == 0)
+        {
+            throw new CadesException(CadesError.NoChain, "Collecting validation data needs trust anchors: the chain of each certificate is found from them.");
+        }
+
+        var pool = new List<Certificate>(vd.Intermediates);
+        pool.AddRange(token.Certificates);
+        if (TokenInfo(token, pool) is not { } t)
+        {
+            throw new CadesException(CadesError.NoChain, "The time-stamp token's authority certificate cannot be found.");
+        }
+
+        Needs needs = await CollectTargetsAsync([(t.Cert, t.GenTime, true)], pool, vd, ct).ConfigureAwait(false);
+        var revocation = new List<ReadOnlyMemory<byte>>();
+        revocation.AddRange(needs.Crls.Select(static c => c.Encoded));
+        revocation.AddRange(needs.Ocsp.Select(static o => (ReadOnlyMemory<byte>)CadesAttributes.OcspRevocationChoice(o)));
+        return token.WithValidationData(needs.Certificates, revocation);
+    }
+
+    private static async ValueTask<Needs> CollectTargetsAsync(List<(Certificate Cert, DateTimeOffset At, bool Tsa)> targets, List<Certificate> pool, CadesValidationData vd, CancellationToken ct)
+    {
         var needs = new Needs();
         foreach ((Certificate cert, DateTimeOffset at, bool tsa) in targets)
         {
@@ -367,7 +428,7 @@ public static class CadesAugmenter
     {
         SignerInfo si = cms.Signers[index];
         HashAlgorithmName hash = options.TimestampHash;
-        byte[] contentHash = CadesArchive.ContentHash(cms, si, hash, options.DetachedContent);
+        byte[] contentHash = CadesArchive.ContentHash(cms, si, hash, new DetachedContent(options.DetachedContent, options.DetachedContentDigests));
         byte[] hashIndex = CadesArchive.HashIndex(cms, si, hash);
         byte[] imprint = CadesArchive.Imprint(cms, si, hash, contentHash, hashIndex);
         SignedData token = await RequestTokenAsync(imprint, hash, options, ct).ConfigureAwait(false);

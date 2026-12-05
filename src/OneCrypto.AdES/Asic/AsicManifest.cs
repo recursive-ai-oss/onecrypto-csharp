@@ -10,7 +10,8 @@ namespace RecursiveAI.OneCrypto.AdES.Asic;
 /// <param name="DigestMethod">The ds:DigestMethod Algorithm URI.</param>
 /// <param name="Digest">The ds:DigestValue.</param>
 /// <param name="MimeType">The MimeType attribute, or null.</param>
-public sealed record AsicDataObjectReference(string Uri, string Name, string DigestMethod, ReadOnlyMemory<byte> Digest, string? MimeType);
+/// <param name="Rootfile">The Rootfile attribute (EN 319 162-1 §A.4.2): in an ASiCArchiveManifest, true marks the previous ASiCArchiveManifest, which links the chain (§A.7 point 2 b iv). False when absent.</param>
+public sealed record AsicDataObjectReference(string Uri, string Name, string DigestMethod, ReadOnlyMemory<byte> Digest, string? MimeType, bool Rootfile = false);
 
 /// <summary>An ASiCManifest (EN 319 162-1 §A.4): the signature or time-stamp file it points to and the data objects with their digests.</summary>
 public sealed class AsicManifest
@@ -133,6 +134,7 @@ public sealed class AsicManifest
         error = null;
         string? uri = r.GetAttribute("URI");
         string? mime = r.GetAttribute("MimeType");
+        string? rootfile = r.GetAttribute("Rootfile");
         string? method = null;
         byte[]? digest = null;
         if (!r.IsEmptyElement)
@@ -182,7 +184,8 @@ public sealed class AsicManifest
             return false;
         }
 
-        refs.Add(new AsicDataObjectReference(uri, name, method, digest, mime));
+        bool root = rootfile is not null && (rootfile.Trim() is "true" or "1");
+        refs.Add(new AsicDataObjectReference(uri, name, method, digest, mime, root));
         r.Read();
         return true;
     }
@@ -236,7 +239,18 @@ public sealed class AsicManifest
     /// <param name="signatureMimeType">Its media type, or null.</param>
     /// <param name="objects">The data objects with their media types.</param>
     /// <param name="hash">The digest algorithm (default SHA-256).</param>
-    public static byte[] Build(string signatureFile, string? signatureMimeType, IEnumerable<AsicEntry> objects, HashAlgorithmName hash = default)
+    public static byte[] Build(string signatureFile, string? signatureMimeType, IEnumerable<AsicEntry> objects, HashAlgorithmName hash = default) =>
+        Build(signatureFile, signatureMimeType, objects, null, hash);
+
+    /// <summary>
+    /// Builds the octets of an ASiCManifest or, with <paramref name="rootfile"/>, of an ASiCArchiveManifest (§A.7): the one object named there is written with <c>Rootfile="true"</c>.
+    /// </summary>
+    /// <param name="signatureFile">The entry that holds the signature or time-stamp token.</param>
+    /// <param name="signatureMimeType">Its media type, or null.</param>
+    /// <param name="objects">The objects with their media types.</param>
+    /// <param name="rootfile">The name of the previous ASiCArchiveManifest, or null.</param>
+    /// <param name="hash">The digest algorithm (default SHA-256).</param>
+    public static byte[] Build(string signatureFile, string? signatureMimeType, IEnumerable<AsicEntry> objects, string? rootfile, HashAlgorithmName hash = default)
     {
         if (hash.Name is null)
         {
@@ -259,6 +273,11 @@ public sealed class AsicManifest
             if (MediaTypes.For(o.Name) is { } mime)
             {
                 sb.Append(" MimeType=\"").Append(Escape(mime)).Append('"');
+            }
+
+            if (rootfile is not null && string.Equals(rootfile, o.Name, StringComparison.Ordinal))
+            {
+                sb.Append(" Rootfile=\"true\"");
             }
 
             sb.Append(">\n    <ds:DigestMethod Algorithm=\"").Append(AsicZip.UriFor(hash)).Append("\"/>\n    <ds:DigestValue>")
@@ -287,6 +306,8 @@ internal static class MediaTypes
         ".png" => "image/png",
         ".jpg" or ".jpeg" => "image/jpeg",
         ".zip" => "application/zip",
+        ".p7s" => "application/x-pkcs7-signature",
+        ".tst" => "application/vnd.etsi.timestamp-token",
         _ => null,
     };
 }

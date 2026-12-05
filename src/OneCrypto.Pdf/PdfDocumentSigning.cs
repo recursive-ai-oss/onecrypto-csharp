@@ -12,9 +12,8 @@ namespace RecursiveAI.OneCrypto.Pdf;
 /// Drop to <see cref="PadesSigner"/>, <see cref="PadesAugmenter"/> and <see cref="PadesVerifier"/> to choose the level, the digest, RSA-PSS, the field or the appearance.
 /// </summary>
 /// <remarks>
-/// This package reports what the PDF says and what the validator proves (signature, chain, revocation, time-stamps, later modifications). It does not decide
-/// whether a signature is a qualified electronic signature under eIDAS: that verdict needs the EU Trusted Lists and ETSI TS 119 615, which belong to the
-/// AdES package, and the report here never claims it.
+/// <see cref="Validate"/> reports what the PDF says and what the validator proves (signature, chain, revocation, time-stamps, later modifications) and never claims a
+/// qualified electronic signature under eIDAS. That verdict needs the EU Trusted Lists and ETSI TS 119 615: <see cref="PdfEtsiValidation.ValidateEtsi"/> returns it, through the AdES package.
 /// </remarks>
 public static class PdfDocumentSigning
 {

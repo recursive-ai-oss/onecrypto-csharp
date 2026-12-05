@@ -87,6 +87,12 @@ public enum AsicIssue
 
     /// <summary>An ASiC-E container with XAdES signatures lacks META-INF/manifest.xml, which EN 319 162-1 requires for that combination.</summary>
     ManifestXmlMissing,
+
+    /// <summary>An ASiCArchiveManifest cannot be read, or its SigReference is not a time-stamp token of the container (§A.7).</summary>
+    BadArchiveManifest,
+
+    /// <summary>The chain of ASiCArchiveManifest files is broken: no current manifest, a loop, a link that is missing, a manifest that does not digest what the earlier one protected, or an archive time-stamp that does not verify (§A.7 point 2).</summary>
+    ArchiveChainBroken,
 }
 
 /// <summary>A structural finding about a container: what, where and the clause it comes from.</summary>

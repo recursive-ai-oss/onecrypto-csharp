@@ -69,7 +69,8 @@ Console.WriteLine(report.Summary);
 
 // The qualified status: the signer's certificate against the Trusted Lists, at the time the signature is proven to have existed.
 PadesSignatureReport first = report.Signatures[0];
-CertificateQualification qualified = Qualifier.Determine(first.Cms!.Signers[0].Certificate!, RecordedTrustedLists(), first.ProofOfExistence ?? first.ValidationTime);
+PdfEtsiReport etsi = signed.ValidateEtsi([ca.Certificate], RecordedTrustedLists(), policy, new FutureClock(TimeSpan.FromMinutes(2)));
+CertificateQualification qualified = etsi.Qualifications[0]?.Certificate ?? Qualifier.Determine(first.Cms!.Signers[0].Certificate!, RecordedTrustedLists(), first.ProofOfExistence ?? first.ValidationTime);
 Console.WriteLine($"Qualified status: {(qualified.IsQualified ? "qualified" : "not qualified")} (e-signature: {qualified.ForESignature}, QSCD: {qualified.IsQscd}).");
 if (failedRules.Length > 0)
 {
