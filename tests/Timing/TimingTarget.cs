@@ -83,13 +83,13 @@ public abstract class TimingTarget
     /// value for the whole run (or <paramref name="fixedSecret"/>, when the operation needs the fixed class to hit a particular value,
     /// such as a compare against a known reference); the random class draws a new one per call. <paramref name="run"/> receives the secret.
     /// </summary>
-    public static TimingTarget FromBytes(string primitive, string operation, int secretLength, Action<byte[]> run, byte[]? fixedSecret = null, bool control = false, bool pair = false) =>
-        new BytesTarget(primitive, operation, secretLength, run, fixedSecret, control, pair);
+    public static TimingTarget FromBytes(string primitive, string operation, int secretLength, Action<byte[]> run, byte[]? fixedSecret = null, bool control = false, bool pair = false, byte[]? otherSecret = null) =>
+        new BytesTarget(primitive, operation, secretLength, run, fixedSecret, control, pair, otherSecret);
 
-    private sealed class BytesTarget(string primitive, string operation, int length, Action<byte[]> run, byte[]? fixedSecret, bool control, bool pair) : TimingTarget
+    private sealed class BytesTarget(string primitive, string operation, int length, Action<byte[]> run, byte[]? fixedSecret, bool control, bool pair, byte[]? otherSecret) : TimingTarget
     {
         private readonly byte[] _fixed = fixedSecret ?? RandomNumberGenerator.GetBytes(length);
-        private readonly byte[] _other = RandomNumberGenerator.GetBytes(length);
+        private readonly byte[] _other = otherSecret ?? RandomNumberGenerator.GetBytes(length);
         private byte[][] _inputs = [];
 
         public override string Primitive => primitive;

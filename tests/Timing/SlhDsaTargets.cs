@@ -53,6 +53,21 @@ internal static class SlhDsaTargets
                 }, control: control, pair: pair);
             }
 
+            // The matched pair: two SK.seeds chosen so the public work is equal (the same total WOTS+ chain steps over all layers; FORS work is fixed
+            // because the digest and so the FORS indices are the same). Whatever difference remains between the classes can only follow secret data.
+            var (seedA, seedB) = MatchedSeeds(set, n, message, pkSeed, pkRoot, fixedPrf, rand);
+            yield return TimingTarget.FromBytes(name, "sign-sk-seed-matched", n, seed =>
+            {
+                Span<byte> sk = stackalloc byte[4 * SlhParams.MaxN];
+                sk = sk[..(4 * n)];
+                seed.CopyTo(sk);
+                fixedPrf.CopyTo(sk[n..]);
+                pkSeed.CopyTo(sk[(2 * n)..]);
+                pkRoot.CopyTo(sk[(3 * n)..]);
+                SlhDsaScheme.TrySignInternal(set, sk, message, rand, sigBuffer, out int w);
+                s_sink += sigBuffer[0] + w;
+            }, fixedSecret: seedA, pair: true, otherSecret: seedB);
+
             yield return TimingTarget.FromBytes(name, "sign-sk-prf", n, prf =>
             {
                 Span<byte> sk = stackalloc byte[4 * SlhParams.MaxN];
@@ -76,6 +91,35 @@ internal static class SlhDsaTargets
                 SlhDsaScheme.DerivePublicKey(set, seeds, pub[..(2 * n)]);
                 s_sink += pub[n];
             });
+        }
+    }
+
+    // Draws random SK.seeds until two give the same public chain-step total for this message, PK.seed, PK.root, SK.prf and randomiser.
+    private static (byte[], byte[]) MatchedSeeds(SlhDsaVariant set, int n, byte[] message, byte[] pkSeed, byte[] pkRoot, byte[] prf, byte[] rand)
+    {
+        SlhParams p = SlhParams.Get(set);
+        var seen = new Dictionary<int, byte[]>();
+        byte[] sig = new byte[SlhDsaScheme.GetSignatureSize(set)];
+        byte[] sk = new byte[4 * n];
+        byte[] pk = new byte[2 * n];
+        pkSeed.CopyTo(pk, 0);
+        pkRoot.CopyTo(pk, n);
+        prf.CopyTo(sk, n);
+        pkSeed.CopyTo(sk, 2 * n);
+        pkRoot.CopyTo(sk, 3 * n);
+        while (true)
+        {
+            byte[] seed = System.Security.Cryptography.RandomNumberGenerator.GetBytes(n);
+            seed.CopyTo(sk, 0);
+            SlhDsaScheme.TrySignInternal(set, sk, message, rand, sig, out _);
+            int steps = SlhCore.PublicChainSteps(p, pk, [], message, sig);
+            if (seen.TryGetValue(steps, out byte[]? other))
+            {
+                Console.Error.WriteLine($"{SlhDsaScheme.GetName(set)} matched seeds: {steps} public chain steps each");
+                return (other, seed);
+            }
+
+            seen[steps] = seed;
         }
     }
 }

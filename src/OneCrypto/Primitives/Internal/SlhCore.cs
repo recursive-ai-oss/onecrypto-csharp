@@ -440,4 +440,54 @@ internal static class SlhCore
         ForsPkFromSig(c, sig.Slice(n, p.ForsSigSize), md, ref adrs, forsPk);
         return HtVerify(c, forsPk, sig[(n + p.ForsSigSize)..], idxTree, idxLeaf, pkRoot);
     }
+
+    /// <summary>
+    /// Test support for the timing harness: the total number of WOTS+ chain steps that signing <paramref name="message"/> took across the
+    /// hypertree layers, counted from the signature the way verification retraces it. Each layer signs a value the signature reveals, and a
+    /// layer's chain steps are the sum of that value's base-16 digits and checksum digits, so the count is public work, not secret work.
+    /// </summary>
+    internal static int PublicChainSteps(SlhParams p, ReadOnlySpan<byte> pk, ReadOnlySpan<byte> prefix, ReadOnlySpan<byte> message, ReadOnlySpan<byte> sig)
+    {
+        int n = p.N;
+        ReadOnlySpan<byte> pkSeed = pk[..n];
+        ReadOnlySpan<byte> pkRoot = pk.Slice(n, n);
+        var c = new SlhCtx(p, pkSeed, default);
+        Span<byte> digest = stackalloc byte[64]; // fixed small buffer
+        digest = digest[..p.M];
+        c.HMsg(sig[..n], pkRoot, prefix, message, digest);
+        SplitDigest(p, digest, out ReadOnlySpan<byte> md, out ulong idxTree, out uint idxLeaf);
+        var adrs = default(SlhAdrs);
+        adrs.TreeAddress = idxTree;
+        adrs.SetType(SlhAdrs.ForsTree);
+        adrs.W1 = idxLeaf;
+        Span<byte> node = stackalloc byte[SlhParams.MaxN]; // fixed small buffer
+        node = node[..n];
+        ForsPkFromSig(c, sig.Slice(n, p.ForsSigSize), md, ref adrs, node);
+        ReadOnlySpan<byte> ht = sig[(n + p.ForsSigSize)..];
+        int xs = p.XmssSigSize;
+        Span<int> digits = stackalloc int[2 * SlhParams.MaxN + 3]; // fixed small buffer
+        digits = digits[..p.Len];
+        adrs = default;
+        adrs.TreeAddress = idxTree;
+        int steps = 0;
+        for (int j = 0; j < p.D; j++)
+        {
+            if (j > 0)
+            {
+                NextLayer(p, ref idxTree, out idxLeaf);
+                adrs.Layer = (uint)j;
+                adrs.TreeAddress = idxTree;
+            }
+
+            MessageDigits(p, node, digits);
+            foreach (int d in digits)
+            {
+                steps += d;
+            }
+
+            XmssPkFromSig(c, idxLeaf, ht.Slice(j * xs, xs), node, ref adrs, node);
+        }
+
+        return steps;
+    }
 }
