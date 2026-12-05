@@ -59,6 +59,7 @@ internal static class Program
         ["pkcs11attrs"] = Pkcs11AttributeTarget.Run,
         ["agents"] = AgentsTarget.Run,
         ["csc"] = CscTarget.Run,
+        ["enroll"] = EnrollmentTarget.Run,
     };
 
     private static IEnumerable<byte[]> SeedsFor(string target) => target switch
@@ -101,6 +102,7 @@ internal static class Program
         "pkcs11attrs" => Pkcs11AttributeTarget.Seeds(),
         "agents" => AgentsTarget.Seeds(),
         "csc" => CscTarget.Seeds(),
+        "enroll" => EnrollmentTarget.Seeds(),
         _ => [],
     };
 

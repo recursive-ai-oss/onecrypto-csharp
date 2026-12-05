@@ -19,6 +19,16 @@ public sealed class HttpTransportOptions
 
     /// <summary>The <c>User-Agent</c> sent unless the request names one (default: the library name).</summary>
     public string UserAgent { get; init; } = "RecursiveAI.OneCrypto.Online";
+
+    /// <summary>
+    /// Replaces the platform's check of the server certificate: it receives the certificate the server presented, the chain the platform built and the platform's verdict,
+    /// and returns true to accept. Null (the default) keeps the platform's own check. Enrolment against a private CA, where the server's certificate chains to a trust
+    /// anchor the platform does not know, is what this is for. Ignored in a browser.
+    /// </summary>
+    public Func<System.Security.Cryptography.X509Certificates.X509Certificate2?, System.Security.Cryptography.X509Certificates.X509Chain?, SslPolicyErrors, bool>? ServerCertificateValidation { get; init; }
+
+    /// <summary>The client certificates offered when the server asks for TLS client authentication (RFC 7030 §3.3.2 EST, for example). Null offers none. Ignored in a browser.</summary>
+    public System.Security.Cryptography.X509Certificates.X509CertificateCollection? ClientCertificates { get; init; }
 }
 
 /// <summary>
@@ -199,6 +209,17 @@ public sealed class HttpTransport : ITransport, IDisposable
             ConnectTimeout = _options.ConnectTimeout,
             SslOptions = new SslClientAuthenticationOptions { EnabledSslProtocols = SslProtocols.None },
         };
+        if (_options.ServerCertificateValidation is { } validate)
+        {
+            handler.SslOptions.RemoteCertificateValidationCallback = (_, certificate, chain, errors) =>
+                validate(certificate as System.Security.Cryptography.X509Certificates.X509Certificate2 ?? (certificate is null ? null : new System.Security.Cryptography.X509Certificates.X509Certificate2(certificate)), chain, errors);
+        }
+
+        if (_options.ClientCertificates is { } clientCertificates)
+        {
+            handler.SslOptions.ClientCertificates = clientCertificates;
+        }
+
         if (guarded)
         {
             handler.ConnectCallback = ConnectGuardedAsync;

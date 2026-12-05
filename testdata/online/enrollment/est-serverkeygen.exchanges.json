@@ -1,0 +1,101 @@
+{
+  "version": 1,
+  "exchanges": [
+    {
+      "method": "POST",
+      "uri": "https://127.0.0.1:41139/.well-known/est/serverkeygen",
+      "requestBodySha256": "a15ef7b4715fe72df4d1069eb3d99551cef9918491487c1c46a6f620eaaa77ab",
+      "status": 200,
+      "headers": [
+        {
+          "name": "Server",
+          "value": "GlobalSign"
+        },
+        {
+          "name": "Server",
+          "value": "EST"
+        },
+        {
+          "name": "Server",
+          "value": "Server"
+        },
+        {
+          "name": "Server",
+          "value": "v1.0.6"
+        },
+        {
+          "name": "Strict-Transport-Security",
+          "value": "max-age=31536000"
+        },
+        {
+          "name": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "name": "Date",
+          "value": "Sat, 05 Dec 2026 03:49:57 GMT"
+        },
+        {
+          "name": "Transfer-Encoding",
+          "value": "chunked"
+        },
+        {
+          "name": "Content-Type",
+          "value": "multipart/mixed; boundary=estServerKeyGenBoundary"
+        }
+      ],
+      "body": "LS1lc3RTZXJ2ZXJLZXlHZW5Cb3VuZGFyeQ0KQ29udGVudC1UcmFuc2Zlci1FbmNvZGluZzogYmFzZTY0DQpDb250ZW50LVR5cGU6IGFwcGxpY2F0aW9uL3BrY3M4DQoNCk1JSUV2d0lCQURBTkJna3Foa2lHOXcwQkFRRUZBQVNDQktrd2dnU2xBZ0VBQW9JQkFRRFNrQm83YmQ3TUU1aWRYRmVFcmdDMERLUy8NCmMrSUY4TThpeWoyb3VLVVJJMDdybFhpbXU1NmVDSUNUd1YzWk5xWmZuV2Y0ZTRaTjE2dm12N1RtRFhxTnBxWDZtNDNwdDdXWDRCSzcNClpkazRxSGxYK28zSE80VXpVYjJuTEw2T2Y5RCt2TXVOdFdZWTR3ZHNINHhkR1lFNjdCOWl2SzRiWURjNkdONjZpRjIxR0N1aHZtNXENCjY3Vno2ZWNia1ljYncyaWY5Q2xnZVg1d3l0Y3lyN0c5Y1FyQ1c4Y3VMVmVvdG9VcHZLd09qTndSZHltYysrdVdOSGdsU3pKdTRJOHINCmNaRC91cnlYUkQ2cFQyQXpYaWc3SE51akNWS3hHU0tOWTI5NGxXTzVpTGNGdkNuV0Z4MGw0QXV1VVlKRk43c3c4VkJkdTNDRUx5Z1cNClRYVm1qN3B2OXJKZkFnTUJBQUVDZ2dFQUJPTDd0cStrTndDRjkvZmJQek5hQzBnSXZ2UFBJQmVJZVVwYm9lRzczTWpwbEtjVHRXdjYNCi94VkhWdjNIK3U0M2NGWmJ0azlDMmVXNE9xR1ErbXZSTkZoM25USndpRW5tcTZyNU1XaWlqMjB4NFRDdml6SmVrRHQ0LytQbjVwa3MNCnNuZXFZN0ZPY3NiR0RnR09zOGpKbS9QMlJOOElOaHExSUZGRS9JN0t6azd3WVVyUmtSSFNJMk8rSnU4R0JuR3hDQmx3QkFhd1VXcmcNCjh1VHlic3pVTlZYck1TRDE1eHZPSnYzeDJSVzlYMUZna2pJK0JvTXlIRkJqdXN6bXVPRTRUMlJZV1ltd3MyYnhQY0dWVGtoOUYrdzUNClBKeGZxbW01eGpEWWZTWmxWN0xMRDNsbDRKVkNUYzI1eWdFTWkvdTRzemJxeE5FNG1MOGQ4ZFNEQWVLbkhRS0JnUURyRmtJZFJxYkcNCkNnRWZYcnZ5SkRpRWY5NytiWjlzMm0rY3BhVU9PRERYTTg5MnJRNjlKWGtPMnZWdTNOYW5DVll1WWN2R002azNIcXRWWmxzQXBEZWoNClB1eW9YbVdRUHhFRWU2cjhtSTZUa1gyVUtqUzMwcXlNVnM0SnZWaFhycS9vMzFxNHduRER6aEhnUG1kN0g1cll4Vzc1WENwWUFVSWENCngwMm8vMXQ5UlFLQmdRRGxTMWpUZjI1VUtUSmZkNWkyVkZieWErSWlMK0tpRTJtREdqclNRMCt2V3cyRndMMXpIM1NNbFJvNjZyeWMNClBzb1FyOHNNOTRqZ2V1WlZrNGtxQVJxZTVzbWJ5Z3pucUVSRGNHamROUXcxdHRFQ2dDbjc3QVM3Y0ZxcWdtcTV2WGZGZDVhYmZlL04NCkNKSUY0aEpNUGdEWEhmTzBjZU5UTExtK0R6bkpiUVdSVXdLQmdRQ2hPMzdVdldRY1p6Z2wzNzlmYjJBajM5OTgrSXBqQ2QyS3ZrRFoNCjQ4ZjdrTmsxTjdQb0hnOU5GUGRIdGNheWdVRE9SdHlQYjFjYktybXZ0S2V0WlBPVHp0QlpHWVRtelpwS1ROY1Vyeno2RU1ya0Y1NVkNCmhQRTZ2ejVJaDhoVE9zZ0RHMDBKY3JJTVdRVUJtMHMxc3BOdElOdmZ3a3A0V1VTUlFTZ09SRFRuVVFLQmdRQ2ZPNXdNQkVyU0YybnINCjhsb1RCSzc4MnY3SFR3bk1GRDhKMUlWVXozbmZCUlIyOWtxYVVCWFlLeE4wSnQra2dkWkJrRk1xUmh6QUI1azloSitVay8rd3FnVUkNCk0yQ1MzNy9JTmFBZFBtR2tTN2tLUzRiY2RDTTFKK2xPMEJMZHVqNGEyOW16VWRuZVFUMW02SUJjZ2hLRFVVR1U1aUkvK0tkazNaMzcNCnk4STZFUUtCZ1FESnBHZVY5NTdTQTVmWjVrZUxWS3VNTldOUFdEdkluZUlFMUZlOGR3SmpOUmNFbi9VWmRWZHdtVUw0Z2E5Wmx6SmYNClhiTFJMRzNIZHkrYzhDeGNFWTJUWUNIYmlxbjM4UkJsajE4SlhabVhuRW1Nb3dMY0k3VExVSDR0U01yUm5jUjBuaDhlNkdaVmV3Y1ANCnkvWm9KeHE3M2Q2T3RuUDNrZlNkMEY4SHhTa3pwUT09DQoNCi0tZXN0U2VydmVyS2V5R2VuQm91bmRhcnkNCkNvbnRlbnQtVHJhbnNmZXItRW5jb2Rpbmc6IGJhc2U2NA0KQ29udGVudC1UeXBlOiBhcHBsaWNhdGlvbi9wa2NzNy1taW1lOyBzbWltZS10eXBlPWNlcnRzLW9ubHkNCg0KTUlJQ3BnWUpLb1pJaHZjTkFRY0NvSUlDbHpDQ0FwTUNBUUV4QURBTEJna3Foa2lHOXcwQkJ3R2dnZ0o1TUlJQ2RUQ0NBaHFnQXdJQg0KQWdJUkFQeTFGUWp3aG5pVG1vdXNpWUdaTkVVd0NnWUlLb1pJemowRUF3SXdGakVVTUJJR0ExVUVBd3dMUlZOVUlIUmxjM1FnUTBFdw0KSGhjTk1qWXhNakExTURNME9UVTNXaGNOTWpjd01UQXpNRE0wT1RVM1dqQVZNUk13RVFZRFZRUUREQXBsYzNRdGEyVjVaMlZ1TUlJQg0KSWpBTkJna3Foa2lHOXcwQkFRRUZBQU9DQVE4QU1JSUJDZ0tDQVFFQTBwQWFPMjNlekJPWW5WeFhoSzRBdEF5a3YzUGlCZkRQSXNvOQ0KcUxpbEVTTk82NVY0cHJ1ZW5naUFrOEZkMlRhbVg1MW4rSHVHVGRlcjVyKzA1ZzE2amFhbCtwdU42YmUxbCtBU3UyWFpPS2g1Vi9xTg0KeHp1Rk0xRzlweXkram4vUS9yekxqYlZtR09NSGJCK01YUm1CT3V3ZllyeXVHMkEzT2hqZXVvaGR0Umdyb2I1dWF1dTFjK25uRzVHSA0KRzhOb24vUXBZSGwrY01yWE1xK3h2WEVLd2x2SExpMVhxTGFGS2J5c0RvemNFWGNwblB2cmxqUjRKVXN5YnVDUEszR1EvN3E4bDBRKw0KcVU5Z00xNG9PeHpib3dsU3NSa2lqV052ZUpWanVZaTNCYndwMWhjZEplQUxybEdDUlRlN01QRlFYYnR3aEM4b0ZrMTFabys2Yi9heQ0KWHdJREFRQUJvMzh3ZlRBT0JnTlZIUThCQWY4RUJBTUNCNEF3SFFZRFZSMGxCQll3RkFZSUt3WUJCUVVIQXdFR0NDc0dBUVVGQndNQw0KTUF3R0ExVWRFd0VCL3dRQ01BQXdIUVlEVlIwT0JCWUVGTUJGZlRuR2hsRGY0V0VyTjhsTmJGcHVMY2NkTUI4R0ExVWRJd1FZTUJhQQ0KRkRDa1lkVEtROTRZb0RhMy9BMkZGUU92U3RXUk1Bb0dDQ3FHU000OUJBTUNBMGtBTUVZQ0lRQ2dLMlZQZHl0UkxkUVluWEVKdUtYZg0KRTl2NHZ0ek5iOE9rRUsvZTdWait6d0loQUlsNkdocmZCWUxQdGl1bFZ3OFdVS1hvNzlxY2tNRE9MMzRyZ3ZmcXJSRm1vUUF4QUE9PQ0KDQotLWVzdFNlcnZlcktleUdlbkJvdW5kYXJ5LS0NCg==",
+      "recordedAt": "2026-12-05T03:49:57.5006366+00:00"
+    },
+    {
+      "method": "GET",
+      "uri": "https://127.0.0.1:41139/.well-known/est/csrattrs",
+      "requestBodySha256": "",
+      "status": 200,
+      "headers": [
+        {
+          "name": "Content-Transfer-Encoding",
+          "value": "base64"
+        },
+        {
+          "name": "Server",
+          "value": "GlobalSign"
+        },
+        {
+          "name": "Server",
+          "value": "EST"
+        },
+        {
+          "name": "Server",
+          "value": "Server"
+        },
+        {
+          "name": "Server",
+          "value": "v1.0.6"
+        },
+        {
+          "name": "Strict-Transport-Security",
+          "value": "max-age=31536000"
+        },
+        {
+          "name": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "name": "Date",
+          "value": "Sat, 05 Dec 2026 03:49:57 GMT"
+        },
+        {
+          "name": "Content-Type",
+          "value": "application/csrattrs"
+        },
+        {
+          "name": "Content-Length",
+          "value": "6"
+        }
+      ],
+      "body": "TUFBPQ0K",
+      "recordedAt": "2026-12-05T03:49:57.5063187+00:00"
+    }
+  ]
+}

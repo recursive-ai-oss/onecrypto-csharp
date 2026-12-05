@@ -1,0 +1,155 @@
+{
+  "version": 1,
+  "exchanges": [
+    {
+      "method": "GET",
+      "uri": "https://127.0.0.1:39629/.well-known/est/cacerts",
+      "requestBodySha256": "",
+      "status": 200,
+      "headers": [
+        {
+          "name": "Content-Transfer-Encoding",
+          "value": "base64"
+        },
+        {
+          "name": "Server",
+          "value": "GlobalSign"
+        },
+        {
+          "name": "Server",
+          "value": "EST"
+        },
+        {
+          "name": "Server",
+          "value": "Server"
+        },
+        {
+          "name": "Server",
+          "value": "v1.0.6"
+        },
+        {
+          "name": "Strict-Transport-Security",
+          "value": "max-age=31536000"
+        },
+        {
+          "name": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "name": "Date",
+          "value": "Sat, 05 Dec 2026 03:49:56 GMT"
+        },
+        {
+          "name": "Content-Type",
+          "value": "application/pkcs7-mime"
+        },
+        {
+          "name": "Content-Length",
+          "value": "616"
+        }
+      ],
+      "body": "TUlJQnZnWUpLb1pJaHZjTkFRY0NvSUlCcnpDQ0Fhc0NBUUV4QURBTEJna3Foa2lHOXcwQkJ3R2dnZ0dSTUlJQmpUQ0NBVE9nQXdJQg0KQWdJUUcwQVJXTHMvclpINFcyVlg3K05mUERBS0JnZ3Foa2pPUFFRREFqQVdNUlF3RWdZRFZRUUREQXRGVTFRZ2RHVnpkQ0JEUVRBZQ0KRncweU5qRXlNRFF3TXpRNU5UWmFGdzB5TnpBeE1ETXdNelE1TlRaYU1CWXhGREFTQmdOVkJBTU1DMFZUVkNCMFpYTjBJRU5CTUZrdw0KRXdZSEtvWkl6ajBDQVFZSUtvWkl6ajBEQVFjRFFnQUU0V0xidFZMTEJXL1Y2UFR3R1ZnREhKZXRKQmo3RXk1eFlCVU1QOWQ4SHFYaA0KVmpGWUxCdzhwZ0NGNjJWckU0a1FpWWlqWG1aT0tsUndSNlhBYy9wOHphTmpNR0V3RHdZRFZSMFRBUUgvQkFVd0F3RUIvekFPQmdOVg0KSFE4QkFmOEVCQU1DQVFZd0hRWURWUjBPQkJZRUZLTTc2dFlRbStleG9lbjVNWElRZHMrY3NXQ3ZNQjhHQTFVZEl3UVlNQmFBRktNNw0KNnRZUW0rZXhvZW41TVhJUWRzK2NzV0N2TUFvR0NDcUdTTTQ5QkFNQ0EwZ0FNRVVDSUdVVXIxZStQL2ZQZlRLK3NISkpKNHpXREFOSA0KTnZqNDFxcW13N0hzbjNOaEFpRUF1b2t1aWU5b2dPem5UTERGK0psNUw4OThNS3Y5T2NaWVhmRS9nWmUyTlE2aEFERUENCg==",
+      "recordedAt": "2026-12-05T03:49:56.6607756+00:00"
+    },
+    {
+      "method": "POST",
+      "uri": "https://127.0.0.1:39629/.well-known/est/simpleenroll",
+      "requestBodySha256": "861735d284f50592a6e249467a24e9d0f86e2a5cd07ed32d1fecb87a60795be8",
+      "status": 200,
+      "headers": [
+        {
+          "name": "Content-Transfer-Encoding",
+          "value": "base64"
+        },
+        {
+          "name": "Server",
+          "value": "GlobalSign"
+        },
+        {
+          "name": "Server",
+          "value": "EST"
+        },
+        {
+          "name": "Server",
+          "value": "Server"
+        },
+        {
+          "name": "Server",
+          "value": "v1.0.6"
+        },
+        {
+          "name": "Strict-Transport-Security",
+          "value": "max-age=31536000"
+        },
+        {
+          "name": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "name": "Date",
+          "value": "Sat, 05 Dec 2026 03:49:56 GMT"
+        },
+        {
+          "name": "Content-Type",
+          "value": "application/pkcs7-mime; smime-type=certs-only"
+        },
+        {
+          "name": "Content-Length",
+          "value": "658"
+        }
+      ],
+      "body": "TUlJQjJnWUpLb1pJaHZjTkFRY0NvSUlCeXpDQ0FjY0NBUUV4QURBTEJna3Foa2lHOXcwQkJ3R2dnZ0d0TUlJQnFUQ0NBVStnQXdJQg0KQWdJUkFJUDBpTDRlQmxkZ0QwcldIOUdDMDFjd0NnWUlLb1pJemowRUF3SXdGakVVTUJJR0ExVUVBd3dMUlZOVUlIUmxjM1FnUTBFdw0KSGhjTk1qWXhNakExTURNME9UVTJXaGNOTWpjd01UQXpNRE0wT1RVMldqQVZNUk13RVFZRFZRUUREQXBsYzNRdFpHVjJhV05sTUZrdw0KRXdZSEtvWkl6ajBDQVFZSUtvWkl6ajBEQVFjRFFnQUV6NEwxOU5CWVJQaGo5ZEFjQmhURGdkY0FoaUhXTkNKSnk3RE45MGdUNnFqRQ0KbkRGZTVlZUZnWDRFdVlMdTVvS25RTGtQQWJ6N1pjZHhLRHJnTmxSR21hTi9NSDB3RGdZRFZSMFBBUUgvQkFRREFnZUFNQjBHQTFVZA0KSlFRV01CUUdDQ3NHQVFVRkJ3TUJCZ2dyQmdFRkJRY0RBakFNQmdOVkhSTUJBZjhFQWpBQU1CMEdBMVVkRGdRV0JCU1NrZlBRUHNwQw0KYWZVbktueEZqV2RxdnVIQzREQWZCZ05WSFNNRUdEQVdnQlNqTytyV0VKdm5zYUhwK1RGeUVIYlBuTEZncnpBS0JnZ3Foa2pPUFFRRA0KQWdOSUFEQkZBaUVBMnczOE8yVDZ0NWpxUTlkdEFReVh4bnpiOGZTVER3ZjM2a211Uk9qRzF3OENJQlpCcjJxTU8rMnpZOGY0c2g2WQ0KWmhDYlA2cTBKbGZ3YWJybjVMQnZzRDhIb1FBeEFBPT0NCg==",
+      "recordedAt": "2026-12-05T03:49:56.6774577+00:00"
+    },
+    {
+      "method": "POST",
+      "uri": "https://127.0.0.1:39629/.well-known/est/simplereenroll",
+      "requestBodySha256": "08fca3650cbb6f4a8cd8d8566269cfcf9cb9ccc83d21f80fdaec50c941e8e8f4",
+      "status": 200,
+      "headers": [
+        {
+          "name": "Content-Transfer-Encoding",
+          "value": "base64"
+        },
+        {
+          "name": "Server",
+          "value": "GlobalSign"
+        },
+        {
+          "name": "Server",
+          "value": "EST"
+        },
+        {
+          "name": "Server",
+          "value": "Server"
+        },
+        {
+          "name": "Server",
+          "value": "v1.0.6"
+        },
+        {
+          "name": "Strict-Transport-Security",
+          "value": "max-age=31536000"
+        },
+        {
+          "name": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "name": "Date",
+          "value": "Sat, 05 Dec 2026 03:49:56 GMT"
+        },
+        {
+          "name": "Content-Type",
+          "value": "application/pkcs7-mime; smime-type=certs-only"
+        },
+        {
+          "name": "Content-Length",
+          "value": "654"
+        }
+      ],
+      "body": "TUlJQjJRWUpLb1pJaHZjTkFRY0NvSUlCeWpDQ0FjWUNBUUV4QURBTEJna3Foa2lHOXcwQkJ3R2dnZ0dzTUlJQnFEQ0NBVStnQXdJQg0KQWdJUkFKMHBuRFdXaDV4Y3hQdi80T3haWHRrd0NnWUlLb1pJemowRUF3SXdGakVVTUJJR0ExVUVBd3dMUlZOVUlIUmxjM1FnUTBFdw0KSGhjTk1qWXhNakExTURNME9UVTJXaGNOTWpjd01UQXpNRE0wT1RVMldqQVZNUk13RVFZRFZRUUREQXBsYzNRdFpHVjJhV05sTUZrdw0KRXdZSEtvWkl6ajBDQVFZSUtvWkl6ajBEQVFjRFFnQUV6NEwxOU5CWVJQaGo5ZEFjQmhURGdkY0FoaUhXTkNKSnk3RE45MGdUNnFqRQ0KbkRGZTVlZUZnWDRFdVlMdTVvS25RTGtQQWJ6N1pjZHhLRHJnTmxSR21hTi9NSDB3RGdZRFZSMFBBUUgvQkFRREFnZUFNQjBHQTFVZA0KSlFRV01CUUdDQ3NHQVFVRkJ3TUJCZ2dyQmdFRkJRY0RBakFNQmdOVkhSTUJBZjhFQWpBQU1CMEdBMVVkRGdRV0JCU1NrZlBRUHNwQw0KYWZVbktueEZqV2RxdnVIQzREQWZCZ05WSFNNRUdEQVdnQlNqTytyV0VKdm5zYUhwK1RGeUVIYlBuTEZncnpBS0JnZ3Foa2pPUFFRRA0KQWdOSEFEQkVBaUFPSlpyenB4S1JldGhaUi9KdnNKUzdIajROTlVRUWN1aWd4M2VCK2l6czhBSWdQem16ZVlPN1R0Vy83UU9ycFgzNw0KTjBvd2IvQ1F5NTYvVnFNV0tSVU9OYXVoQURFQQ0K",
+      "recordedAt": "2026-12-05T03:49:56.6844445+00:00"
+    }
+  ]
+}

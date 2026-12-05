@@ -4,7 +4,7 @@
 #   fuzz/run.sh <target> <seconds> [corpus dir] [extra libFuzzer flags...]
 #   fuzz/run.sh replay <target> <file>...      # run saved inputs once, without libFuzzer (reproduce a finding)
 #
-# Targets: cms, cmsenv, asn1, pem, x509, ocsp, verify, keys, pkcs8, pkcs12, ssh, validate, load, tsa, ocspresp, online, pades, placeholder, phc, hashsig, pgppacket, pgpmessage, gnupghome, bzip2, pgpkey, trust, autocrypt, hkpindex, csc, agents, pkcs11attrs, sigstate, fixfrom, scan, agefile, minisign, sshsig, sigstore (see fuzz/README.md)
+# Targets: cms, cmsenv, asn1, pem, x509, ocsp, verify, keys, pkcs8, pkcs12, ssh, validate, load, tsa, ocspresp, online, pades, placeholder, phc, sigstate, hashsig, pgppacket, pgpmessage, gnupghome, bzip2, pgpkey, trust, autocrypt, hkpindex, csc, enroll, agents, pkcs11attrs, scan, fixfrom, agefile, minisign, sshsig, sigstore (see fuzz/README.md)
 #
 # Environment (nothing is baked into the script):
 #   ONECRYPTO_FUZZ_WORK    required: where builds, corpora and findings go. Keep it outside the checkout.
@@ -71,6 +71,7 @@ case "$target" in
   hkpindex) maxlen=65536 ;;
   agents) maxlen=16384 ;;
   csc) maxlen=16384 ;;
+  enroll) maxlen=16384 ;;
   *) echo "unknown target '$target'" >&2; exit 2 ;;
 esac
 

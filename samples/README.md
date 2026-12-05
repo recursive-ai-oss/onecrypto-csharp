@@ -11,6 +11,7 @@ Add `--cnsa2` where a sample accepts it to run the same code under the CNSA 2.0 
 | `04-dev-ca.cs` | Make a dev CA and a TLS server certificate: `Pki.CreateCa`, `Pki.IssueTlsServer` |
 | `05-timestamp.cs` | Time-stamp a file with an RFC 3161 authority and verify the token: `Tsa.StampAsync`, `Tsa.Verify` |
 | `06-pdf-lta.cs` | Sign a PDF at PAdES B-LTA and validate it: `document.SignLta(...)`, `document.Validate(trusted)` |
+| `04-lets-encrypt.cs` | Get a certificate from Let's Encrypt (staging by default): `Acme.GetCertificateAsync(ca, [name], AcmeChallengeResponder.Http01(...))` |
 | `09-load-any-file.cs` | Load any key or certificate file (PEM, DER, PKCS#8, PKCS#12, OpenSSH, ...) in one call: `Crypto.Load(path, _ => password)` |
 
 Samples for the other tasks arrive with the packages they need:

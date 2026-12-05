@@ -1,0 +1,369 @@
+{
+  "version": 1,
+  "exchanges": [
+    {
+      "method": "GET",
+      "uri": "https://localhost:35285/dir",
+      "requestBodySha256": "",
+      "status": 200,
+      "headers": [
+        {
+          "name": "Cache-Control",
+          "value": "public, no-cache, max-age=0"
+        },
+        {
+          "name": "Date",
+          "value": "Sat, 05 Dec 2026 03:25:30 GMT"
+        },
+        {
+          "name": "Content-Type",
+          "value": "application/json; charset=utf-8"
+        },
+        {
+          "name": "Content-Length",
+          "value": "625"
+        }
+      ],
+      "body": "ewogICAia2V5Q2hhbmdlIjogImh0dHBzOi8vbG9jYWxob3N0OjM1Mjg1L3JvbGxvdmVyLWFjY291bnQta2V5IiwKICAgIm1ldGEiOiB7CiAgICAgICJjYWFJZGVudGl0aWVzIjogWwogICAgICAgICAicGViYmxlLmxldHNlbmNyeXB0Lm9yZyIKICAgICAgXSwKICAgICAgImV4dGVybmFsQWNjb3VudFJlcXVpcmVkIjogZmFsc2UsCiAgICAgICJwcm9maWxlcyI6IHsKICAgICAgICAgImRlZmF1bHQiOiAiVGhlIGRlZmF1bHQgcHJvZmlsZSIKICAgICAgfSwKICAgICAgInRlcm1zT2ZTZXJ2aWNlIjogImRhdGE6dGV4dC9wbGFpbixEbyUyMHdoYXQlMjB0aG91JTIwd2lsdCIKICAgfSwKICAgIm5ld0FjY291bnQiOiAiaHR0cHM6Ly9sb2NhbGhvc3Q6MzUyODUvc2lnbi1tZS11cCIsCiAgICJuZXdOb25jZSI6ICJodHRwczovL2xvY2FsaG9zdDozNTI4NS9ub25jZS1wbHoiLAogICAibmV3T3JkZXIiOiAiaHR0cHM6Ly9sb2NhbGhvc3Q6MzUyODUvb3JkZXItcGx6IiwKICAgInJlbmV3YWxJbmZvIjogImh0dHBzOi8vbG9jYWxob3N0OjM1Mjg1L2RyYWZ0LWlldGYtYWNtZS1hcmktMDMvcmVuZXdhbEluZm8iLAogICAicmV2b2tlQ2VydCI6ICJodHRwczovL2xvY2FsaG9zdDozNTI4NS9yZXZva2UtY2VydCIKfQ==",
+      "recordedAt": "2026-12-05T03:25:30.3370173+00:00"
+    },
+    {
+      "method": "GET",
+      "uri": "https://localhost:35285/nonce-plz",
+      "requestBodySha256": "",
+      "status": 204,
+      "headers": [
+        {
+          "name": "Cache-Control",
+          "value": "public, no-cache, max-age=0"
+        },
+        {
+          "name": "Link",
+          "value": "\u003Chttps://localhost:35285/dir\u003E;rel=\u0022index\u0022"
+        },
+        {
+          "name": "Replay-Nonce",
+          "value": "zb3IZbj_cwRPxTn1OuDNMw"
+        },
+        {
+          "name": "Date",
+          "value": "Sat, 05 Dec 2026 03:25:30 GMT"
+        }
+      ],
+      "body": "",
+      "recordedAt": "2026-12-05T03:25:30.3372528+00:00"
+    },
+    {
+      "method": "POST",
+      "uri": "https://localhost:35285/sign-me-up",
+      "requestBodySha256": "ed090affa20d8925bf9374b704f407a025d34854cd5a7d429fbf528e44204085",
+      "status": 201,
+      "headers": [
+        {
+          "name": "Cache-Control",
+          "value": "public, no-cache, max-age=0"
+        },
+        {
+          "name": "Link",
+          "value": "\u003Chttps://localhost:35285/dir\u003E;rel=\u0022index\u0022"
+        },
+        {
+          "name": "Location",
+          "value": "https://localhost:35285/my-account/654505b2b9beffbd"
+        },
+        {
+          "name": "Replay-Nonce",
+          "value": "WlBMsQP5srTk4zlL5XrgSQ"
+        },
+        {
+          "name": "Date",
+          "value": "Sat, 05 Dec 2026 03:25:30 GMT"
+        },
+        {
+          "name": "Content-Type",
+          "value": "application/json; charset=utf-8"
+        },
+        {
+          "name": "Content-Length",
+          "value": "267"
+        }
+      ],
+      "body": "ewogICAic3RhdHVzIjogInZhbGlkIiwKICAgIm9yZGVycyI6ICJodHRwczovL2xvY2FsaG9zdDozNTI4NS9saXN0LW9yZGVyei82NTQ1MDViMmI5YmVmZmJkIiwKICAgImtleSI6IHsKICAgICAgImt0eSI6ICJFQyIsCiAgICAgICJjcnYiOiAiUC0yNTYiLAogICAgICAieCI6ICJjLXpMbDlRbVQwbHhVOUNxcm1HanplbjQza0tsSnVpZ1lieUxEaXpiM1hjIiwKICAgICAgInkiOiAiNFR1aDZva005YlJkQnZuZlp1aU5PZGY4Nk9ick5MaU94UVFnZEdEdUR4ZyIKICAgfQp9",
+      "recordedAt": "2026-12-05T03:25:30.3378596+00:00"
+    },
+    {
+      "method": "POST",
+      "uri": "https://localhost:35285/rollover-account-key",
+      "requestBodySha256": "67eccb25c64e7e173ed6be295486befb50cf1ed8ecec2103519d09884086b532",
+      "status": 200,
+      "headers": [
+        {
+          "name": "Cache-Control",
+          "value": "public, no-cache, max-age=0"
+        },
+        {
+          "name": "Link",
+          "value": "\u003Chttps://localhost:35285/dir\u003E;rel=\u0022index\u0022"
+        },
+        {
+          "name": "Replay-Nonce",
+          "value": "7ExqiUBXP2vCnItaNKe_Jg"
+        },
+        {
+          "name": "Date",
+          "value": "Sat, 05 Dec 2026 03:25:30 GMT"
+        },
+        {
+          "name": "Content-Length",
+          "value": "0"
+        }
+      ],
+      "body": "",
+      "recordedAt": "2026-12-05T03:25:30.340524+00:00"
+    },
+    {
+      "method": "POST",
+      "uri": "https://localhost:35285/my-account/654505b2b9beffbd",
+      "requestBodySha256": "931fd3fb51d1145c521f97841ae0020f94c5fd02d95f3ede909ec6c1a6465a7e",
+      "status": 200,
+      "headers": [
+        {
+          "name": "Cache-Control",
+          "value": "public, no-cache, max-age=0"
+        },
+        {
+          "name": "Link",
+          "value": "\u003Chttps://localhost:35285/dir\u003E;rel=\u0022index\u0022"
+        },
+        {
+          "name": "Replay-Nonce",
+          "value": "Od4uIqJDRaOYqVdqum9UPQ"
+        },
+        {
+          "name": "Date",
+          "value": "Sat, 05 Dec 2026 03:25:30 GMT"
+        },
+        {
+          "name": "Content-Type",
+          "value": "application/json; charset=utf-8"
+        },
+        {
+          "name": "Content-Length",
+          "value": "267"
+        }
+      ],
+      "body": "ewogICAic3RhdHVzIjogInZhbGlkIiwKICAgIm9yZGVycyI6ICJodHRwczovL2xvY2FsaG9zdDozNTI4NS9saXN0LW9yZGVyei82NTQ1MDViMmI5YmVmZmJkIiwKICAgImtleSI6IHsKICAgICAgImt0eSI6ICJFQyIsCiAgICAgICJjcnYiOiAiUC0yNTYiLAogICAgICAieCI6ICJpQmN3YjlwNFpkc1QzenNjMVNRYzNORGpOZGRTa19fOHRTOFRFc2JjSmd3IiwKICAgICAgInkiOiAiLVJvNFJJaTFIQ1dhZjRoVEMxNDVjeHQySDZLeXlUam5sd1pzc09tdTVwYyIKICAgfQp9",
+      "recordedAt": "2026-12-05T03:25:30.3412754+00:00"
+    },
+    {
+      "method": "GET",
+      "uri": "https://localhost:35285/dir",
+      "requestBodySha256": "",
+      "status": 200,
+      "headers": [
+        {
+          "name": "Cache-Control",
+          "value": "public, no-cache, max-age=0"
+        },
+        {
+          "name": "Date",
+          "value": "Sat, 05 Dec 2026 03:25:30 GMT"
+        },
+        {
+          "name": "Content-Type",
+          "value": "application/json; charset=utf-8"
+        },
+        {
+          "name": "Content-Length",
+          "value": "625"
+        }
+      ],
+      "body": "ewogICAia2V5Q2hhbmdlIjogImh0dHBzOi8vbG9jYWxob3N0OjM1Mjg1L3JvbGxvdmVyLWFjY291bnQta2V5IiwKICAgIm1ldGEiOiB7CiAgICAgICJjYWFJZGVudGl0aWVzIjogWwogICAgICAgICAicGViYmxlLmxldHNlbmNyeXB0Lm9yZyIKICAgICAgXSwKICAgICAgImV4dGVybmFsQWNjb3VudFJlcXVpcmVkIjogZmFsc2UsCiAgICAgICJwcm9maWxlcyI6IHsKICAgICAgICAgImRlZmF1bHQiOiAiVGhlIGRlZmF1bHQgcHJvZmlsZSIKICAgICAgfSwKICAgICAgInRlcm1zT2ZTZXJ2aWNlIjogImRhdGE6dGV4dC9wbGFpbixEbyUyMHdoYXQlMjB0aG91JTIwd2lsdCIKICAgfSwKICAgIm5ld0FjY291bnQiOiAiaHR0cHM6Ly9sb2NhbGhvc3Q6MzUyODUvc2lnbi1tZS11cCIsCiAgICJuZXdOb25jZSI6ICJodHRwczovL2xvY2FsaG9zdDozNTI4NS9ub25jZS1wbHoiLAogICAibmV3T3JkZXIiOiAiaHR0cHM6Ly9sb2NhbGhvc3Q6MzUyODUvb3JkZXItcGx6IiwKICAgInJlbmV3YWxJbmZvIjogImh0dHBzOi8vbG9jYWxob3N0OjM1Mjg1L2RyYWZ0LWlldGYtYWNtZS1hcmktMDMvcmVuZXdhbEluZm8iLAogICAicmV2b2tlQ2VydCI6ICJodHRwczovL2xvY2FsaG9zdDozNTI4NS9yZXZva2UtY2VydCIKfQ==",
+      "recordedAt": "2026-12-05T03:25:30.341604+00:00"
+    },
+    {
+      "method": "GET",
+      "uri": "https://localhost:35285/nonce-plz",
+      "requestBodySha256": "",
+      "status": 204,
+      "headers": [
+        {
+          "name": "Cache-Control",
+          "value": "public, no-cache, max-age=0"
+        },
+        {
+          "name": "Link",
+          "value": "\u003Chttps://localhost:35285/dir\u003E;rel=\u0022index\u0022"
+        },
+        {
+          "name": "Replay-Nonce",
+          "value": "h3UdIq8-MmNbK-UOXDF_Rw"
+        },
+        {
+          "name": "Date",
+          "value": "Sat, 05 Dec 2026 03:25:30 GMT"
+        }
+      ],
+      "body": "",
+      "recordedAt": "2026-12-05T03:25:30.3417944+00:00"
+    },
+    {
+      "method": "POST",
+      "uri": "https://localhost:35285/sign-me-up",
+      "requestBodySha256": "11f3943948ac6265d9f082e490cb874c0f03dcb13feddac3a4c4a0f2f37fb330",
+      "status": 200,
+      "headers": [
+        {
+          "name": "Cache-Control",
+          "value": "public, no-cache, max-age=0"
+        },
+        {
+          "name": "Link",
+          "value": "\u003Chttps://localhost:35285/dir\u003E;rel=\u0022index\u0022"
+        },
+        {
+          "name": "Location",
+          "value": "https://localhost:35285/my-account/654505b2b9beffbd"
+        },
+        {
+          "name": "Replay-Nonce",
+          "value": "qY3fv7J_L3aI7OkeeA1n4w"
+        },
+        {
+          "name": "Date",
+          "value": "Sat, 05 Dec 2026 03:25:30 GMT"
+        },
+        {
+          "name": "Content-Type",
+          "value": "application/json; charset=utf-8"
+        },
+        {
+          "name": "Content-Length",
+          "value": "267"
+        }
+      ],
+      "body": "ewogICAic3RhdHVzIjogInZhbGlkIiwKICAgIm9yZGVycyI6ICJodHRwczovL2xvY2FsaG9zdDozNTI4NS9saXN0LW9yZGVyei82NTQ1MDViMmI5YmVmZmJkIiwKICAgImtleSI6IHsKICAgICAgImt0eSI6ICJFQyIsCiAgICAgICJjcnYiOiAiUC0yNTYiLAogICAgICAieCI6ICJpQmN3YjlwNFpkc1QzenNjMVNRYzNORGpOZGRTa19fOHRTOFRFc2JjSmd3IiwKICAgICAgInkiOiAiLVJvNFJJaTFIQ1dhZjRoVEMxNDVjeHQySDZLeXlUam5sd1pzc09tdTVwYyIKICAgfQp9",
+      "recordedAt": "2026-12-05T03:25:30.3421511+00:00"
+    },
+    {
+      "method": "GET",
+      "uri": "https://localhost:35285/dir",
+      "requestBodySha256": "",
+      "status": 200,
+      "headers": [
+        {
+          "name": "Cache-Control",
+          "value": "public, no-cache, max-age=0"
+        },
+        {
+          "name": "Date",
+          "value": "Sat, 05 Dec 2026 03:25:30 GMT"
+        },
+        {
+          "name": "Content-Type",
+          "value": "application/json; charset=utf-8"
+        },
+        {
+          "name": "Content-Length",
+          "value": "625"
+        }
+      ],
+      "body": "ewogICAia2V5Q2hhbmdlIjogImh0dHBzOi8vbG9jYWxob3N0OjM1Mjg1L3JvbGxvdmVyLWFjY291bnQta2V5IiwKICAgIm1ldGEiOiB7CiAgICAgICJjYWFJZGVudGl0aWVzIjogWwogICAgICAgICAicGViYmxlLmxldHNlbmNyeXB0Lm9yZyIKICAgICAgXSwKICAgICAgImV4dGVybmFsQWNjb3VudFJlcXVpcmVkIjogZmFsc2UsCiAgICAgICJwcm9maWxlcyI6IHsKICAgICAgICAgImRlZmF1bHQiOiAiVGhlIGRlZmF1bHQgcHJvZmlsZSIKICAgICAgfSwKICAgICAgInRlcm1zT2ZTZXJ2aWNlIjogImRhdGE6dGV4dC9wbGFpbixEbyUyMHdoYXQlMjB0aG91JTIwd2lsdCIKICAgfSwKICAgIm5ld0FjY291bnQiOiAiaHR0cHM6Ly9sb2NhbGhvc3Q6MzUyODUvc2lnbi1tZS11cCIsCiAgICJuZXdOb25jZSI6ICJodHRwczovL2xvY2FsaG9zdDozNTI4NS9ub25jZS1wbHoiLAogICAibmV3T3JkZXIiOiAiaHR0cHM6Ly9sb2NhbGhvc3Q6MzUyODUvb3JkZXItcGx6IiwKICAgInJlbmV3YWxJbmZvIjogImh0dHBzOi8vbG9jYWxob3N0OjM1Mjg1L2RyYWZ0LWlldGYtYWNtZS1hcmktMDMvcmVuZXdhbEluZm8iLAogICAicmV2b2tlQ2VydCI6ICJodHRwczovL2xvY2FsaG9zdDozNTI4NS9yZXZva2UtY2VydCIKfQ==",
+      "recordedAt": "2026-12-05T03:25:30.3451685+00:00"
+    },
+    {
+      "method": "GET",
+      "uri": "https://localhost:35285/nonce-plz",
+      "requestBodySha256": "",
+      "status": 204,
+      "headers": [
+        {
+          "name": "Cache-Control",
+          "value": "public, no-cache, max-age=0"
+        },
+        {
+          "name": "Link",
+          "value": "\u003Chttps://localhost:35285/dir\u003E;rel=\u0022index\u0022"
+        },
+        {
+          "name": "Replay-Nonce",
+          "value": "j1U_PUrF-axGnBjGlOslbQ"
+        },
+        {
+          "name": "Date",
+          "value": "Sat, 05 Dec 2026 03:25:30 GMT"
+        }
+      ],
+      "body": "",
+      "recordedAt": "2026-12-05T03:25:30.3453123+00:00"
+    },
+    {
+      "method": "POST",
+      "uri": "https://localhost:35285/sign-me-up",
+      "requestBodySha256": "f389c156e25a57eb458349052693b324470c1247c636d47fa8690f5ecbd6a5fe",
+      "status": 400,
+      "headers": [
+        {
+          "name": "Cache-Control",
+          "value": "public, no-cache, max-age=0"
+        },
+        {
+          "name": "Link",
+          "value": "\u003Chttps://localhost:35285/dir\u003E;rel=\u0022index\u0022"
+        },
+        {
+          "name": "Replay-Nonce",
+          "value": "TbWnSyzLhWdQZA4K8LMt2Q"
+        },
+        {
+          "name": "Date",
+          "value": "Sat, 05 Dec 2026 03:25:30 GMT"
+        },
+        {
+          "name": "Content-Type",
+          "value": "application/problem\u002Bjson; charset=utf-8"
+        },
+        {
+          "name": "Content-Length",
+          "value": "162"
+        }
+      ],
+      "body": "ewogICAidHlwZSI6ICJ1cm46aWV0ZjpwYXJhbXM6YWNtZTplcnJvcjphY2NvdW50RG9lc05vdEV4aXN0IiwKICAgImRldGFpbCI6ICJ1bmFibGUgdG8gZmluZCBleGlzdGluZyBhY2NvdW50IGZvciBvbmx5LXJldHVybi1leGlzdGluZyByZXF1ZXN0IiwKICAgInN0YXR1cyI6IDQwMAp9",
+      "recordedAt": "2026-12-05T03:25:30.3458665+00:00"
+    },
+    {
+      "method": "POST",
+      "uri": "https://localhost:35285/my-account/654505b2b9beffbd",
+      "requestBodySha256": "afcea2b849667607cf80370c5c409d3536e7d4f7f203fc909b6b8db2ba3a9379",
+      "status": 200,
+      "headers": [
+        {
+          "name": "Cache-Control",
+          "value": "public, no-cache, max-age=0"
+        },
+        {
+          "name": "Link",
+          "value": "\u003Chttps://localhost:35285/dir\u003E;rel=\u0022index\u0022"
+        },
+        {
+          "name": "Replay-Nonce",
+          "value": "upPz5pDbpdPRtSAH4MWSPg"
+        },
+        {
+          "name": "Date",
+          "value": "Sat, 05 Dec 2026 03:25:30 GMT"
+        },
+        {
+          "name": "Content-Type",
+          "value": "application/json; charset=utf-8"
+        },
+        {
+          "name": "Content-Length",
+          "value": "273"
+        }
+      ],
+      "body": "ewogICAic3RhdHVzIjogImRlYWN0aXZhdGVkIiwKICAgIm9yZGVycyI6ICJodHRwczovL2xvY2FsaG9zdDozNTI4NS9saXN0LW9yZGVyei82NTQ1MDViMmI5YmVmZmJkIiwKICAgImtleSI6IHsKICAgICAgImt0eSI6ICJFQyIsCiAgICAgICJjcnYiOiAiUC0yNTYiLAogICAgICAieCI6ICJpQmN3YjlwNFpkc1QzenNjMVNRYzNORGpOZGRTa19fOHRTOFRFc2JjSmd3IiwKICAgICAgInkiOiAiLVJvNFJJaTFIQ1dhZjRoVEMxNDVjeHQySDZLeXlUam5sd1pzc09tdTVwYyIKICAgfQp9",
+      "recordedAt": "2026-12-05T03:25:30.3467264+00:00"
+    }
+  ]
+}
