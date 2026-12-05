@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- A small command-line client over OneCrypto.Files: the interop scripts drive it against age, minisign, signify, ssh-keygen and the
+       Sigstore conformance suite. It is a test tool, not a shipped package. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>$(LibName).FilesCli</RootNamespace>
+    <AssemblyName>onecrypto-files</AssemblyName>
+    <IsPackable>false</IsPackable>
+    <NoWarn>$(NoWarn);CA1031;CA1303</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/OneCrypto/OneCrypto.csproj" />
+    <ProjectReference Include="../../src/OneCrypto.Files/OneCrypto.Files.csproj" />
+  </ItemGroup>
+
+</Project>
