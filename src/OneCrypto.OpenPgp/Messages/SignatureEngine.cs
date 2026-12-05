@@ -152,6 +152,12 @@ internal static class SignatureEngine
             return false;
         }
 
+        // RFC 9980 §3.5, §5.3.2, §6.2: the post-quantum signature algorithms are for version 6 keys only.
+        if (!PqcSessionKeys.KeyVersionAllowed(key.Algorithm, key.Version))
+        {
+            return false;
+        }
+
         PublicKeyMaterial pub = key.Material;
         IReadOnlyList<ReadOnlyMemory<byte>> sv = sig.Material.Values;
         if (!sig.Material.IsKnown)

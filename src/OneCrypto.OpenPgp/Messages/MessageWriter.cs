@@ -352,6 +352,20 @@ public static partial class PgpMessageWriter
         foreach (PgpCertificate c in o.Recipients)
         {
             bool classical = o.ClassicalOnlyRecipients.Any(x => x.Fingerprint.AsSpan().SequenceEqual(c.Fingerprint));
+            if (!classical && policy.PostQuantum == PostQuantumMode.Off)
+            {
+                // PostQuantumMode.Off prefers a classical encryption key for every recipient, as the per-recipient list does for one; a
+                // recipient who has only a post-quantum key still gets it, since refusing would help nobody.
+                try
+                {
+                    keys.Add(EncryptionKey(c, o.Now, policy, classicalOnly: true));
+                    continue;
+                }
+                catch (PgpException e) when (e.Failure == PgpFailure.KeyCannotPerform)
+                {
+                }
+            }
+
             keys.Add(EncryptionKey(c, o.Now, policy, classical));
         }
 
@@ -521,6 +535,12 @@ public static partial class PgpMessageWriter
             PgpKeyState st = k.StateAt(now);
             bool algOk = k.Algorithm is PublicKeyAlgorithm.Rsa or PublicKeyAlgorithm.RsaEncryptOnly or PublicKeyAlgorithm.Ecdh or PublicKeyAlgorithm.X25519 or PublicKeyAlgorithm.X448 or PublicKeyAlgorithm.MlKem768X25519 or PublicKeyAlgorithm.MlKem1024X448 or PublicKeyAlgorithm.LibrePgpKyber;
             if (classicalOnly && IsPostQuantum(k))
+            {
+                continue;
+            }
+
+            // RFC 9980 §3.5: a post-quantum key in a version it is not allowed in is not a key to encrypt to.
+            if (!PqcSessionKeys.KeyVersionAllowed(k.Algorithm, k.Packet.Version))
             {
                 continue;
             }
