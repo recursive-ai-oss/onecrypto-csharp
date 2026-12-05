@@ -9,6 +9,7 @@ Normative, language-neutral notes on behaviour: verification semantics, policy p
 - [tsp.md](tsp.md): RFC 3161 requests, responses and TSTInfo, the verifier's rules and the time-stamp authority handler.
 - [ocsp-responder.md](ocsp-responder.md): the OCSP responder handler, its status mapping, preproduced responses and the openssl checks.
 - [online.md](online.md): the online package: the guarded transport, the cache, the TSA, OCSP, CRL and issuer-certificate clients, the validator's sources, certificate discovery (WKD, HKP, VKS), record and replay.
+- [enrollment.md](enrollment.md): the ACME, EST, SCEP and CMP clients and the `Acme` entry point: what each speaks, how a post-quantum key falls back, limits, what was checked against which server, and `fix reissue --acme`.
 - [autocrypt.md](autocrypt.md): Autocrypt Level 1: header values, peer state, the recommendation and the setup message.
 - [load.md](load.md): `Crypto.Load`: the formats it reads, the sniffing decision table, password rules, limits and errors.
 - [legacy-ciphers.md](legacy-ciphers.md): Camellia and the decrypt-only CAST5, IDEA, Blowfish and Twofish; how they avoid secret-indexed tables, their cost, and how they are checked.
