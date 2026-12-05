@@ -11,6 +11,8 @@ public enum SigningInput
     Digest = 1,
     /// <summary>The data itself (EdDSA, ML-DSA, and any scheme where the signer hashes).</summary>
     Message = 2,
+    /// <summary>The 64-byte ML-DSA message representative mu (FIPS 204 Algorithm 7, external mu): the signer never sees the document.</summary>
+    Mu = 3,
 }
 
 /// <summary>
@@ -100,6 +102,31 @@ public sealed class PreparedSignature
         return new(purpose, spec, signerKey, SigningInput.Digest, digest.ToArray(), []);
     }
 
+    /// <summary>
+    /// Phase one for an ML-DSA key where the signer must receive only the 64-byte message representative mu (FIPS 204 §6.2 external mu), not the document:
+    /// an HSM or a remote service signs <see cref="ToSign"/> with <see cref="IMuSigningKey.SignMu"/> or its own external-mu call. mu binds the public key,
+    /// the context in <paramref name="spec"/> and the data; phase two verifies the signature against the data as for any other state.
+    /// </summary>
+    /// <exception cref="ArgumentException">The spec is not ML-DSA, or does not fit the key.</exception>
+    public static PreparedSignature PrepareMu(PublicKeyInfo signerKey, SignatureSpec spec, ReadOnlySpan<byte> data, CryptoPolicy policy, DateTimeOffset at, string purpose = "raw")
+    {
+        Check(signerKey, spec, policy, at);
+        if (spec.Kind != SignatureKind.MlDsa)
+        {
+            throw new ArgumentException($"{spec} is not ML-DSA; external mu is an ML-DSA feature.", nameof(spec));
+        }
+
+        return new(purpose, spec, signerKey, SigningInput.Mu, ComputeMu(signerKey, spec, data), data.ToArray());
+    }
+
+    private static byte[] ComputeMu(PublicKeyInfo key, SignatureSpec spec, ReadOnlySpan<byte> data)
+    {
+        var pub = Primitives.MlDsaPublicKey.FromBytes(Pkcs.PrivateKeyInfo.MlDsaSetOf(key.Algorithm.Oid), key.KeyBits.Span);
+        byte[] mu = new byte[Primitives.MlDsaScheme.MuSize];
+        pub.ComputeMu(data, spec.Context, mu);
+        return mu;
+    }
+
     private static void Check(PublicKeyInfo key, SignatureSpec spec, CryptoPolicy policy, DateTimeOffset at)
     {
         ArgumentNullException.ThrowIfNull(key);
@@ -152,8 +179,15 @@ public sealed class PreparedSignature
             throw new ArgumentException("The key is not the one this signature was prepared for.", nameof(key));
         }
 
-        return Complete(Input == SigningInput.Digest ? key.SignDigest(_toSign, Spec) : key.Sign(_toSign, Spec));
+        return Complete(SignPhase(key));
     }
+
+    private byte[] SignPhase(ISigningKey key) => Input switch
+    {
+        SigningInput.Digest => key.SignDigest(_toSign, Spec),
+        SigningInput.Mu => key is IMuSigningKey m ? m.SignMu(_toSign, Spec) : throw new NotSupportedException("This key cannot sign an external mu."),
+        _ => key.Sign(_toSign, Spec),
+    };
 
     /// <summary>The async form of <see cref="SignWith"/>.</summary>
     public async ValueTask<byte[]> SignWithAsync(ISigningKey key, CancellationToken cancellationToken = default)
@@ -166,6 +200,7 @@ public sealed class PreparedSignature
 
         byte[] sig = Input == SigningInput.Digest
             ? await key.SignDigestAsync(_toSign, Spec, cancellationToken).ConfigureAwait(false)
+            : Input == SigningInput.Mu ? SignPhase(key)
             : await key.SignAsync(_toSign, Spec, cancellationToken).ConfigureAwait(false);
         return Complete(sig);
     }
@@ -218,7 +253,7 @@ public sealed class PreparedSignature
                 return false;
             }
 
-            if (input is not (1 or 2) || (input == 1) != spec.SignsDigest)
+            if (input is not (1 or 2 or 3) || (input == 1) != spec.SignsDigest || (input == 3 && spec.Kind != SignatureKind.MlDsa))
             {
                 error = "The prepared signature's input kind does not fit its scheme.";
                 return false;
@@ -239,6 +274,12 @@ public sealed class PreparedSignature
             if (input == 2 && !toSign.AsSpan().SequenceEqual(data))
             {
                 error = "The prepared signature's message and data differ.";
+                return false;
+            }
+
+            if (input == 3 && (toSign.Length != Primitives.MlDsaScheme.MuSize || !CryptographicOperations.FixedTimeEquals(ComputeMu(key, spec, data), toSign)))
+            {
+                error = "The prepared signature's mu does not match its data, key and context.";
                 return false;
             }
 

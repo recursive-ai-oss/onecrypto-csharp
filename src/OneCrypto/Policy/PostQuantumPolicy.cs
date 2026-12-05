@@ -73,9 +73,10 @@ public sealed partial record CryptoPolicy
     public PostQuantumMode PostQuantum { get; init; } = PostQuantumMode.Hybrid;
 
     /// <summary>
-    /// When true, a quantum-vulnerable public key is flagged (rule <c>key.quantum-vulnerable</c>) every time it is verified with or decrypted to, with the
-    /// transition dates of NIST IR 8547 and CNSA 2.0. The data is still accepted unless <see cref="PostQuantum"/> is <see cref="PostQuantumMode.PostQuantumOnly"/>
-    /// and the use is new data. Default true, except under <see cref="Permissive"/>. A flag is a note, not a failure: <see cref="PolicyDecision.IsAllowed"/> stays true.
+    /// When true, a quantum-vulnerable public key carries an advisory (<see cref="PolicyDecision.Advisory"/>, collected in <see cref="PolicyReport.Advisories"/>)
+    /// every time it is verified with or decrypted to, naming the NIST IR 8547 and CNSA 2.0 transition dates. Under <see cref="Standard"/> and <see cref="Strict"/>
+    /// the verdict does not change. Under <see cref="PostQuantumMode.PostQuantumOnly"/> it becomes a Flagged finding (rule <c>key.quantum-vulnerable</c>) when
+    /// reading and a rejection for new data. Default true, except under <see cref="Permissive"/>.
     /// </summary>
     public bool FlagQuantumVulnerable { get; init; } = true;
 
@@ -97,6 +98,28 @@ public sealed partial record CryptoPolicy
     /// <see cref="Strict"/>, ML-KEM-1024 under <see cref="Cnsa2"/>, the classical choice under <see cref="Permissive"/>.
     /// </summary>
     public PostQuantumKemSuite NewKemSuite { get; init; } = PostQuantumKemSuite.X25519MlKem768;
+
+    /// <summary>
+    /// Generates a signing key of the algorithm <see cref="NewSignatureSuite"/> names: ECDSA P-256 for <see cref="PostQuantumSignatureSuite.Classical"/>,
+    /// composite ML-DSA-65 with Ed25519 for the <c>Standard</c> default, ML-DSA-87 for <c>Cnsa2</c>. The caller disposes the key.
+    /// </summary>
+    public Keys.ISigningKey GenerateSigningKey() => NewSignatureSuite switch
+    {
+        PostQuantumSignatureSuite.CompositeMlDsa65Ed25519 => Keys.PrivateKey.FromCompositeMlDsa(Primitives.CompositeMlDsaPrivateKey.Generate(Primitives.CompositeMlDsaSet.MlDsa65Ed25519), ownsKey: true),
+        PostQuantumSignatureSuite.MlDsa87 => Keys.PrivateKey.FromMlDsaPrivateKey(Primitives.MlDsaPrivateKey.Generate(Primitives.MlDsaParameterSet.MlDsa87), ownsKey: true),
+        _ => Keys.PrivateKey.FromECDsa(System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256), ownsKey: true),
+    };
+
+    /// <summary>
+    /// Generates a decryption key of the algorithm <see cref="NewKemSuite"/> names: RSA-3072 for <see cref="PostQuantumKemSuite.Classical"/>, composite
+    /// ML-KEM-768 with X25519 for the <c>Standard</c> default, ML-KEM-1024 for <c>Cnsa2</c>. The caller disposes the key.
+    /// </summary>
+    public Keys.IDecryptionKey GenerateDecryptionKey() => NewKemSuite switch
+    {
+        PostQuantumKemSuite.X25519MlKem768 => Keys.PrivateKey.FromCompositeMlKem(Primitives.CompositeMlKemPrivateKey.Generate(Primitives.CompositeMlKemSet.MlKem768X25519), ownsKey: true),
+        PostQuantumKemSuite.MlKem1024 => Keys.PrivateKey.FromMlKemDecapsulationKey(Primitives.MlKemDecapsulationKey.Generate(Primitives.MlKemSet.MlKem1024), ownsKey: true),
+        _ => Keys.PrivateKey.FromRsa(System.Security.Cryptography.RSA.Create(3072), ownsKey: true),
+    };
 
     /// <summary>
     /// Classifies an algorithm against a quantum computer and today's attackers: quantum-vulnerable, hybrid, post-quantum, symmetric-ok or weak.
@@ -136,10 +159,13 @@ public sealed partial record CryptoPolicy
 
             if (FlagQuantumVulnerable && PostQuantum != PostQuantumMode.Off && !isNew)
             {
-                // Not passed through Finish: a quantum-vulnerable key is a note until the transition dates, so Strict flags it rather than rejecting it.
-                return new(PolicyVerdict.Flagged, use, name, "key.quantum-vulnerable",
-                    "A large quantum computer breaks this algorithm (Shor); NIST IR 8547 deprecates it after 2030 and disallows it after 2035, CNSA 2.0 requires PQ-only by 2030-2035.",
-                    "NIST IR 8547 §4; NSA CNSA 2.0 algorithm requirements");
+                const string Why = "A large quantum computer breaks this algorithm (Shor); NIST IR 8547 deprecates it after 2030 and disallows it after 2035, CNSA 2.0 requires post-quantum algorithms alone by 2030 to 2035.";
+                const string Ref = "NIST IR 8547 §4; NSA CNSA 2.0 algorithm requirements";
+
+                // Under CNSA 2.0 reading classical data is a warning; elsewhere it is a note only, so classical signatures keep verifying as before.
+                return PostQuantum == PostQuantumMode.PostQuantumOnly
+                    ? new(PolicyVerdict.Flagged, use, name, "key.quantum-vulnerable", Why, Ref) { Advisory = Why }
+                    : new(PolicyVerdict.Accepted, use, name, string.Empty, string.Empty, Ref) { Advisory = "key.quantum-vulnerable: " + Why };
             }
 
             return null;
@@ -152,7 +178,7 @@ public sealed partial record CryptoPolicy
 
         switch (key.KeyAlgorithm)
         {
-            case KeyAlgorithm.CompositeMlDsa:
+            case KeyAlgorithm.CompositeMlDsa or KeyAlgorithm.CompositeMlKem:
                 return new(isNew ? PolicyVerdict.Rejected : PolicyVerdict.Flagged, use, name, "key.composite.cnsa2",
                     "CNSA 2.0 uses post-quantum algorithms alone; a composite pairs one with a classical algorithm.", "NSA CNSA 2.0 algorithm requirements");
             case KeyAlgorithm.MlDsa when !upper.EndsWith("87", StringComparison.Ordinal):

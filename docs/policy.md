@@ -81,7 +81,7 @@ There is no separate `WebPki` preset. The server-authentication profile of the p
 | `NewKemSuite` | X25519 + ML-KEM-768 | same | ML-KEM-1024 | classical |
 | `FipsMode` | false | false | false | false |
 
-- **Quantum-vulnerable keys** (RSA, EC, EdDSA, X25519/X448) are flagged (`key.quantum-vulnerable`) whenever existing data is verified or decrypted. The flag is a note: the data is still accepted, also under `Strict` (which rejects deprecated algorithms, and these are not deprecated until 2030). Existing classical size and hash rules are applied first and win.
+- **Quantum-vulnerable keys** (RSA, EC, EdDSA, X25519/X448) carry an advisory (`PolicyDecision.Advisory`, `PolicyReport.Advisories`, rule `key.quantum-vulnerable`) whenever existing data is verified or decrypted. Under `Standard` and `Strict` it changes no verdict (these algorithms are not deprecated until 2030), so classical signatures still verify as before. Under `Cnsa2` it becomes a Flagged finding. Existing classical size and hash rules are applied first and win.
 - **`Cnsa2`** rejects classical and composite keys for new data, requires ML-DSA-87 and ML-KEM-1024 (other ML-DSA/ML-KEM sets and SLH-DSA are rejected when new and flagged when read), and rejects SHA-224/SHA-256 for new signatures. LMS and XMSS are accepted.
 - **`FipsMode`** sends every ML-KEM, ML-DSA and SLH-DSA operation to the platform and raises `AlgorithmNotSupportedException` where the platform has none; it never falls back to the library's own implementation. Keys held by the OS, a TPM or an HSM use their own backend regardless.
 - **`Classify`** and **`AsClassifier()`** give the readiness verdict (quantum-vulnerable, hybrid, post-quantum, symmetric-ok, weak) and plug into `ScanOptions.Classifier`.

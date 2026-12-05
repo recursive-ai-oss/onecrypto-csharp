@@ -112,14 +112,78 @@ public static class PrivateKey
         return new EcdhBackend(key, ownsKey);
     }
 
-    /// <summary>Wraps an ML-DSA private key (FIPS 204). Needs a platform with ML-DSA.</summary>
+    /// <summary>Wraps one of the library's ML-DSA private keys (FIPS 204). This is the default route on every platform; the key also signs a message representative (external mu) for two-phase signing.</summary>
+    public static IMuSigningKey FromMlDsaPrivateKey(MlDsaPrivateKey key, bool ownsKey = false)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        return new OwnMlDsaBackend(key, ownsKey);
+    }
+
+    /// <summary>Wraps a platform ML-DSA private key (FIPS 204): for keys the operating system, a TPM or an HSM holds, and for FIPS mode. Needs a platform with ML-DSA.</summary>
     public static ISigningKey FromMLDsa(MLDsa key, bool ownsKey = false)
     {
         ArgumentNullException.ThrowIfNull(key);
         return new MlDsaBackend(key, ownsKey);
     }
 
-    /// <summary>Wraps an ML-KEM private key for decapsulation (FIPS 203). Needs a platform with ML-KEM.</summary>
+    /// <summary>Wraps a composite ML-DSA private key (draft-ietf-lamps-pq-composite-sigs): ML-DSA with Ed25519, Ed448, ECDSA or RSA, signed together over one message representative.</summary>
+    public static ISigningKey FromCompositeMlDsa(CompositeMlDsaPrivateKey key, bool ownsKey = false)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        return new CompositeMlDsaBackend(key, ownsKey);
+    }
+
+    /// <summary>Wraps one of the library's SLH-DSA private keys (FIPS 205). This is the default route on every platform.</summary>
+    public static ISigningKey FromSlhDsa(SlhDsaPrivateKey key, bool ownsKey = false)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        return new SlhDsaBackend(key, ownsKey);
+    }
+
+    /// <summary>
+    /// Wraps an HSS/LMS private key (RFC 8554). Every signature uses up a one-time leaf, recorded in the key's state store before the signature is released
+    /// (NIST SP 800-208 §8.2.2), so a signing key must never be copied or restored from a backup.
+    /// </summary>
+    public static ISigningKey FromHss(HssPrivateKey key, bool ownsKey = false)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        return new HashBasedBackend<HssPrivateKey>(key, ownsKey, KnownOids.HssLmsHashSig, key.PublicKey.ToArray(), static (k, m) => k.Sign(m));
+    }
+
+    /// <summary>Wraps an XMSS private key (RFC 8391); see <see cref="FromHss"/> for the state rule.</summary>
+    public static ISigningKey FromXmss(XmssPrivateKey key, bool ownsKey = false)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        return new HashBasedBackend<XmssPrivateKey>(key, ownsKey, KnownOids.XmssHashSig, key.PublicKey.ToArray(), static (k, m) => k.Sign(m));
+    }
+
+    /// <summary>Wraps an XMSS^MT private key (RFC 8391); see <see cref="FromHss"/> for the state rule.</summary>
+    public static ISigningKey FromXmssMt(XmssMtPrivateKey key, bool ownsKey = false)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        return new HashBasedBackend<XmssMtPrivateKey>(key, ownsKey, KnownOids.XmssMtHashSig, key.PublicKey.ToArray(), static (k, m) => k.Sign(m));
+    }
+
+    /// <summary>Wraps a composite ML-KEM private key (ML-KEM with X25519, X448 or ECDH). Decapsulation is asked for with <see cref="DecryptionSpec.MlKem"/>.</summary>
+    public static IDecryptionKey FromCompositeMlKem(CompositeMlKemPrivateKey key, bool ownsKey = false)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        return new CompositeMlKemBackend(key, ownsKey);
+    }
+
+    /// <summary>
+    /// Wraps one of the library's ML-KEM decapsulation keys (FIPS 203). This is the default route on every platform.
+    /// </summary>
+    public static IDecryptionKey FromMlKemDecapsulationKey(MlKemDecapsulationKey key, bool ownsKey = false)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        return new OwnMlKemBackend(key, ownsKey);
+    }
+
+    /// <summary>
+    /// Wraps a platform ML-KEM private key for decapsulation (FIPS 203): for keys the operating system, a TPM or an HSM holds, and for FIPS mode.
+    /// Needs a platform with ML-KEM.
+    /// </summary>
     public static IDecryptionKey FromMLKem(MLKem key, bool ownsKey = false)
     {
         ArgumentNullException.ThrowIfNull(key);
@@ -392,6 +456,64 @@ public static class PrivateKey
         }
     }
 
+    private sealed class OwnMlDsaBackend : Backend<MlDsaPrivateKey>, IMuSigningKey
+    {
+        public OwnMlDsaBackend(MlDsaPrivateKey key, bool owns)
+            : base(key, owns, Ed(Pkcs.PrivateKeyInfo.MlDsaOid(key.Parameters), key.PublicKey.ToArray()), KeyCapabilities.Sign)
+        {
+        }
+
+        public SignatureSpec DefaultSpec => SignatureSpec.MlDsa();
+
+        public bool Supports(SignatureSpec spec) => spec.Kind == SignatureKind.MlDsa;
+
+        public byte[] Sign(ReadOnlySpan<byte> data, SignatureSpec spec)
+        {
+            Live();
+            if (!Supports(spec))
+            {
+                throw NotThis(spec, "ML-DSA");
+            }
+
+            // FIPS 204 Algorithm 2: the hedged variant draws 32 fresh random bytes for every signature.
+            var sig = new byte[MlDsaScheme.GetSignatureSize(Key.Parameters)];
+            Span<byte> rnd = stackalloc byte[MlDsaScheme.RandomnessSize]; // fixed size, 32 bytes
+            RandomNumberGenerator.Fill(rnd);
+            bool signed = Key.TrySign(data, spec.Context, rnd, sig, out int written);
+            CryptographicOperations.ZeroMemory(rnd);
+            if (!signed || written != sig.Length)
+            {
+                throw new CryptographicException("ML-DSA signing failed.");
+            }
+
+            return sig;
+        }
+
+        public byte[] SignMu(ReadOnlySpan<byte> mu, SignatureSpec spec)
+        {
+            Live();
+            if (!Supports(spec))
+            {
+                throw NotThis(spec, "ML-DSA");
+            }
+
+            // FIPS 204 Algorithm 7 with an externally computed mu (the message representative): the signer never sees the message.
+            var sig = new byte[MlDsaScheme.GetSignatureSize(Key.Parameters)];
+            Span<byte> rnd = stackalloc byte[MlDsaScheme.RandomnessSize]; // fixed size, 32 bytes
+            RandomNumberGenerator.Fill(rnd);
+            bool signed = Key.TrySignMu(mu, rnd, sig, out int written);
+            CryptographicOperations.ZeroMemory(rnd);
+            if (!signed || written != sig.Length)
+            {
+                throw new CryptographicException("ML-DSA signing failed.");
+            }
+
+            return sig;
+        }
+
+        public byte[] SignDigest(ReadOnlySpan<byte> digest, SignatureSpec spec) => throw new NotSupportedException("ML-DSA signs the message, not a digest.");
+    }
+
     private sealed class MlDsaBackend : Backend<MLDsa>, ISigningKey
     {
         public MlDsaBackend(MLDsa key, bool owns)
@@ -417,6 +539,147 @@ public static class PrivateKey
         }
 
         public byte[] SignDigest(ReadOnlySpan<byte> digest, SignatureSpec spec) => throw new NotSupportedException("ML-DSA signs the message, not a digest.");
+    }
+
+    private delegate byte[] HashSign<T>(T key, ReadOnlySpan<byte> message);
+
+    private sealed class HashBasedBackend<T> : Backend<T>, ISigningKey
+        where T : class, IDisposable
+    {
+        private readonly HashSign<T> _sign;
+
+        public HashBasedBackend(T key, bool owns, string oid, byte[] publicKey, HashSign<T> sign)
+            : base(key, owns, Ed(oid, publicKey), KeyCapabilities.Sign)
+        {
+            _sign = sign;
+        }
+
+        public SignatureSpec DefaultSpec => SignatureSpec.HashBased();
+
+        public bool Supports(SignatureSpec spec) => spec.Kind == SignatureKind.HashBased;
+
+        public byte[] Sign(ReadOnlySpan<byte> data, SignatureSpec spec)
+        {
+            Live();
+            if (!Supports(spec))
+            {
+                throw NotThis(spec, "hash-based signature");
+            }
+
+            // The key reserves the leaf in its state store before it returns a signature; a store that cannot reserve one throws and nothing is released.
+            return _sign(Key, data);
+        }
+
+        public byte[] SignDigest(ReadOnlySpan<byte> digest, SignatureSpec spec) => throw new NotSupportedException("Hash-based signatures sign the message, not a digest.");
+    }
+
+    private sealed class CompositeMlDsaBackend : Backend<CompositeMlDsaPrivateKey>, ISigningKey
+    {
+        public CompositeMlDsaBackend(CompositeMlDsaPrivateKey key, bool owns)
+            : base(key, owns, Ed(CompositeMlDsa.GetOid(key.Set), key.PublicKey.ToArray()), KeyCapabilities.Sign)
+        {
+        }
+
+        public SignatureSpec DefaultSpec => SignatureSpec.CompositeMlDsa();
+
+        public bool Supports(SignatureSpec spec) => spec.Kind == SignatureKind.CompositeMlDsa;
+
+        public byte[] Sign(ReadOnlySpan<byte> data, SignatureSpec spec)
+        {
+            Live();
+            if (!Supports(spec))
+            {
+                throw NotThis(spec, "composite ML-DSA");
+            }
+
+            return Key.Sign(data, spec.Context);
+        }
+
+        public byte[] SignDigest(ReadOnlySpan<byte> digest, SignatureSpec spec) => throw new NotSupportedException("Composite ML-DSA signs the message, not a digest.");
+    }
+
+    private sealed class SlhDsaBackend : Backend<SlhDsaPrivateKey>, ISigningKey
+    {
+        public SlhDsaBackend(SlhDsaPrivateKey key, bool owns)
+            : base(key, owns, Ed(PostQuantum.SlhDsaOid(key.ParameterSet), key.PublicKey.ToArray()), KeyCapabilities.Sign)
+        {
+        }
+
+        public SignatureSpec DefaultSpec => SignatureSpec.SlhDsa();
+
+        public bool Supports(SignatureSpec spec) => spec.Kind == SignatureKind.SlhDsa;
+
+        public byte[] Sign(ReadOnlySpan<byte> data, SignatureSpec spec)
+        {
+            Live();
+            if (!Supports(spec))
+            {
+                throw NotThis(spec, "SLH-DSA");
+            }
+
+            // FIPS 205 §10.2.1: the hedged variant draws fresh randomness for every signature.
+            var sig = new byte[SlhDsaScheme.GetSignatureSize(Key.ParameterSet)];
+            if (!Key.TrySign(data, sig, out int written, spec.Context) || written != sig.Length)
+            {
+                throw new CryptographicException("SLH-DSA signing failed.");
+            }
+
+            return sig;
+        }
+
+        public byte[] SignDigest(ReadOnlySpan<byte> digest, SignatureSpec spec) => throw new NotSupportedException("SLH-DSA signs the message, not a digest.");
+    }
+
+    private sealed class CompositeMlKemBackend : Backend<CompositeMlKemPrivateKey>, IDecryptionKey
+    {
+        public CompositeMlKemBackend(CompositeMlKemPrivateKey key, bool owns)
+            : base(key, owns, Ed(CompositeMlKem.GetOid(key.Set), key.PublicKey.ToArray()), KeyCapabilities.Decrypt)
+        {
+        }
+
+        public bool Supports(DecryptionSpec spec) => spec.Kind == DecryptionKind.MlKem;
+
+        public byte[] Decrypt(ReadOnlySpan<byte> ciphertext, DecryptionSpec spec)
+        {
+            Live();
+            if (!Supports(spec))
+            {
+                throw new NotSupportedException($"A composite ML-KEM key cannot decrypt with {spec}.");
+            }
+
+            return Key.Decapsulate(ciphertext);
+        }
+    }
+
+    private sealed class OwnMlKemBackend : Backend<MlKemDecapsulationKey>, IDecryptionKey
+    {
+        public OwnMlKemBackend(MlKemDecapsulationKey key, bool owns)
+            : base(key, owns, MlPublic(MlKemName(key.Set), key.EncapsulationKey.ToArray()), KeyCapabilities.Decrypt)
+        {
+        }
+
+        private static string MlKemName(MlKemSet set) => set switch { MlKemSet.MlKem512 => "ML-KEM-512", MlKemSet.MlKem768 => "ML-KEM-768", _ => "ML-KEM-1024" };
+
+        public bool Supports(DecryptionSpec spec) => spec.Kind == DecryptionKind.MlKem;
+
+        public byte[] Decrypt(ReadOnlySpan<byte> ciphertext, DecryptionSpec spec)
+        {
+            Live();
+            if (!Supports(spec))
+            {
+                throw new NotSupportedException($"An ML-KEM key cannot decrypt with {spec}.");
+            }
+
+            // FIPS 203 §6.3: decapsulation never fails on a well-sized ciphertext (implicit rejection); a wrong size is the caller's error.
+            var secret = new byte[MlKemFips203.SharedSecretSize];
+            if (!Key.TryDecapsulate(ciphertext, secret))
+            {
+                CryptographicOperations.ZeroMemory(secret);
+                throw new CryptographicException("The ML-KEM ciphertext has the wrong length for this key.");
+            }
+
+            return secret;
+        }
     }
 
     private sealed class MlKemBackend : Backend<MLKem>, IDecryptionKey

@@ -5,7 +5,7 @@
 #
 # External generators (versions are written to VERSIONS.txt): OpenSSL (3.5 or later for ML-DSA, SLH-DSA and ML-KEM; set OPENSSL to pick one),
 # ssh-keygen, gpg. Whatever needs library code (signed PDFs, mail stores, archives, post-quantum OpenPGP and CMS, hash-based and composite certificates)
-# is written by tools/scan/GenCorpus, which this script runs last.
+# is written by tools/scan/GenCorpus, which this script runs last. GenCorpus also writes the composite ML-KEM, HSS/LMS and XMSS files and the ML-KEM CMS message with the library itself.
 #
 # Every key here is generated for the corpus, is never used for anything else, and is committed on purpose.
 set -euo pipefail
@@ -112,14 +112,7 @@ done
 # An ML-KEM recipient certificate (a KEM key cannot sign, so the ML-DSA-65 corpus certificate issues it) and a CMS message to it (KEMRecipientInfo).
 ossl pkey -in "$out/keys/mlkem768.key.pem" -pubout -out "$tmp/mlkem-recipient.pub"
 ossl x509 -new -force_pubkey "$tmp/mlkem-recipient.pub" -subj "/CN=mlkem768.example.test/O=Corpus" -CA "$out/x509/mldsa65.pem" -CAkey "$out/keys/mldsa65.key.pem" -days 3650 -out "$out/x509/mlkem768.pem"
-printf 'cms kem payload\n' > "$tmp/kem-msg.txt"
-# OpenSSL 3.5 cannot encrypt to an ML-KEM recipient (3.6 can): OPENSSL_KEM names a 3.6 or later binary for this one file.
-KEMSSL="${OPENSSL_KEM:-$OPENSSL}"
-if $KEMSSL cms -encrypt -binary -in "$tmp/kem-msg.txt" -aes-256-cbc -recip "$out/x509/mlkem768.pem" -outform DER -out "$out/cms/enveloped-mlkem768-aes256cbc.p7m" 2>/dev/null; then
-  echo "cms ML-KEM: $($KEMSSL version)" >> "$out/VERSIONS.txt"
-else
-  rm -f "$out/cms/enveloped-mlkem768-aes256cbc.p7m"
-fi
+# The CMS messages to ML-KEM recipients (KEMRecipientInfo) are written by tools/scan/GenCorpus with the library's own CMS.
 ossl genpkey -algorithm X25519 -out "$out/keys/x25519.key.pem"
 ossl genpkey -algorithm ED25519 -out "$out/keys/ed25519-plain.key.pem"
 ossl pkcs8 -topk8 -in "$out/keys/rsa2048-sha256.key.pem" -v2 aes-256-cbc -v2prf hmacWithSHA256 -passout pass:$pw -out "$out/keys/rsa2048.enc-pbes2-aes256.pem"

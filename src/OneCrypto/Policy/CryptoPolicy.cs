@@ -54,6 +54,12 @@ public readonly record struct PolicyDecision(PolicyVerdict Verdict, CryptoUse Us
     /// <summary>True unless the verdict is <see cref="PolicyVerdict.Rejected"/>.</summary>
     public bool IsAllowed => Verdict != PolicyVerdict.Rejected;
 
+    /// <summary>
+    /// An informational note that leaves the verdict unchanged (for example that a key is quantum-vulnerable). Empty when there is none. It never makes
+    /// <see cref="IsAllowed"/> false and never turns a report into a warning; <see cref="PolicyReport.Advisories"/> collects them.
+    /// </summary>
+    public string Advisory { get; init; } = string.Empty;
+
     internal static PolicyDecision Ok(CryptoUse use, string algorithm) => new(PolicyVerdict.Accepted, use, algorithm, string.Empty, string.Empty, string.Empty);
 }
 
@@ -87,6 +93,10 @@ public sealed class PolicyReport
     public bool IsAllowed => Verdict != PolicyVerdict.Rejected;
 
     /// <summary>The decisions that are not plain acceptance.</summary>
+    /// <summary>Decisions that carry an informational <see cref="PolicyDecision.Advisory"/>, whatever their verdict.</summary>
+    public IEnumerable<PolicyDecision> Advisories => Decisions.Where(d => d.Advisory.Length > 0);
+
+    /// <summary>The decisions that are not plainly accepted.</summary>
     public IEnumerable<PolicyDecision> Findings => Decisions.Where(d => d.Verdict != PolicyVerdict.Accepted);
 }
 
