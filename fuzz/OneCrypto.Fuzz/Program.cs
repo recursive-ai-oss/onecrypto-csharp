@@ -38,6 +38,10 @@ internal static class Program
         ["load"] = LoadTarget.Run,
         ["phc"] = PhcTarget.Run,
         ["sigstate"] = StateFileTarget.Run,
+        ["agefile"] = FilesTargets.RunAge,
+        ["minisign"] = FilesTargets.RunMinisign,
+        ["sshsig"] = FilesTargets.RunSsh,
+        ["sigstore"] = FilesTargets.RunSigstore,
         ["scan"] = ScanTarget.Run,
         ["fixfrom"] = FixFromTarget.Run,
         ["hashsig"] = HashSigTarget.Run,
@@ -56,6 +60,7 @@ internal static class Program
         ["pkcs11attrs"] = Pkcs11AttributeTarget.Run,
         ["agents"] = AgentsTarget.Run,
         ["csc"] = CscTarget.Run,
+        ["enroll"] = EnrollmentTarget.Run,
     };
 
     private static IEnumerable<byte[]> SeedsFor(string target) => target switch
@@ -77,6 +82,10 @@ internal static class Program
         "load" => LoadTarget.Seeds(),
         "phc" => PhcTarget.Seeds(),
         "sigstate" => StateFileTarget.Seeds(),
+        "agefile" => FilesTargets.AgeSeeds(),
+        "minisign" => FilesTargets.MinisignSeeds(),
+        "sshsig" => FilesTargets.SshSeeds(),
+        "sigstore" => FilesTargets.SigstoreSeeds(),
         "scan" => ScanTarget.Seeds(),
         "fixfrom" => FixFromTarget.Seeds(),
         "hashsig" => HashSigTarget.Seeds(),
@@ -95,6 +104,7 @@ internal static class Program
         "pkcs11attrs" => Pkcs11AttributeTarget.Seeds(),
         "agents" => AgentsTarget.Seeds(),
         "csc" => CscTarget.Seeds(),
+        "enroll" => EnrollmentTarget.Seeds(),
         _ => [],
     };
 

@@ -10,6 +10,10 @@
     <PackageVersion Include="RecursiveAI.OneMail" Version="1.0.1" />
   </ItemGroup>
   <ItemGroup>
+    <!-- The Azure Key Vault adapter builds on this one SDK (its Azure.Core comes with it). -->
+    <PackageVersion Include="Azure.Security.KeyVault.Keys" Version="4.10.2" />
+  </ItemGroup>
+  <ItemGroup>
     <!-- Test, benchmark and fuzz projects only. The shipped packages reference nothing outside the shared framework. -->
     <PackageVersion Include="xunit.v3" Version="4.0.2" />
     <PackageVersion Include="BenchmarkDotNet" Version="0.15.8" />
@@ -19,6 +23,8 @@
     <PackageVersion Include="Konscious.Security.Cryptography.Argon2" Version="1.3.1" />
     <PackageVersion Include="Isopoh.Cryptography.Argon2" Version="2.0.0" />
     <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="10.0.14" />
+    <!-- Live tests and the second-process signer authenticate with a client secret through this; the package itself never references it. -->
+    <PackageVersion Include="Azure.Identity" Version="1.21.0" />
     <PackageVersion Include="NSec.Cryptography" Version="26.4.0" />
   </ItemGroup>
 </Project>

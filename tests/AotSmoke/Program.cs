@@ -480,6 +480,12 @@ if (!await OneCrypto.Smoke.OnlineSmoke.Run())
     return 1;
 }
 
+if (!await OneCrypto.Smoke.EnrollmentSmoke.Run())
+{
+    Console.Error.WriteLine("enrolment (ACME account, SCEP answer) gave a wrong result");
+    return 1;
+}
+
 if (!await OneCrypto.Smoke.DiscoverySmoke.Run())
 {
     Console.Error.WriteLine("key discovery or Autocrypt gave a wrong result");
@@ -549,6 +555,12 @@ if (!OneCrypto.Smoke.FixSmoke.Run())
 if (!await OneCrypto.Smoke.HappyPathSmoke.Run())
 {
     Console.Error.WriteLine("the happy-path entry points failed");
+    return 1;
+}
+
+if (!OneCrypto.Smoke.FilesSmoke.Run())
+{
+    Console.Error.WriteLine("the file formats (minisign, SSHSIG, age, Sigstore) failed");
     return 1;
 }
 

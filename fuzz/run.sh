@@ -4,7 +4,7 @@
 #   fuzz/run.sh <target> <seconds> [corpus dir] [extra libFuzzer flags...]
 #   fuzz/run.sh replay <target> <file>...      # run saved inputs once, without libFuzzer (reproduce a finding)
 #
-# Targets: cms, cmsenv, asn1, pem, x509, ocsp, verify, keys, pkcs8, pkcs12, ssh, validate, load, tsa, ocspresp, online, pades, placeholder, phc, sigstate, hashsig, pq, pgppacket, pgpmessage, gnupghome, bzip2, pgpkey, trust, autocrypt, hkpindex, csc, agents, pkcs11attrs, scan, fixfrom (see fuzz/README.md)
+# Targets: cms, cmsenv, asn1, pem, x509, ocsp, verify, keys, pkcs8, pkcs12, ssh, validate, load, tsa, ocspresp, online, pades, placeholder, phc, sigstate, hashsig, pq, pgppacket, pgpmessage, gnupghome, bzip2, pgpkey, trust, autocrypt, hkpindex, csc, enroll, agents, pkcs11attrs, scan, fixfrom, agefile, minisign, sshsig, sigstore (see fuzz/README.md)
 #
 # Environment (nothing is baked into the script):
 #   ONECRYPTO_FUZZ_WORK    required: where builds, corpora and findings go. Keep it outside the checkout.
@@ -50,6 +50,9 @@ case "$target" in
   load) maxlen=65536 ;;
   phc) maxlen=512 ;;
   sigstate) maxlen=128 ;;
+  agefile) maxlen=16384 ;;
+  minisign|sshsig) maxlen=4096 ;;
+  sigstore) maxlen=32768 ;;
   scan) maxlen=65536 ;;
   fixfrom) maxlen=16384 ;;
   hashsig) maxlen=8192 ;;
@@ -69,12 +72,13 @@ case "$target" in
   hkpindex) maxlen=65536 ;;
   agents) maxlen=16384 ;;
   csc) maxlen=16384 ;;
+  enroll) maxlen=16384 ;;
   *) echo "unknown target '$target'" >&2; exit 2 ;;
 esac
 
 proj=OneCrypto.Fuzz
 # Only the library assembly is instrumented; the harness itself needs no coverage.
-libs=(RecursiveAI.OneCrypto.dll OnePdf.dll RecursiveAI.OneCrypto.Pdf.dll RecursiveAI.OneCrypto.Online.dll RecursiveAI.OneCrypto.OpenPgp.dll RecursiveAI.OneCrypto.Keys.dll)
+libs=(RecursiveAI.OneCrypto.dll OnePdf.dll RecursiveAI.OneCrypto.Pdf.dll RecursiveAI.OneCrypto.Online.dll RecursiveAI.OneCrypto.OpenPgp.dll RecursiveAI.OneCrypto.Keys.dll RecursiveAI.OneCrypto.Files.dll)
 
 bin="$work/bin"
 rm -rf "$bin"

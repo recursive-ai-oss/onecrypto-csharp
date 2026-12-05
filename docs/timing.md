@@ -551,3 +551,21 @@ Targets run by `tools/timing-pq.sh <group> <outdir>` with full-opt JIT (`DOTNET_
 | SLH-DSA-SHA2-192f sign-sk-seed-control (job log) | 4,000 | 1.83 | not run |  |
 | SLH-DSA-SHA2-192f sign-sk-seed-matched (job log) | 4,000 | 1.87 | not run |  |
 
+## Age recipients (indicative)
+
+Targets in `tests/Timing/AgeTargets.cs`:
+
+- `age X25519 identity/unwrap-fixed-vs-random-secret`: the identity secret is the only difference between the classes; the stanza is addressed to a third key, so the unwrap fails the same way in both.
+- `X-Wing (age mlkem768x25519)/decapsulate-valid-vs-near-miss-ct`: one fixed, already expanded key; a valid encapsulated key against one with a flipped bit in the ML-KEM part, so the implicit-rejection selection, the X25519 step and the combiner are what is measured.
+
+A fixed against a random identity secret for the hybrid recipient was measured first and flagged (max |t| 122 at N=100,000, mean 178.5 against 182.2 microseconds). It is not a leak claim either way: the identity secret is a seed that determines the ML-KEM public seed rho, the matrix sampling that follows depends on rho (public), and a repeated seed repeats that sampling's branch pattern, the same effect recorded for ML-KEM and ML-DSA above. The target was replaced by the pair above, which holds rho fixed; the X25519 part is covered by the X25519 target and ML-KEM by its own targets. A first pair target that went through the whole stanza unwrap flagged too (|t| 53, 1% mean difference) because a valid stanza returns the file key and a near-miss fails the AEAD, an outcome that age reveals anyway; it was dropped for that reason.
+
+Results (heavy lease on a shared Linux x64 host, AMD Ryzen 9 7950X3D, 4 cores, load average 26 to 36 during the runs, .NET 10.0.403, `DOTNET_TieredCompilation=0 DOTNET_TieredPGO=0`, threshold |t| > 4.5; indicative, not an exclusive machine):
+
+| target | N per class | max abs t | mean fixed / random | result |
+|---|---|---|---|---|
+| age X25519 identity, fixed vs random secret | 100,000 | 1.85 | 71.5 / 72.7 us | pass |
+| X-Wing decapsulate, valid vs near-miss | 100,000 | 1.75 | 97.8 / 97.6 us | pass |
+| self-check (leaky compare / `FixedTimeEquals`) | 100,000 | 986.5 / 2.08 | flagged / clean | harness sees a leak |
+
+Not measured: arm64, a publishable exclusive run, and the JIT disassembly of the unwrap glue (the secret-dependent work is in the core X25519 and ML-KEM methods whose compiled form is recorded above).

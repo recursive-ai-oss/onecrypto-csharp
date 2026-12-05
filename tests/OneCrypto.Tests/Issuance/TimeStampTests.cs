@@ -94,6 +94,19 @@ public class TimeStampTests
         }
     }
 
+    [Theory]
+    [InlineData("00")]
+    [InlineData("DEADBEEF")] // negative as an INTEGER; seen from a real authority
+    [InlineData("7F")]
+    public void AnyNonEmptyIntegerIsAcceptedAsTheSerialNumberWhenReading(string hex)
+    {
+        // RFC 3161 §2.4.2: the serial number is an INTEGER unique per authority; it need not be positive.
+        byte[] tst = DerWriter.Sequence(DerWriter.SignedInteger(1), DerWriter.Oid("1.2.3.4"),
+            DerWriter.Sequence(DerWriter.Sequence(DerWriter.Oid(KnownOids.Sha256)), DerWriter.OctetString(new byte[32])),
+            DerWriter.Tlv(0x02, Convert.FromHexString(hex)), DerWriter.Tlv(0x18, System.Text.Encoding.ASCII.GetBytes("20260101000000Z")));
+        Assert.Equal(hex, Convert.ToHexString(TstInfo.Parse(tst).SerialNumber.Span));
+    }
+
     [Fact]
     public void SerialsAreTakenFromTheSourceAndNeverReused()
     {

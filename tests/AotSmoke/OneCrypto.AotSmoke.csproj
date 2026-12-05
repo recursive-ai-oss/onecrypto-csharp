@@ -31,6 +31,7 @@
     <!-- The PDF smoke signs with the PKI of the bridge's tests. -->
     <Compile Include="../OneCrypto.Pdf.Tests/PadesKit.cs" Link="Support/PadesKit.cs" />
     <Compile Include="../Common/OnlineSmoke.cs" Link="OnlineSmoke.cs" />
+    <Compile Include="../Common/EnrollmentSmoke.cs" Link="EnrollmentSmoke.cs" />
     <Compile Include="../Common/OpenPgpSmoke.cs" Link="OpenPgpSmoke.cs" />
     <Compile Include="../Common/DiscoverySmoke.cs" Link="DiscoverySmoke.cs" />
     <Compile Include="../Common/GnuPGSmoke.cs" Link="GnuPGSmoke.cs" />
@@ -40,6 +41,7 @@
     <Compile Include="../Common/ScanSmoke.cs" Link="ScanSmoke.cs" />
     <Compile Include="../Common/FixSmoke.cs" Link="FixSmoke.cs" />
     <Compile Include="../Common/HappyPathSmoke.cs" Link="HappyPathSmoke.cs" />
+    <Compile Include="../Common/FilesSmoke.cs" Link="FilesSmoke.cs" />
   </ItemGroup>
 
   <ItemGroup>
@@ -48,6 +50,7 @@
     <ProjectReference Include="../../src/OneCrypto.Online/OneCrypto.Online.csproj" />
     <ProjectReference Include="../../src/OneCrypto.OpenPgp/OneCrypto.OpenPgp.csproj" />
     <ProjectReference Include="../../src/OneCrypto.Keys/OneCrypto.Keys.csproj" />
+    <ProjectReference Include="../../src/OneCrypto.Files/OneCrypto.Files.csproj" />
   </ItemGroup>
 
 </Project>

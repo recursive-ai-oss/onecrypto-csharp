@@ -20,14 +20,18 @@
     <Project Path="tests/OneCrypto.Scan.Tests/OneCrypto.Scan.Tests.csproj" />
     <Project Path="tests/OneCrypto.Fix.Tests/OneCrypto.Fix.Tests.csproj" />
     <Project Path="tests/OneCrypto.HappyPath.Tests/OneCrypto.HappyPath.Tests.csproj" />
+    <Project Path="tests/OneCrypto.Files.Tests/OneCrypto.Files.Tests.csproj" />
     <Project Path="tests/AgentSigner/OneCrypto.AgentSigner.csproj" />
     <Project Path="tests/OneCrypto.OpenPgp.Tests/OneCrypto.OpenPgp.Tests.csproj" />
     <Project Path="tests/Interop/OneCrypto.Interop.csproj" />
     <Project Path="tests/TwoPhaseSigner/OneCrypto.TwoPhaseSigner.csproj" />
     <Project Path="tests/CscSigner/OneCrypto.CscSigner.csproj" />
+    <Project Path="tests/AzureKeyVaultSigner/OneCrypto.AzureKeyVaultSigner.csproj" />
+    <Project Path="tests/OneCrypto.AzureKeyVault.Tests/OneCrypto.AzureKeyVault.Tests.csproj" />
     <Project Path="tests/OpenPgpTwoPhase/OneCrypto.OpenPgpTwoPhase.csproj" />
     <Project Path="tests/Pkcs11TwoPhase/OneCrypto.Pkcs11TwoPhase.csproj" />
     <Project Path="tests/AotSmoke/OneCrypto.AotSmoke.csproj" />
+    <Project Path="tests/AzureAotSmoke/OneCrypto.AzureAotSmoke.csproj" />
     <Project Path="tests/Timing/OneCrypto.Timing.csproj" />
   </Folder>
   <Folder Name="/bench/">

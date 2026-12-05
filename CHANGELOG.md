@@ -4,6 +4,22 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- Enrollment clients in `RecursiveAI.OneCrypto.Online.Enrollment`: ACME (RFC 8555 with account keys, key rollover, external account binding, `http-01`, `dns-01` and `tls-alpn-01` material, alternate chains, revocation, renewal information), EST (RFC 7030 including server-side key generation), SCEP (RFC 8894) and CMP (RFC 4210, 9480, 9483 with PBM, PBMAC1 and signature protection). `Acme.GetCertificateAsync`, `RenewAsync` and `RevokeAsync` do the common case in one call; with a `CryptoPolicy` the post-quantum certificate key is asked for first and the call falls back to ECDSA P-256, with the reason, when the CA refuses it. `HttpTransportOptions` gains `ServerCertificateValidation` and `ClientCertificates`, `ReplayOptions.Sequential` and `RecordingTransport(keepRepeats)` replay polling sessions. `onecrypto fix reissue --acme` orders the replacement certificate from an ACME CA.
+- `RecursiveAI.OneCrypto.AzureKeyVault`: RSA and EC keys held in Azure Key Vault or Managed HSM behind the signing and decryption interfaces (`AzureKeyVaultKeys.OpenAsync`, `AzureKeyVaultRsaKey`, `AzureKeyVaultEcKey`). RSA PKCS #1 v1.5 and PSS, ECDSA on P-256, P-384, P-521 and secp256k1 (a digest of another hash is fitted to the curve as ECDSA does), RSAES-OAEP (SHA-1, SHA-256) and PKCS #1 v1.5 decryption, every signature checked against the key's public key before it is returned, service failures as `AzureKeyVaultException` with an outcome, and the second phase of a two-phase signature. It references the core package and `Azure.Security.KeyVault.Keys`; the caller supplies the `TokenCredential`. Key Vault has no key agreement and no post-quantum key types. See `docs/keys-azure.md`.
+- `PgpExternalKeys.CreateCertificate`: an OpenPGP certificate (version 4, RSA or NIST-curve ECDSA) around a key whose private half is held elsewhere (a vault, a token, an agent), self-signed through its signing interface.
+- `RecursiveAI.OneCrypto.Files`, new package: age v1 (X25519, scrypt, `ssh-ed25519`, `ssh-rsa` encrypt-only, and the post-quantum hybrid recipient `mlkem768x25519` on the library's ML-KEM-768; armor; constant-memory streaming; header and payload authentication fail closed), minisign and signify (keys, signing with protected keys, prehashed signatures, trusted comments), SSH signatures (`SshSigner`, `SshSigVerifier`, `SshAllowedSigners`; Ed25519, ECDSA, RSA) and offline Sigstore bundle verification (bundle v0.1 to v0.3, Fulcio identity, SCT, Rekor v1 and v2 inclusion proofs and checkpoints, RFC 3161 time-stamps, DSSE) with a rule-by-rule report. One-call entry points `Age`, `Minisign`, `Ssh` and `Sigstore`; `Age.GenerateIdentity()` is post-quantum hybrid by default. See `docs/files.md`.
+
+### Changed
+
+- Sigstore verification of a DSSE bundle now requires the envelope to cover the artifact (an in-toto subject digest, or the payload itself for other payload types); before, any artifact verified against a valid envelope by the right signer. A signify or minisign secret key file with a key-derivation cost no implementation can run is a typed limit error instead of an arithmetic exception. `AgeScryptIdentity` takes a maximum work factor of 1 to 30 only. ACME refuses an authorization for an identifier that was not requested, before anything is presented to the caller's responder, and a malformed `Location` header is a typed error. `EstClient` requires an `https` base URL unless `EstOptions.AllowInsecureHttp` is set. A CMP response signer certificate issued by a pinned CA has to be inside its validity period. SCEP refuses a success answer with no certificate for the requested key.
+- Reading a time-stamp token accepts any non-empty INTEGER as the TSTInfo serial number (RFC 3161 section 2.4.2 asks for a unique INTEGER, not a positive one); real authorities issue zero and negative values. The authority handler still issues positive numbers.
+
+### Known limitations
+
+- age cannot decrypt to an `ssh-rsa` identity: the platform's RSA has no OAEP label and the library does no RSA private-key operation in managed code. There is no TUF client in the Sigstore verifier; the caller supplies the trusted root.
+
 ## [0.5.0-preview.1] - 2026-12-04
 
 ### Added
