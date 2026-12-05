@@ -475,7 +475,8 @@ Targets run by `tools/timing-pq.sh <group> <outdir>` with full-opt JIT (`DOTNET_
 
 - **x64:** AMD Ryzen 9 7950X3D, .NET 10.0.403, CPU busy during each run 5.3% to 5.5% on average, worst 5-second sample 6.3%. Groups: ML-KEM (incl. implicit rejection, the key interface, composite ML-KEM-768 + X25519, the RFC 9980 combiner and unwrap) 300,000 calls; ML-DSA 100,000; ML-DSA-65 two-phase SignMu 30,000; LM-OTS, WOTS+ and LMS 6,000; Keccak 60,000.
 - **arm64:** Apple M2, .NET 10.0.403, 91.9% to 93.5% idle before each run, whole machine. The call counts are lower than on x64 so that each group fits 20 minutes: ML-KEM 250,000 calls; ML-DSA 40,000; two-phase 30,000; hashsig 6,000; Keccak 60,000; SLH-DSA-SHAKE-128f 1,500 signatures per target.
-- **Not yet run:** SLH-DSA on x64 (all three groups) and the SLH-DSA SHA2 sets on arm64. The earlier indicative SLH-DSA figures above stand as indicative only.
+- **SLH-DSA on x64** (4,000 signatures per target; exclusive bench leases, CPU busy mean 4.7% to 5.4%, worst 5 s sample 12.3%): SHAKE-128f in full; SHA2-128f `sign-sk-prf` and `keygen-sk-seed` (the earlier SHA2-128f group, three of five targets, is not used); SHA2-192f `sign-sk-seed`, `-control` and `-matched` only, from the job log, because the lease's hard stop killed the group before `sign-sk-prf` and `keygen-sk-seed` ran and before the load verdict file was written (load log mean about 5%). **Not run:** SLH-DSA-SHA2-192f `sign-sk-prf` and `keygen-sk-seed`, SLH-DSA-SHA2-128f `sign-sk-seed`, `-control` and `-matched` on x64, and the SHA2 sets on arm64. Nothing is claimed for them. The earlier indicative SLH-DSA figures above stand as indicative only.
+- **The SHAKE-128f `sign-sk-seed-pair` flag (9.62 on x64) was public work, not a secret.** The pair target gave each class its own fixed SK.seed, and the seed changes the roots the upper hypertree layers sign; a layer's WOTS+ chain steps are the digit sum of its signed value, which the signature reveals. `sign-sk-seed-matched` uses two SK.seeds picked offline so the total chain steps over all layers are equal (the FORS work is the same by construction): SHAKE-128f max abs t 0.90 (means 25.528 ms and 25.534 ms). The pair target stays informational under the name `sign-sk-seed-pair-public-variation`.
 
 | Target | x64 N | x64 max abs t | arm64 N | arm64 max abs t |
 |---|---|---|---|---|
@@ -538,9 +539,15 @@ Targets run by `tools/timing-pq.sh <group> <outdir>` with full-opt JIT (`DOTNET_
 | OpenPgpKemCombiner mlkem768-x25519-combine-unwrap | 300,000 | 1.74 | 250,000 | 2.06 |
 | OpenPgpKemCombiner mlkem768-x25519-combine-unwrap-control | 300,000 | 2.90 | 250,000 | 1.32 |
 | ML-DSA-65 two-phase sign-mu-fixed-vs-random-mu | 30,000 | 1.98 | 30,000 | 1.51 |
-| SLH-DSA-SHAKE-128f sign-sk-seed | not run |  | 1,500 | 1.82 |
-| SLH-DSA-SHAKE-128f sign-sk-seed-control | not run |  | 1,500 | 1.80 |
-| SLH-DSA-SHAKE-128f sign-sk-seed-pair (informational, public variation) | not run |  | 1,500 | 3.73 |
-| SLH-DSA-SHAKE-128f sign-sk-prf | not run |  | 1,500 | 1.00 |
-| SLH-DSA-SHAKE-128f keygen-sk-seed | not run |  | 1,500 | 2.17 |
+| SLH-DSA-SHAKE-128f sign-sk-seed | 4,000 | 2.88 | 1,500 | 1.82 |
+| SLH-DSA-SHAKE-128f sign-sk-seed-control | 4,000 | 1.87 | 1,500 | 1.80 |
+| SLH-DSA-SHAKE-128f sign-sk-seed-pair (informational, public variation) | 4,000 | 9.62 | 1,500 | 3.73 |
+| SLH-DSA-SHAKE-128f sign-sk-prf | 4,000 | 3.24 | 1,500 | 1.00 |
+| SLH-DSA-SHAKE-128f keygen-sk-seed | 4,000 | 2.20 | 1,500 | 2.17 |
+| SLH-DSA-SHAKE-128f sign-sk-seed-matched | 4,000 | 0.90 | not run |  |
+| SLH-DSA-SHA2-128f sign-sk-prf | 4,000 | 1.82 | not run |  |
+| SLH-DSA-SHA2-128f keygen-sk-seed | 4,000 | 1.56 | not run |  |
+| SLH-DSA-SHA2-192f sign-sk-seed (job log; no load verdict file) | 4,000 | 0.93 | not run |  |
+| SLH-DSA-SHA2-192f sign-sk-seed-control (job log) | 4,000 | 1.83 | not run |  |
+| SLH-DSA-SHA2-192f sign-sk-seed-matched (job log) | 4,000 | 1.87 | not run |  |
 
