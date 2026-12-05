@@ -1,5 +1,6 @@
 using System.Linq;
 using RecursiveAI.OneCrypto.Policy;
+using RecursiveAI.OneCrypto.Asn1;
 using RecursiveAI.OneCrypto.Wire.Cms;
 using RecursiveAI.OneCrypto.X509;
 
@@ -16,7 +17,7 @@ public static partial class CmsFix
     /// post-quantum, otherwise the message would be no safer than it was.</para>
     /// <para>Fail closed: if opening the original fails (wrong key, damaged ciphertext, a failed authentication tag or padding check) the method throws and <paramref name="output"/> holds an
     /// incomplete message that the caller must discard. An authenticated original (AuthEnvelopedData) releases no plaintext before its tag has verified. A CBC original cannot be
-    /// checked before its last block (RFC 5652 §6.3), which is why the output must be discarded on any exception. The inner content type is written as <c>id-data</c>.</para>
+    /// checked before its last block (RFC 5652 §6.3), which is why the output must be discarded on any exception. The inner content type is carried over, so a signed-then-enveloped message is still signed inside.</para>
     /// </remarks>
     /// <param name="message">The original message; must be seekable (its first bytes are looked at to see which kind it is).</param>
     /// <param name="output">Where the new message goes; it stays open.</param>
@@ -69,7 +70,8 @@ public static partial class CmsFix
         };
         bool writeAuth = authenticated || options.ForceAuthenticated;
         CmsDecryptOptions dec = options.Decrypt ?? new CmsDecryptOptions { Policy = options.Policy, ReferenceTime = options.ReferenceTime };
-        var enc = new CmsEncryptOptions { Policy = options.Policy };
+        string innerType = InnerContentType(message, options.Decrypt?.Limits ?? CmsLimits.Default);
+        var enc = new CmsEncryptOptions { Policy = options.Policy, ContentType = innerType };
 
         using var pipe = new BoundedPipe(1 << 20);
         Exception? failure = null;
@@ -149,6 +151,41 @@ public static partial class CmsFix
         if (f.Length > 0 && Sniff(f) == Kind.Unknown && f.ReadByte() == 0x30)
         {
             throw new FixException(FixFailure.UnsupportedInput, "The input is not a CMS EnvelopedData or AuthEnvelopedData message.");
+        }
+    }
+
+    // RFC 5652 §6.1: EnvelopedData ::= SEQUENCE { version, originatorInfo [0] OPTIONAL, recipientInfos SET, encryptedContentInfo SEQUENCE { contentType OID, ... } };
+    // RFC 5083 §2.1 has the same layout for AuthEnvelopedData. The type of the encapsulated content is read from the header and the stream is put back.
+    private static string InnerContentType(Stream s, CmsLimits limits)
+    {
+        long start = s.Position;
+        try
+        {
+            var r = new Asn1StreamReader(s, Asn1Rules.Ber, limits.Asn1);
+            int budget = CmsStream.SmallElementBudget;
+            CmsStream.Expect(r, Asn1TokenKind.StartConstructed, Asn1Tag.Sequence, "ContentInfo");
+            CmsStream.Raw(r, r.ReadToken(), ref budget);
+            CmsStream.Expect(r, Asn1TokenKind.StartConstructed, Asn1Tag.Context(0, true), "ContentInfo");
+            CmsStream.Expect(r, Asn1TokenKind.StartConstructed, Asn1Tag.Sequence, "EnvelopedData");
+            CmsStream.Raw(r, r.ReadToken(), ref budget);
+            Asn1Token t = r.ReadToken();
+            if (t.Kind == Asn1TokenKind.StartConstructed && t.Tag == Asn1Tag.Context(0, true))
+            {
+                CmsStream.Raw(r, t, ref budget);
+                t = r.ReadToken();
+            }
+
+            CmsStream.Raw(r, t, ref budget);
+            CmsStream.Expect(r, Asn1TokenKind.StartConstructed, Asn1Tag.Sequence, "EncryptedContentInfo");
+            return CmsStream.Oid(CmsStream.Raw(r, r.ReadToken(), ref budget));
+        }
+        catch (Exception e) when (e is Asn1ParseException or CmsParseException or X509ParseException)
+        {
+            throw new FixException(FixFailure.UnsupportedInput, "The message header could not be read: " + e.Message, e);
+        }
+        finally
+        {
+            s.Position = start;
         }
     }
 

@@ -181,6 +181,9 @@ public sealed class PgpWriteOptions
     /// <summary>The signing time and the time recipients' keys are judged at. Required; there is no default clock.</summary>
     public required DateTimeOffset Now { get; init; }
 
+    /// <summary>For the fix commands: the data is a finished packet stream (an inner message with its own signatures and compression); it is encrypted as it is.</summary>
+    internal bool InnerIsPacketStream { get; init; }
+
     /// <summary>Keys that sign the message (inline, one-pass) or the data (detached and cleartext).</summary>
     public IReadOnlyList<PgpSecretKey> Signers { get; init; } = [];
 
@@ -656,6 +659,12 @@ public static partial class PgpMessageWriter
     /// <summary>The inner message: optional compression, optional one-pass signatures around a streamed literal packet.</summary>
     private static void WriteInner(Stream plaintext, Stream sink, PgpWriteOptions o, CryptoPolicy policy)
     {
+        if (o.InnerIsPacketStream)
+        {
+            plaintext.CopyTo(sink);
+            return;
+        }
+
         if (o.Compression != CompressionAlgorithm.Uncompressed)
         {
             // RFC 9580 §5.6: the compressed packet holds the whole inner message, signatures included. BZip2 has no platform support here.

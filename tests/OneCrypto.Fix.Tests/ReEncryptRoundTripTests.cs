@@ -5,6 +5,7 @@ using RecursiveAI.OneCrypto.Issuance;
 using RecursiveAI.OneCrypto.Keys;
 using RecursiveAI.OneCrypto.Pkcs;
 using RecursiveAI.OneCrypto.Scanning;
+using RecursiveAI.OneCrypto.Wire.Cms;
 using RecursiveAI.OneCrypto.X509;
 
 namespace RecursiveAI.OneCrypto.Fix.Tests;
@@ -21,7 +22,7 @@ public sealed class ReEncryptRoundTripTests
         return data;
     }
 
-    private static (string Message, byte[] Plain) Prepare(Workdir w, bool authenticated, bool pem, int length)
+    private static (string Message, byte[] Plain) Prepare(Workdir w, bool authenticated, bool pem, int length, string? innerType = null)
     {
         using var caKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         CertificateAuthority ca = CertificateAuthority.CreateRoot(DistinguishedName.Parse("CN=Fix Test Root,O=Test"), X509Signer.FromECDsa(caKey), Workdir.Now.AddDays(-30), TimeSpan.FromDays(3650));
@@ -32,7 +33,8 @@ public sealed class ReEncryptRoundTripTests
         File.WriteAllText(w.File("old.pem"), old.ToPem());
         File.WriteAllText(w.File("old.key.pem"), PrivateKeyInfo.FromAsymmetricAlgorithm(rsa).ToPem());
         byte[] plain = Content(length);
-        byte[] der = authenticated ? AuthEnvelopedData.Create(plain, [CmsRecipient.KeyTransport(old)]).Encoded.ToArray() : EnvelopedData.Create(plain, [CmsRecipient.KeyTransport(old)]).Encoded.ToArray();
+        var options = new CmsEncryptOptions { ContentType = innerType ?? CmsOids.Data };
+        byte[] der = authenticated ? AuthEnvelopedData.Create(plain, [CmsRecipient.KeyTransport(old)], options).Encoded.ToArray() : EnvelopedData.Create(plain, [CmsRecipient.KeyTransport(old)], options).Encoded.ToArray();
         string message = w.File(pem ? "m.pem" : "m.p7m");
         if (pem)
         {
@@ -80,6 +82,23 @@ public sealed class ReEncryptRoundTripTests
 
         byte[] back = authenticated ? AuthEnvelopedData.Parse(der).Decrypt(dk) : EnvelopedData.Parse(der).Decrypt(dk);
         Assert.Equal(plain, back);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TheInnerContentTypeIsCarriedOver(bool authenticated)
+    {
+        using var w = new Workdir();
+        (string message, byte[] plain) = Prepare(w, authenticated, pem: false, 5000, innerType: CmsOids.SignedData);
+        Assert.True(Fixing.Fix.Run(new FixRequest { Verb = FixVerb.Reissue, Path = w.File("old.pem"), Target = FixTarget.MlKem768, Now = Workdir.Now, Apply = true, CaCertificate = w.File("ca.pem"), CaKey = w.File("ca.key.pem") }).Ran);
+        FixOutcome o = Fixing.Fix.Run(new FixRequest { Verb = FixVerb.ReEncrypt, Path = message, Now = Workdir.Now, Apply = true, DecryptionKey = w.File("old.key.pem"), DecryptionCertificate = w.File("old.pem"), Recipients = [w.File("old.pq.pem")] });
+        Assert.True(o.Ran, o.Refusal);
+        byte[] der = File.ReadAllBytes(Assert.Single(o.WrittenPaths));
+        Assert.Equal(CmsOids.SignedData, authenticated ? AuthEnvelopedData.Parse(der).EncryptedContentType : EnvelopedData.Parse(der).EncryptedContentType);
+        using LoadedItems key = Crypto.Load(File.ReadAllBytes(w.File("old.pq.key.pem")));
+        CmsDecryptionKey dk = CmsDecryptionKey.FromKey(key.PrivateKeys[0].Decryption!, Certificate.FromPem(File.ReadAllText(w.File("old.pq.pem"))));
+        Assert.Equal(plain, authenticated ? AuthEnvelopedData.Parse(der).Decrypt(dk) : EnvelopedData.Parse(der).Decrypt(dk));
     }
 
     [Fact]

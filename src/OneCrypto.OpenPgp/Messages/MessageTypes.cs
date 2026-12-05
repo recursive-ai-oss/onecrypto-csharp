@@ -148,6 +148,9 @@ public sealed class PgpReadOptions
     /// <summary>Certificates whose keys may have made the signatures. Secret certificates work too.</summary>
     public IReadOnlyList<PgpCertificate> Certificates { get; init; } = [];
 
+    /// <summary>For the fix commands: remove only the outermost encryption layer and write the packets inside it unchanged, without looking at them.</summary>
+    internal bool RawInnerPackets { get; init; }
+
     /// <summary>Certificates with secret keys used to open public-key encrypted data.</summary>
     public IReadOnlyList<PgpCertificate> SecretKeys { get; init; } = [];
 

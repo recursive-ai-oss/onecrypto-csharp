@@ -90,8 +90,8 @@ public sealed class PgpFixHandler : IFixHandler
         {
             using var pipe = new BoundedPipe(1 << 20);
             Exception? failure = null;
-            var readOptions = new PgpReadOptions { Now = r.Now, SecretKeys = secrets, KeyPasswords = passwords, Policy = policy };
-            var writeOptions = new PgpWriteOptions { Now = r.Now, Recipients = recipients, Armor = armor, Policy = policy };
+            var readOptions = new PgpReadOptions { Now = r.Now, SecretKeys = secrets, KeyPasswords = passwords, Policy = policy, RawInnerPackets = true };
+            var writeOptions = new PgpWriteOptions { Now = r.Now, Recipients = recipients, Armor = armor, Policy = policy, InnerIsPacketStream = true };
             using FileStream input = File.OpenRead(r.Path);
             var producer = new Thread(() =>
             {
@@ -151,11 +151,8 @@ public sealed class PgpFixHandler : IFixHandler
         var res = new FixResult("re-encrypt");
         res.Add(FixAction.Written, "message", $"The content is encrypted again to {recipients.Count} recipient certificate(s) as {wrote!.Format}.");
         res.Add(FixAction.Kept, "old-message", "The original message is unchanged.");
-        if (read!.Signatures.Count > 0)
-        {
-            res.Add(FixAction.Skipped, "signatures", $"The message carried {read.Signatures.Count} signature(s); they are not carried into the new message, which is not signed. Run 're-sign' on the content to sign it with a new key.");
-        }
-
+        // The packets inside the encryption layer are carried over as they were: signed-and-encrypted messages stay signed, and the signatures still verify against the same keys.
+        res.Add(FixAction.Kept, "inner-message", "Everything inside the encryption layer (one-pass signatures, literal data, signatures, compression) is carried over unchanged; only the encryption packets are new.");
         res.StreamedPaths.Add(outPath);
         return res;
     }

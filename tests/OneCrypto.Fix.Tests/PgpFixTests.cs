@@ -1,6 +1,7 @@
 using System.Text;
 using RecursiveAI.OneCrypto.Fixing;
 using RecursiveAI.OneCrypto.OpenPgp;
+using RecursiveAI.OneCrypto.OpenPgp.Packets;
 using RecursiveAI.OneCrypto.Scanning;
 
 namespace RecursiveAI.OneCrypto.Fix.Tests;
@@ -64,6 +65,41 @@ public sealed class PgpFixTests
             Assert.Equal(plain, plainOut.ToArray());
             Assert.False(File.Exists(w.File("msg.pq.pgp.partial")));
         }
+    }
+
+    [Theory]
+    [InlineData(CompressionAlgorithm.Uncompressed)]
+    [InlineData(CompressionAlgorithm.Zlib)]
+    public void ASignedAndEncryptedMessageIsStillSignedInsideAfterReEncrypting(CompressionAlgorithm compression)
+    {
+        using var w = new Workdir();
+        PgpCertificate a = Key("Alice <alice@example.test>");
+        PgpCertificate b = Key("Bob <bob@example.test>");
+        PgpCertificate signer = Key("Signer <signer@example.test>");
+        byte[] plain = new byte[200_000];
+        new Random(11).NextBytes(plain);
+        using (PgpSecretKey s = PgpSecretKey.Unlock(signer.FindSigningKey(Now)!))
+        using (var o = new MemoryStream())
+        {
+            PgpMessageWriter.Write(new MemoryStream(plain), o, new PgpWriteOptions { Now = Now, Recipients = [a], Signers = [s], Compression = compression });
+            File.WriteAllBytes(w.File("msg.pgp"), o.ToArray());
+        }
+
+        File.WriteAllBytes(w.File("alice.key"), a.Export(armor: true));
+        File.WriteAllBytes(w.File("bob.pub"), b.ExportPublic(armor: true));
+        FixOutcome outcome = Fixing.Fix.Run(Request(w, "msg.pgp", "alice.key", "bob.pub"), new PgpFixHandler());
+        Assert.True(outcome.Ran, outcome.Refusal);
+        Assert.Contains(outcome.Result!.Items, i => i.Artefact == "inner-message");
+
+        using var plainOut = new MemoryStream();
+        PgpReadResult r = PgpMessageReader.Read(File.OpenRead(w.File("msg.pq.pgp")), plainOut, new PgpReadOptions { Now = Now, SecretKeys = [b], Certificates = [signer.ToPublicCertificate()] });
+        Assert.True(r.WasEncrypted);
+        Assert.Equal(plain, plainOut.ToArray());
+        PgpSignatureResult sig = Assert.Single(r.Signatures);
+        Assert.True(sig.IsValid, string.Join("; ", sig.Reasons));
+
+        // The old recipient can no longer open it.
+        Assert.Throws<PgpException>(() => PgpMessageReader.Read(File.OpenRead(w.File("msg.pq.pgp")), Stream.Null, new PgpReadOptions { Now = Now, SecretKeys = [a] }));
     }
 
     [Fact]

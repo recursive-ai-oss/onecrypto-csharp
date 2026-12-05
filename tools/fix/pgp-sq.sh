@@ -43,5 +43,11 @@ check "ours opens sq's message to an RFC 9980 certificate" sh -c "dotnet '$DLL' 
 sop sign --as=binary old.sec < msg.txt > s1.sig 2>/dev/null
 check "re-sign a detached signature with the new key" ours fix re-sign s1.sig --signer-key new.sec --content msg.txt --verify-cert old.pub --apply
 check "sq verifies the new signature" sh -c "'$SQ' --home $W/h_new verify --signer-file new.pub --signature-file s1.pq.sig msg.txt"
+# 6. a signed-and-encrypted message keeps its inner signature through the fix
+sop generate-key 'Signer <s@example.org>' > sgn.sec 2>/dev/null; sop extract-cert < sgn.sec > sgn.pub
+sop encrypt --sign-with=sgn.sec old.pub < msg.txt > m6.asc
+check "re-encrypt a signed and encrypted message" ours fix re-encrypt m6.asc --key old.sec --recipient new.pub --apply
+check "our verifier checks the inner signature after the fix" sh -c "dotnet '$DLL' sop decrypt --verify-with=sgn.pub --verify-out=v6.txt new.sec < m6.pq.asc | cmp - msg.txt && test -s v6.txt"
+check "sq opens it and verifies the inner signature" sh -c "'$SQ' --home $W/h_new decrypt --signer-file sgn.pub m6.pq.asc --output o6.txt 2>sq6.err && cmp o6.txt msg.txt && grep -qi 'good signature' sq6.err"
 echo "$pass passed, $fail failed"
 exit $((fail > 0))
