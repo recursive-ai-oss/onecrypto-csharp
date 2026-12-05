@@ -540,5 +540,11 @@ if (!OneCrypto.Smoke.ScanSmoke.Run())
     return 1;
 }
 
+if (!OneCrypto.Smoke.FilesSmoke.Run())
+{
+    Console.Error.WriteLine("the file formats (minisign, SSHSIG, age, Sigstore) failed");
+    return 1;
+}
+
 Console.WriteLine("OneCrypto AOT smoke: ok");
 return 0;

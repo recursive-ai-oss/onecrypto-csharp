@@ -101,10 +101,11 @@ public sealed class TstInfo
             throw new TimeStampParseException("TSTInfo", $"version {Version} is not understood (RFC 3161 §2.4.2 defines 1)");
         }
 
-        if (SerialNumber.Length == 0 || (SerialNumber.Span[0] & 0x80) != 0)
+        // RFC 3161 §2.4.2 defines the serial number as an INTEGER that is unique per authority; it does not say positive. Real authorities issue zero and
+        // two's-complement-negative values (the Sigstore conformance fixtures do), so only an empty INTEGER is refused.
+        if (SerialNumber.Length == 0)
         {
-            // RFC 3161 §2.4.2: the serial number is a positive integer.
-            throw new TimeStampParseException("TSTInfo", "the serial number is not a positive integer");
+            throw new TimeStampParseException("TSTInfo", "the serial number is empty");
         }
     }
 
@@ -146,7 +147,7 @@ public sealed class TstInfo
     /// <summary>The stamped digest.</summary>
     public ReadOnlyMemory<byte> MessageImprint { get; }
 
-    /// <summary>The serial number's content octets (positive, unique per authority).</summary>
+    /// <summary>The serial number's content octets (unique per authority; any sign is accepted when reading).</summary>
     public ReadOnlyMemory<byte> SerialNumber { get; }
 
     /// <summary>The time the authority says it stamped, UTC (fractions of a second kept).</summary>

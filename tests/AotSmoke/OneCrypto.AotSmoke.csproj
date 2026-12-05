@@ -38,6 +38,7 @@
     <Compile Include="../Common/Pkcs11Smoke.cs" Link="Pkcs11Smoke.cs" />
     <Compile Include="../Common/AgentSmoke.cs" Link="AgentSmoke.cs" />
     <Compile Include="../Common/ScanSmoke.cs" Link="ScanSmoke.cs" />
+    <Compile Include="../Common/FilesSmoke.cs" Link="FilesSmoke.cs" />
   </ItemGroup>
 
   <ItemGroup>
@@ -46,6 +47,7 @@
     <ProjectReference Include="../../src/OneCrypto.Online/OneCrypto.Online.csproj" />
     <ProjectReference Include="../../src/OneCrypto.OpenPgp/OneCrypto.OpenPgp.csproj" />
     <ProjectReference Include="../../src/OneCrypto.Keys/OneCrypto.Keys.csproj" />
+    <ProjectReference Include="../../src/OneCrypto.Files/OneCrypto.Files.csproj" />
   </ItemGroup>
 
 </Project>

@@ -204,5 +204,11 @@ if (!OneCrypto.Smoke.ValidationSmoke.Run())
     return 1;
 }
 
+if (!OneCrypto.Smoke.FilesSmoke.Run())
+{
+    Console.Error.WriteLine("the file formats (minisign, SSHSIG, age, Sigstore) failed in the browser runtime");
+    return 1;
+}
+
 Console.WriteLine("OneCrypto WASM smoke: ok");
 return 0;

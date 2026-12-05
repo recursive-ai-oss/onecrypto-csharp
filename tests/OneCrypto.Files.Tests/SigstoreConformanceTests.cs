@@ -20,9 +20,6 @@ public class SigstoreConformanceTests
             ? Directory.GetDirectories(Path.Combine(Root, "assets", "bundle-verify")).Select(d => new TheoryDataRow<string>(Path.GetFileName(d)))
             : [new TheoryDataRow<string>("(fixtures not fetched)")];
 
-    // The fixture's time-stamp token has a TSTInfo serial number of zero, which the core RFC 3161 parser rejects.
-    private static readonly HashSet<string> KnownDeviations = ["intoto-with-custom-trust-root"];
-
     [Theory]
     [MemberData(nameof(Cases))]
     public void Case(string name)
@@ -52,12 +49,6 @@ public class SigstoreConformanceTests
         catch (SigstoreParseException)
         {
             ok = false;
-        }
-
-        if (KnownDeviations.Contains(name))
-        {
-            Assert.False(ok); // documented in docs/files.md; remove the entry when the parser accepts the serial
-            return;
         }
 
         Assert.Equal(!expectFail, ok);

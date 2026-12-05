@@ -26,6 +26,7 @@ internal static class Targets
         .. PqGlueTargets.Targets(),
         .. SlhDsaTargets.Targets(),
         .. MlDsaTargets.Targets(),
+        .. AgeTargets.Targets(),
     ];
 }
 

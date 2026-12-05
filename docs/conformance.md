@@ -238,3 +238,15 @@ Full test projects on a Linux x64 node: OpenSSL 3.0.13, OneCrypto.Tests 1,445 pa
 | NativeAOT | `tests/AotSmoke` publish, linux-x64, zero warnings; run prints `ok` | pass |
 | Browser suite, native | `post-quantum` area against OpenSSL 3.6.2 fixtures (ML-DSA-65, SLH-DSA certificates, CMS signed by both, a KEMRecipientInfo message to ML-KEM-768) and generated composite, LMS and XMSS certificates | 9/9 |
 | Constant time (indicative, x64 AMD Ryzen 9 7950X3D, node under load, 200,000 measurements) | two-phase ML-DSA-65 `SignMu`, fixed against random mu: max \|t\| 1.97 and 2.05 (two runs); KEM glue 1.65, composite 2.14 | pass |
+
+## File formats (`.Files`)
+
+| Area | Check | Result |
+|---|---|---|
+| age | C2SP CCTV `age/testdata` at `50a8ecf2` | 147 run, 147 passed, 0 skipped |
+| age | age 1.4.0 and rage 0.13.0, both directions: X25519, hybrid `mlkem768x25519`, armor, ssh-ed25519, scrypt (age), ssh-rsa encrypt | 24/24 |
+| age | ssh-rsa decrypt | not supported: typed `AlgorithmNotSupportedException` (the platform's RSA has no OAEP label); documented in `files.md` |
+| minisign, signify, SSHSIG | minisign 0.12, signify (OpenBSD, Debian 32-1.1build1) and OpenSSH 10.2 `ssh-keygen -Y`, both directions, protected keys, `find-principals`, namespace and identity rejection | 31/31 |
+| Sigstore | sigstore-conformance `bundle-verify` fixtures at `acb38c9e` through our own runner | 70 cases, 70 passed (the fixture `intoto-with-custom-trust-root` has a negative time-stamp serial number; the core parser accepts it) |
+| Constant time | `age X25519 identity` and `age mlkem768x25519 identity`, see [timing.md](timing.md#age-recipients-indicative) | see there |
+| Large files | 1 GiB age encrypt and decrypt, peak resident memory | see [files.md](files.md) |
