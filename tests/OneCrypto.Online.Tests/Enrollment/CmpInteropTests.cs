@@ -102,6 +102,8 @@ public sealed class CmpInteropTests
         public Scenario(bool signedServer = false, bool postQuantum = false)
         {
             OpenSslTool.RequireOrSkip();
+            // The mock checks the proof of possession itself, so it needs an OpenSSL that knows the client's algorithm.
+            Assert.SkipUnless(!postQuantum || OpenSslTool.Has("ML-DSA-65"), "this openssl has no ML-DSA, so its CMP mock cannot check the proof of possession");
             World w = World.Get();
             Dir = IssuanceKit.Dir("cmp-" + Guid.NewGuid().ToString("N")[..6]);
             if (postQuantum)
