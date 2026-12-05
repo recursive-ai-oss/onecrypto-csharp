@@ -223,4 +223,18 @@ The SHA2 sets are above the speed bar: the platform's SHA-2 cannot resume from a
 | Policy | presets, advisories, CNSA 2.0 rejections and flags (`PostQuantumPolicyTests`) | pass |
 | Constant time (indicative, x64, one machine under load) | key-interface ML-KEM-768 decryption, valid against near-miss ciphertext, 200,000 measurements: max \|t\| 2.22; composite ML-KEM-768+X25519 decapsulation: max \|t\| 1.37; arm64 (macOS, same targets, same N): 2.11 and 2.74; threshold 4.5 | pass |
 
-Full test projects on a Linux x64 node: OpenSSL 3.0.13, OneCrypto.Tests 1,445 passed / 0 failed / 234 skipped, Keys.Tests 124 / 0 / 60, Pdf.Tests 166 / 0 / 6, Scan.Tests 113 / 0 / 2; OpenSSL 3.5.9, OneCrypto.Tests 1,532 / 0 (after a fix to a test-only counter) / 148, Keys.Tests 125 / 0 / 59, Scan.Tests 114 / 0 / 1. The skips are platform and oracle skips of tests of the platform's own ML-KEM, ML-DSA and SLH-DSA, and of OpenSSL features newer than the installed version. On macOS arm64 (OpenSSL 4.0.3 as `openssl`), OneCrypto.Tests: 1,468 passed, 187 skipped, 24 failed; all 24 are `TimeStampTests.OpenSslVerifiesWhatOurAuthorityIssues`, an `openssl ts` check unrelated to post-quantum code that passes under OpenSSL 3.0.13 and 3.5.9. Not yet covered: composite ML-DSA, ML-DSA in the formats, and the RSA-OAEP and Brainpool composite ML-KEM pairings.
+Full test projects on a Linux x64 node: OpenSSL 3.0.13, OneCrypto.Tests 1,445 passed / 0 failed / 234 skipped, Keys.Tests 124 / 0 / 60, Pdf.Tests 166 / 0 / 6, Scan.Tests 113 / 0 / 2; OpenSSL 3.5.9, OneCrypto.Tests 1,532 / 0 (after a fix to a test-only counter) / 148, Keys.Tests 125 / 0 / 59, Scan.Tests 114 / 0 / 1. The skips are platform and oracle skips of tests of the platform's own ML-KEM, ML-DSA and SLH-DSA, and of OpenSSL features newer than the installed version. On macOS arm64 (OpenSSL 4.0.3 as `openssl`), OneCrypto.Tests: 1,468 passed, 187 skipped, 24 failed; all 24 are `TimeStampTests.OpenSslVerifiesWhatOurAuthorityIssues`, an `openssl ts` check unrelated to post-quantum code that passes under OpenSSL 3.0.13 and 3.5.9. Not covered: the RSA-OAEP and Brainpool composite ML-KEM pairings.
+
+### ML-DSA and composite ML-DSA in the formats
+
+| Area | Check | Result |
+|---|---|---|
+| Composite ML-DSA | the 18 published vectors of draft-ietf-lamps-pq-composite-sigs-19 (signature with and without context verifies, wrong context and tampered signatures refuse, the private key gives the published public key and signs verifiably) | 18/18 |
+| Composite ML-DSA | key, certificate, PKCS#8, `Crypto.Load` and CMS SignedData round trips (Ed25519, Ed448, ECDSA P-256, RSA-2048) | pass |
+| ML-DSA PKCS#8 | seed, expanded and both forms round trip; inconsistent both-form refused; OpenSSL 3.6.2 reads all three forms and its keys load | pass |
+| ML-DSA two-phase | external mu: state serialises, signer sees 64 bytes, result verifies as a plain signature, altered mu refused on read | pass |
+| ML-DSA certificates, requests, CMS | `OpenSslInteropTests`, `OpenSslSignedDataTests`, `KeyInterfaceCmsTests` on the library's own ML-DSA | pass on OpenSSL 3.5.9 |
+| Full projects, Linux x64 node, OpenSSL 3.5.9 | OneCrypto.Tests 1,380 passed / 6 failed / 205 skipped (the 6 are `LegacyCipherInteropTests`: the node's 3.5.9 build has no legacy provider); Keys.Tests 124 / 0 / 60; Pdf.Tests 169 / 0 / 3; Scan.Tests 114 / 0 / 1 | as stated |
+| NativeAOT | `tests/AotSmoke` publish, linux-x64, zero warnings; run prints `ok` | pass |
+| Browser suite, native | `post-quantum` area against OpenSSL 3.6.2 fixtures (ML-DSA-65, SLH-DSA certificates, CMS signed by both, a KEMRecipientInfo message to ML-KEM-768) and generated composite, LMS and XMSS certificates | 9/9 |
+| Constant time (indicative, x64 AMD Ryzen 9 7950X3D, node under load, 200,000 measurements) | two-phase ML-DSA-65 `SignMu`, fixed against random mu: max \|t\| 1.97 and 2.05 (two runs); KEM glue 1.65, composite 2.14 | pass |
