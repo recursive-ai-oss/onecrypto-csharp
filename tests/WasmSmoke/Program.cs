@@ -178,13 +178,13 @@ if (!OneCrypto.Smoke.MlKemSmoke.Run())
     return 1;
 }
 
-if (!OneCrypto.Smoke.OpenPgpSmoke.RunPostQuantum())
+if (!OneCrypto.Smoke.OpenPgpSmoke.RunPostQuantum(encrypt: false))
 {
     Console.Error.WriteLine("the post-quantum OpenPGP round trips failed in the browser runtime");
     return 1;
 }
 
-Console.WriteLine("openpgp post-quantum: ML-DSA, SLH-DSA and ML-KEM round trips ok");
+Console.WriteLine("openpgp post-quantum: ML-DSA and SLH-DSA signatures ok (no AES in the browser runtime, so no encryption)");
 
 if (!OneCrypto.Smoke.FallbackSmoke.Run())
 {

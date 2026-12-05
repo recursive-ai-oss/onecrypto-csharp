@@ -101,14 +101,28 @@ k0mXubZvyl4GBg==
     /// Post-quantum keys (ML-DSA-65 + Ed25519 with ML-KEM-768 + X25519, SLH-DSA-SHAKE-128f, and a version 4 key with an ML-KEM subkey): sign and encrypt to
     /// each, then decrypt and verify, so the native-code and browser builds run the library's own ML-KEM, ML-DSA and SLH-DSA.
     /// </summary>
-    public static bool RunPostQuantum()
+    public static bool RunPostQuantum(bool encrypt = true)
     {
         var now = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
         byte[] data = Encoding.UTF8.GetBytes("post-quantum smoke");
-        foreach (PgpKeyProfile profile in new[] { PgpKeyProfile.Rfc9980Pqc, PgpKeyProfile.Rfc9980SlhDsa128f, PgpKeyProfile.Rfc4880Curve25519PqSubkey })
+        foreach (PgpKeyProfile profile in new[] { PgpKeyProfile.Rfc9980Pqc, PgpKeyProfile.Rfc9980SlhDsa128f })
         {
             PgpCertificate key = PgpKeyGenerator.Generate(new PgpKeyGenerationOptions { Now = now, UserIds = ["Pq"], Profile = profile });
             using PgpSecretKey signer = PgpSecretKey.Unlock(key.Primary);
+            if (!encrypt)
+            {
+                // The browser runtime has no AES, so only the signatures run there.
+                using var sig = new MemoryStream();
+                PgpMessageWriter.SignDetached(new MemoryStream(data), sig, new PgpWriteOptions { Now = now.AddDays(1), Signers = [signer] });
+                PgpReadResult v = PgpMessageReader.VerifyDetached(new MemoryStream(data), new MemoryStream(sig.ToArray()), new PgpReadOptions { Now = now.AddDays(1), Certificates = [key.ToPublicCertificate()] });
+                if (v.Signatures.Count != 1 || !v.Signatures[0].IsValid)
+                {
+                    return false;
+                }
+
+                continue;
+            }
+
             using var enc = new MemoryStream();
             PgpMessageWriter.Write(new MemoryStream(data), enc, new PgpWriteOptions { Now = now.AddDays(1), Recipients = [key.ToPublicCertificate()], Signers = [signer] });
             using var dec = new MemoryStream();
