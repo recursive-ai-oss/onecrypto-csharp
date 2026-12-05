@@ -225,7 +225,7 @@ internal static class FixCommand
             {
                 findings = ReadFindings(from);
             }
-            catch (Exception e) when (e is IOException or JsonException or InvalidOperationException or UnauthorizedAccessException)
+            catch (Exception e) when (e is IOException or JsonException or InvalidOperationException or UnauthorizedAccessException or ArgumentException)
             {
                 return Usage(stderr, $"cannot read the scan result '{from}': {e.Message}");
             }
@@ -280,26 +280,39 @@ internal static class FixCommand
         return refused > 0 ? 1 : 0;
     }
 
-    private static List<Finding> ReadFindings(string path)
+    /// <summary>Reads the findings of a scan result. Anything that is not the shape 'onecrypto scan --json' writes is an <see cref="InvalidOperationException"/>, never a crash.</summary>
+    internal static List<Finding> ReadFindings(string path) => ReadFindings(new ReadOnlyMemory<byte>(File.ReadAllBytes(path)));
+
+    internal static List<Finding> ReadFindings(ReadOnlyMemory<byte> json)
     {
-        using JsonDocument doc = JsonDocument.Parse(File.ReadAllBytes(path));
-        var list = new List<Finding>();
-        foreach (JsonElement f in doc.RootElement.GetProperty("findings").EnumerateArray())
+        using JsonDocument doc = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 32 });
+        if (doc.RootElement.ValueKind != JsonValueKind.Object || !doc.RootElement.TryGetProperty("findings", out JsonElement array) || array.ValueKind != JsonValueKind.Array)
         {
-            string verbName = f.GetProperty("verb").GetString() ?? string.Empty;
-            if (!Enum.TryParse(verbName, out FixVerb verb))
+            throw new InvalidOperationException("there is no 'findings' list");
+        }
+
+        var list = new List<Finding>();
+        foreach (JsonElement f in array.EnumerateArray())
+        {
+            if (f.ValueKind != JsonValueKind.Object)
+            {
+                throw new InvalidOperationException("a finding is not an object");
+            }
+
+            if (!Enum.TryParse(Text(f, "verb"), out FixVerb verb))
             {
                 continue;
             }
 
-            string loc = f.GetProperty("location").GetString() ?? string.Empty;
-            list.Add(new Finding(f.GetProperty("id").GetString() ?? string.Empty, f.GetProperty("asset").GetString() ?? string.Empty, Severity.Info, FindingReason.QuantumVulnerable,
-                f.GetProperty("summary").GetString() ?? string.Empty, f.GetProperty("algorithm").GetString() ?? string.Empty, f.GetProperty("deadline").GetString() ?? string.Empty, verb,
-                f.GetProperty("command").GetString() ?? string.Empty, new ScanLocation(loc, [])));
+            list.Add(new Finding(Text(f, "id"), Text(f, "asset"), Severity.Info, FindingReason.QuantumVulnerable, Text(f, "summary"), Text(f, "algorithm"), Text(f, "deadline"), verb,
+                Text(f, "command"), new ScanLocation(Text(f, "location"), [])));
         }
 
         return list;
     }
+
+    private static string Text(JsonElement o, string name) =>
+        o.TryGetProperty(name, out JsonElement v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? string.Empty : throw new InvalidOperationException($"a finding has no text '{name}'");
 
     private static string? ReadFirstLine(string? path)
     {

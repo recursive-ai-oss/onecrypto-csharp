@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# OpenPGP fixes against Sequoia's sq, run black-box: a message that was made to a classical key is re-encrypted by 'onecrypto fix' to a
+# post-quantum certificate (RFC 9980) and sq opens it; a message sq made is re-encrypted and sq opens that; a key rotated to carry an ML-KEM subkey
+# receives sq's messages and ours; a re-signed detached signature verifies in sq.
+# Usage: SQ=/path/to/sq tools/fix/pgp-sq.sh <path to onecrypto.dll> <work dir>
+set -u
+DLL=${1:?onecrypto.dll}; W=${2:?work dir}; SQ=${SQ:?path to sq}
+rm -rf "$W"; mkdir -p "$W"; cd "$W"
+ours() { dotnet "$DLL" "$@"; }
+sop() { dotnet "$DLL" sop "$@"; }
+sqh() { local h=$1; shift; "$SQ" --home "$h" "$@"; }
+pass=0; fail=0
+check() { # name, command...
+  local n=$1; shift
+  if "$@" >/dev/null 2>"err.$$"; then pass=$((pass + 1)); echo "ok   $n"; else fail=$((fail + 1)); echo "FAIL $n: $(head -c 200 err.$$ | tr '\n' ' ')"; fi
+}
+printf 'fix and sq\n' > msg.txt
+sop generate-key 'Old <old@example.org>' > old.sec 2>/dev/null; sop extract-cert < old.sec > old.pub
+sop generate-key --profile=pqc 'New <new@example.org>' > new.sec 2>/dev/null; sop extract-cert < new.sec > new.pub
+mkdir -p h_old h_new
+sqh h_old key import old.sec >/dev/null 2>&1; sqh h_new key import new.sec >/dev/null 2>&1
+
+# 1. ours -> ours re-encrypt -> sq opens
+sop encrypt old.pub < msg.txt > m1.asc
+check "re-encrypt (our message) to an RFC 9980 certificate" ours fix re-encrypt m1.asc --key old.sec --recipient new.pub --apply
+check "sq opens the re-encrypted message" sh -c "'$SQ' --home h_new decrypt m1.pq.asc --output o1.txt && cmp o1.txt msg.txt"
+# 2. sq's own message
+sqh h_old encrypt --for-file old.pub --without-signature --output m2.asc msg.txt >/dev/null 2>&1
+check "re-encrypt (sq's message) to an RFC 9980 certificate" ours fix re-encrypt m2.asc --key old.sec --recipient new.pub --apply
+check "sq opens it again" sh -c "'$SQ' --home h_new decrypt m2.pq.asc --output o2.txt && cmp o2.txt msg.txt"
+# 3. the old key rotated: ML-KEM subkey added
+check "rotate adds a post-quantum subkey" ours fix rotate old.sec --apply
+rot=old.pq.sec; cp old.pq.pub.sec rot.pub
+mkdir -p h_rot; sqh h_rot key import "$rot" >/dev/null 2>&1
+check "sq encrypts to the rotated key" sh -c "'$SQ' --home h_rot encrypt --for-file rot.pub --without-signature --output m3.asc msg.txt"
+check "ours opens sq's message to the rotated key" sh -c "dotnet '$DLL' sop decrypt '$rot' < m3.asc | cmp - msg.txt"
+sop encrypt rot.pub < msg.txt > m4.asc
+check "sq opens our message to the rotated key" sh -c "'$SQ' --home h_rot decrypt m4.asc --output o4.txt && cmp o4.txt msg.txt"
+# 4. we open a message sq made for the post-quantum certificate
+sqh h_new encrypt --for-file new.pub --without-signature --output m5.asc msg.txt >/dev/null 2>&1
+check "ours opens sq's message to an RFC 9980 certificate" sh -c "dotnet '$DLL' sop decrypt new.sec < m5.asc | cmp - msg.txt"
+# 5. re-sign a detached signature; sq verifies the new one
+sop sign --as=binary old.sec < msg.txt > s1.sig 2>/dev/null
+check "re-sign a detached signature with the new key" ours fix re-sign s1.sig --signer-key new.sec --content msg.txt --verify-cert old.pub --apply
+check "sq verifies the new signature" sh -c "'$SQ' --home h_new verify --signer-file new.pub --signature-file s1.pq.sig msg.txt"
+echo "$pass passed, $fail failed"
+exit $((fail > 0))
