@@ -59,14 +59,17 @@ xcrun simctl bootstatus "$udid" -b >/dev/null
 echo "SIMULATOR $runtime $devtype"
 xcrun simctl install "$udid" "$app"
 log="$work/smoke.log"
-xcrun simctl launch "$udid" "$bundle" > "$work/launch.log" 2>&1
+xcrun simctl launch --console --terminate-running-process "$udid" "$bundle" > "$work/launch.log" 2>&1 &
+launch_pid=$!
+sleep 5
 container="$(xcrun simctl get_app_container "$udid" "$bundle" data)"
 deadline=$((SECONDS + timeout_s))
 while [ $SECONDS -lt $deadline ]; do
   grep -qs '^SMOKE-RESULT' "$container/Documents/smoke.log" && break
   sleep 5
 done
+kill "$launch_pid" 2>/dev/null || true
 cp "$container/Documents/smoke.log" "$log" 2>/dev/null || : > "$log"
 grep -E '^(STEP|PLATFORM|SMOKE-RESULT)' "$log" || true
-grep -q '^SMOKE-RESULT PASS' "$log" || { echo "smoke did not pass; see $log and $work/launch.log" >&2; exit 1; }
+grep -q '^SMOKE-RESULT PASS' "$log" || { echo "smoke did not pass; see $log and $work/launch.log" >&2; head -c 3000 "$work/launch.log" >&2; xcrun simctl spawn "$udid" log show --last 3m --style compact --predicate 'process == "OneCrypto.IosSmoke" OR process == "ReportCrash" OR eventMessage CONTAINS "OneCrypto.IosSmoke"' 2>&1 | tail -40 | cut -c1-300 >&2; exit 1; }
 "$repo/tools/check-availability.sh" "$log"

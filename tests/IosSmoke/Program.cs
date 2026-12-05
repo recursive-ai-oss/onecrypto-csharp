@@ -10,7 +10,15 @@ namespace OneCrypto.IosSmoke;
 /// </summary>
 public static class Program
 {
-    public static void Main(string[] args) => UIApplication.Main(args, null, typeof(SmokeApplication));
+    public static void Main(string[] args)
+    {
+        Console.WriteLine("SMOKE-START");
+
+        // Started here rather than from the application delegate: the smoke needs no user interface, and newer iOS releases can end an
+        // app that has no scene before it reaches the delegate.
+        new Thread(SmokeApplication.Run, 32 * 1024 * 1024).Start();
+        UIApplication.Main(args, null, typeof(SmokeApplication));
+    }
 }
 
 [Register("SmokeApplication")]
@@ -18,12 +26,10 @@ public sealed class SmokeApplication : UIApplicationDelegate
 {
     public override bool FinishedLaunching(UIApplication application, NSDictionary? launchOptions)
     {
-        var thread = new Thread(Run, 32 * 1024 * 1024);
-        thread.Start();
         return true;
     }
 
-    private static void Run()
+    internal static void Run()
     {
         int code = 1;
         try

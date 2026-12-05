@@ -25,6 +25,8 @@ internal static class MobileSmoke
 
         void Step(string name, Func<bool> body)
         {
+            // The line before a step shows where a run stopped when a step hangs or the process ends.
+            output.WriteLine($"BEGIN {name}");
             try
             {
                 if (body())
@@ -127,6 +129,7 @@ internal static class MobileSmoke
     {
         byte[] kek = Convert.FromHexString("000102030405060708090A0B0C0D0E0F");
         byte[] data = Convert.FromHexString("00112233445566778899AABBCCDDEEFF");
+        Console.WriteLine("  aes-kw");
         byte[] wrapped = new byte[24];
         using (var kw = new AesKeyWrap(kek))
         {
@@ -138,6 +141,7 @@ internal static class MobileSmoke
             }
         }
 
+        Console.WriteLine("  ocb");
         byte[] tag = new byte[16];
         using (var ocb = new AesOcb(kek))
         {
@@ -163,6 +167,7 @@ internal static class MobileSmoke
             }
         }
 
+        Console.WriteLine("  eax");
         using var eax = new AesEax(kek);
         byte[] eaxNonce = new byte[16];
         byte[] eaxCipher = new byte[data.Length];
@@ -174,6 +179,7 @@ internal static class MobileSmoke
             return false;
         }
 
+        Console.WriteLine("  gcm");
         using var gcm = new AesGcm(kek, 16);
         byte[] gcmCipher = new byte[data.Length];
         byte[] gcmTag = new byte[16];
