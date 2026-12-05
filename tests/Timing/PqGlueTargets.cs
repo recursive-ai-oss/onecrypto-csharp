@@ -17,6 +17,7 @@ internal static class PqGlueTargets
     {
         yield return new KeyInterfaceDecryptTarget();
         yield return new CompositeDecapsulateTarget();
+        yield return new MlDsaTwoPhaseTarget();
     }
 
     private sealed class KeyInterfaceDecryptTarget : TimingTarget
@@ -74,5 +75,39 @@ internal static class PqGlueTargets
         public override void Before(int index) => FillPair(_ct, _valid, _invalid, _classes[index]);
 
         public override void Run(int index) => s_sink += _key.Decapsulate(_ct)[0];
+    }
+
+    /// <summary>
+    /// The second phase of two-phase ML-DSA signing: the key interface signs a 64-byte mu with fresh randomness under one fixed key. One class signs one
+    /// fixed mu, the other a fresh random mu, so the glue (randomness, the call, the wiping) is checked for dependence on the message representative. The
+    /// number of signing attempts is public by design (FIPS 204 Algorithm 7) and has the same distribution in both classes for a fixed key; the secret-key
+    /// dependence of one attempt is the primitive's own target (<c>ML-DSA-xx/sign-attempt-key</c>). A fixed-versus-random-key version of this target was
+    /// tried and measures the per-key attempt-count mean, not the glue.
+    /// </summary>
+    private sealed class MlDsaTwoPhaseTarget : TimingTarget
+    {
+        private readonly IMuSigningKey _key = PrivateKey.FromMlDsaPrivateKey(MlDsaPrivateKey.Generate(MlDsaParameterSet.MlDsa65), ownsKey: true);
+        private readonly byte[] _fixed = new byte[MlDsaScheme.MuSize];
+        private readonly byte[] _random = new byte[MlDsaScheme.MuSize];
+        private readonly byte[] _mu = new byte[MlDsaScheme.MuSize];
+        private TimingClass[] _classes = [];
+
+        public override string Primitive => "ML-DSA-65 two-phase";
+
+        public override string Operation => "sign-mu-fixed-vs-random-mu";
+
+        public override void Prepare(ReadOnlySpan<TimingClass> classes)
+        {
+            _classes = classes.ToArray();
+            RandomNumberGenerator.Fill(_fixed);
+        }
+
+        public override void Before(int index)
+        {
+            RandomNumberGenerator.Fill(_random);
+            FillPair(_mu, _fixed, _random, _classes[index]);
+        }
+
+        public override void Run(int index) => s_sink += _key.SignMu(_mu, SignatureSpec.MlDsa())[0];
     }
 }
