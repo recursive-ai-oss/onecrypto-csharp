@@ -50,9 +50,9 @@ public class PadesCscTests
 
         PadesReport report = PadesRoundTripTests.Verify(pdf, Kit.Verify(at.AddHours(1)));
         PadesSignatureReport sig = report.Signatures.Single(static s => s.Kind == PadesSignatureKind.Signature);
-        Assert.True(sig.IsValid, string.Join("; ", sig.Checks.Where(static c => c.Status is CmsCheckStatus.Failed or CmsCheckStatus.Unsupported).Select(static c => c.Rule + ": " + c.Reason)));
+        Assert.True(sig.IsSound(), string.Join("; ", sig.Checks.Where(static c => c.Status is CmsCheckStatus.Failed or CmsCheckStatus.Unsupported).Select(static c => c.Rule + ": " + c.Reason)));
         Assert.Equal(PadesLevel.LongTermArchive, sig.Level);
-        Assert.True(report.AllValid, report.Summary);
+        Assert.True(report.AllSound(), report.Summary);
 
         // One authorization and one signing call, carrying a digest: the document never reached the service.
         Assert.Single(server.Calls, static c => c.Path == "signatures/signHash");

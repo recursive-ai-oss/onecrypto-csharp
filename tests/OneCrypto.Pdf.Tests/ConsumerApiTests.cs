@@ -85,7 +85,7 @@ public class ConsumerApiTests
         Assert.Equal(3, result.Revisions);
         Assert.True(source.Calls > 0, "the source is asked after the time-stamp, by the helper");
         PadesSignatureReport sig = TheSignature(archive, RequireRevocation(checkedAt.AddHours(1)));
-        Assert.True(sig.IsValid, string.Join("; ", sig.Checks.Where(static c => c.Status is CmsCheckStatus.Failed or CmsCheckStatus.Unsupported).Select(static c => c.Rule + ": " + c.Reason)));
+        Assert.True(sig.IsSound(), string.Join("; ", sig.Checks.Where(static c => c.Status is CmsCheckStatus.Failed or CmsCheckStatus.Unsupported).Select(static c => c.Rule + ": " + c.Reason)));
         Assert.Equal(PadesLevel.LongTermArchive, sig.Level);
         Assert.Equal(RevocationStatus.Good, sig.Chain!.SelectedPath!.Certificates[^1].Revocation.Status);
     }
@@ -167,7 +167,7 @@ public class ConsumerApiTests
 
         Assert.Equal(1, net.Posts);
         PadesSignatureReport sig = TheSignature(pdf, Kit.Verify(at.AddHours(1)));
-        Assert.True(sig.IsValid);
+        Assert.True(sig.IsSound());
         Assert.Equal(PadesLevel.Timestamped, sig.Level);
     }
 }

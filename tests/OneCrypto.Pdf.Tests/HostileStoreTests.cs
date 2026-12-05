@@ -49,7 +49,7 @@ public class HostileStoreTests
             dss.SetEntry("Certs", arr);
         });
         PadesReport report = PadesRoundTripTests.Verify(pdf, Kit.Verify(Kit.Now.AddHours(1)));
-        Assert.True(report.Signatures.Single().IsValid);
+        Assert.True(report.Signatures.Single().IsSound());
         Assert.True(report.Dss.Present);
         Assert.Equal(0, report.Dss.Certificates);
         Assert.NotEmpty(report.Warnings);
@@ -74,7 +74,7 @@ public class HostileStoreTests
         PadesReport report = PadesRoundTripTests.Verify(pdf, Kit.Verify(Kit.Now.AddHours(1)));
         Assert.Equal(DssStore.MaxItems, report.Dss.Certificates);
         Assert.Contains(report.Warnings, static w => w.Contains("more than", StringComparison.Ordinal));
-        Assert.True(report.Signatures.Single().IsValid);
+        Assert.True(report.Signatures.Single().IsSound());
     }
 
     [Fact]
