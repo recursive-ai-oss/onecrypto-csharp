@@ -19,6 +19,7 @@ One executable (`fuzz/OneCrypto.Fuzz`) holds one target per input surface. Sharp
 | `load` | a file as `Crypto.Load` takes it | the sniffing table and every container parser behind it (PEM, DER/BER, PKCS#8, PKCS#12, PKCS#7 bags, OpenSSH, X.509 objects), with a password callback that always answers |
 | `scan` | a file name chosen by the first byte, then the file | the inventory scan with every detector and small limits: nothing escapes, depth limit holds, the CBOM writer accepts the result |
 | `fixfrom` | a scan result as JSON | the reader behind `onecrypto fix --from`: only the documented refusals escape, every finding it returns prints back |
+| `tl` | an EU Trusted List (XML) | `TrustedListParser.TryParse`/`Parse` agree, and walking every service's status history raises nothing but the typed parse error |
 | `phc` | an Argon2 PHC string | `Argon2Phc.TryParse`/`Parse`, and that anything which parses formats back to the same text |
 | `sigstate` | the bytes of a signature state file | `FileSignatureStateStore` read and reserve: a counter inside the capacity or `SignatureStateException`, never another exception, and a reservation advances the counter by what it returns |
 | `hashsig` | scheme byte, public key, message, signature | `Lms`, `Hss`, `Xmss` and `XmssMt` `Verify`: a bool for every input, never an exception |

@@ -33,7 +33,10 @@ import eu.europa.esig.dss.validation.reports.Reports;
  * It calls DSS's documented public API and prints one line per result; nothing here reads DSS internals.
  *
  * <pre>
- * validate --in FILE --anchor ROOT.cer [--content FILE]
+ * validate --in FILE --anchor ROOT.cer[,ROOT2.cer] [--content FILE] [--time 2025-06-01T00:00:00Z] [--crl A.crl,B.crl | --offline]
+ *          [--etsi OUT.xml] [--simple OUT.xml]     (any format DSS recognises: CAdES, XAdES, PAdES, ASiC)
+ * sign|extend with --xades: XAdES (enveloped|enveloping|detached by --packaging) instead of CAdES; levels B|T|LT|LTA as below
+ * validate --tl TL.xml[,TL2.xml] --tl-signer SIGNER.cer: trust the services of the given Trusted Lists (granted status) beside --anchor
  * sign     --in FILE --out FILE --p12 FILE --pass PW --level B|T|LT|LTA --anchor ROOT.cer --tsa URL
  *          [--detached] [--asic S|E]
  * extend   --in FILE --out FILE --level T|LT|LTA --anchor ROOT.cer --tsa URL [--content FILE] [--asic S|E]
@@ -44,6 +47,7 @@ public final class DssDriver {
     }
 
     public static void main(String[] args) throws Exception {
+        System.setProperty("java.awt.headless", "true"); // PDF rendering must not look for a display
         java.util.Map<String, String> a = new java.util.HashMap<>();
         for (int i = 1; i < args.length; i++) {
             if (args[i].startsWith("--")) {
@@ -54,8 +58,8 @@ public final class DssDriver {
 
         switch (args[0]) {
             case "validate" -> validate(a);
-            case "sign" -> sign(a);
-            case "extend" -> extend(a);
+            case "sign" -> { if (a.containsKey("xades")) { signXades(a); } else { sign(a); } }
+            case "extend" -> { if (a.containsKey("xades")) { extendXades(a); } else { extend(a); } }
             default -> throw new IllegalArgumentException(args[0]);
         }
     }
@@ -63,11 +67,49 @@ public final class DssDriver {
     private static CommonCertificateVerifier verifier(java.util.Map<String, String> a) {
         CommonCertificateVerifier cv = new CommonCertificateVerifier();
         CommonTrustedCertificateSource trusted = new CommonTrustedCertificateSource();
-        CertificateToken root = DSSUtils.loadCertificate(new File(a.get("anchor")));
-        trusted.addCertificate(root);
-        cv.setTrustedCertSources(trusted);
-        cv.setCrlSource(new OnlineCRLSource());
-        cv.setOcspSource(new OnlineOCSPSource());
+        for (String anchor : a.get("anchor").split(",")) {
+            trusted.addCertificate(DSSUtils.loadCertificate(new File(anchor)));
+        }
+
+        if (a.containsKey("tl")) {
+            // Trusted Lists given as files: loaded once through DSS's validation job, so qualification checks use the lists' own status history.
+            eu.europa.esig.dss.spi.tsl.TrustedListsCertificateSource tlcs = new eu.europa.esig.dss.spi.tsl.TrustedListsCertificateSource();
+            eu.europa.esig.dss.tsl.job.TLValidationJob job = new eu.europa.esig.dss.tsl.job.TLValidationJob();
+            job.setTrustedListCertificateSource(tlcs);
+            eu.europa.esig.dss.tsl.source.TLSource[] sources = java.util.Arrays.stream(a.get("tl").split(",")).map(f -> {
+                eu.europa.esig.dss.tsl.source.TLSource t = new eu.europa.esig.dss.tsl.source.TLSource();
+                t.setUrl(new File(f).toURI().toString());
+                t.setCertificateSource(new CommonTrustedCertificateSource());
+                if (a.containsKey("tl-signer")) {
+                    t.getCertificateSource().addCertificate(DSSUtils.loadCertificate(new File(a.get("tl-signer"))));
+                }
+
+                return t;
+            }).toArray(eu.europa.esig.dss.tsl.source.TLSource[]::new);
+            job.setTrustedListSources(sources);
+            job.setOnlineDataLoader(new eu.europa.esig.dss.service.http.commons.FileCacheDataLoader(new eu.europa.esig.dss.service.http.commons.CommonsDataLoader()));
+            job.onlineRefresh();
+            cv.setTrustedCertSources(trusted, tlcs);
+        } else {
+            cv.setTrustedCertSources(trusted);
+        }
+
+        if (a.containsKey("crl")) {
+            // offline: only the CRLs the caller names, no fetching (validate --crl A.crl,B.crl)
+            eu.europa.esig.dss.spi.x509.revocation.crl.ExternalResourcesCRLSource crls = new eu.europa.esig.dss.spi.x509.revocation.crl.ExternalResourcesCRLSource(
+                java.util.Arrays.stream(a.get("crl").split(",")).map(f -> {
+                    try {
+                        return (java.io.InputStream) new java.io.FileInputStream(f);
+                    } catch (java.io.IOException e) {
+                        throw new IllegalStateException(e);
+                    }
+                }).toArray(java.io.InputStream[]::new));
+            cv.setCrlSource(crls);
+        } else if (!a.containsKey("offline")) {
+            cv.setCrlSource(new OnlineCRLSource());
+            cv.setOcspSource(new OnlineOCSPSource());
+        }
+
         return cv;
     }
 
@@ -90,8 +132,24 @@ public final class DssDriver {
             v.setDetachedContents(List.of(new FileDocument(a.get("content"))));
         }
 
+        if (a.containsKey("time")) {
+            v.setValidationTime(Date.from(java.time.Instant.parse(a.get("time"))));
+        }
+
         Reports r = v.validateDocument();
         SimpleReport s = r.getSimpleReport();
+        try {
+            if (a.containsKey("etsi")) {
+                java.nio.file.Files.writeString(java.nio.file.Path.of(a.get("etsi")), r.getXmlValidationReport());
+            }
+
+            if (a.containsKey("simple")) {
+                java.nio.file.Files.writeString(java.nio.file.Path.of(a.get("simple")), r.getXmlSimpleReport());
+            }
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        }
+
         for (String id : s.getSignatureIdList()) {
             System.out.println("signature format=" + s.getSignatureFormat(id) + " indication=" + s.getIndication(id)
                 + " sub=" + s.getSubIndication(id) + " errors=" + s.getAdESValidationErrors(id).size()
@@ -140,6 +198,56 @@ public final class DssDriver {
             out.save(a.get("out"));
             System.out.println("signed " + a.get("level") + " -> " + a.get("out"));
         }
+    }
+
+    private static SignatureLevel xadesLevel(String l) {
+        return switch (l) {
+            case "B" -> SignatureLevel.XAdES_BASELINE_B;
+            case "T" -> SignatureLevel.XAdES_BASELINE_T;
+            case "LT" -> SignatureLevel.XAdES_BASELINE_LT;
+            case "LTA" -> SignatureLevel.XAdES_BASELINE_LTA;
+            default -> throw new IllegalArgumentException("XAdES " + l);
+        };
+    }
+
+    private static void signXades(java.util.Map<String, String> a) throws Exception {
+        DSSDocument doc = new FileDocument(a.get("in"));
+        try (Pkcs12SignatureToken token = new Pkcs12SignatureToken(a.get("p12"), new PasswordProtection(a.get("pass").toCharArray()))) {
+            DSSPrivateKeyEntry key = token.getKeys().get(0);
+            eu.europa.esig.dss.xades.XAdESSignatureParameters p = new eu.europa.esig.dss.xades.XAdESSignatureParameters();
+            p.setSignatureLevel(xadesLevel(a.get("level")));
+            p.setSignaturePackaging(switch (a.getOrDefault("packaging", "enveloped")) {
+                case "enveloping" -> SignaturePackaging.ENVELOPING;
+                case "detached" -> SignaturePackaging.DETACHED;
+                default -> SignaturePackaging.ENVELOPED;
+            });
+            p.setSigningCertificate(key.getCertificate());
+            p.setCertificateChain(key.getCertificateChain());
+            p.setDigestAlgorithm(DigestAlgorithm.SHA256);
+            eu.europa.esig.dss.xades.signature.XAdESService svc = new eu.europa.esig.dss.xades.signature.XAdESService(verifier(a));
+            if (a.containsKey("tsa")) {
+                svc.setTspSource(new OnlineTSPSource(a.get("tsa")));
+            }
+
+            ToBeSigned d = svc.getDataToSign(doc, p);
+            SignatureValue sv = token.sign(d, DigestAlgorithm.SHA256, key);
+            svc.signDocument(doc, p, sv).save(a.get("out"));
+            System.out.println("signed XAdES " + a.get("level") + " -> " + a.get("out"));
+        }
+    }
+
+    private static void extendXades(java.util.Map<String, String> a) throws Exception {
+        DSSDocument doc = new FileDocument(a.get("in"));
+        eu.europa.esig.dss.xades.XAdESSignatureParameters p = new eu.europa.esig.dss.xades.XAdESSignatureParameters();
+        p.setSignatureLevel(xadesLevel(a.get("level")));
+        if (a.containsKey("content")) {
+            p.setDetachedContents(List.of(new FileDocument(a.get("content"))));
+        }
+
+        eu.europa.esig.dss.xades.signature.XAdESService svc = new eu.europa.esig.dss.xades.signature.XAdESService(verifier(a));
+        svc.setTspSource(new OnlineTSPSource(a.get("tsa")));
+        svc.extendDocument(doc, p).save(a.get("out"));
+        System.out.println("extended XAdES " + a.get("level") + " -> " + a.get("out"));
     }
 
     private static void extend(java.util.Map<String, String> a) throws Exception {

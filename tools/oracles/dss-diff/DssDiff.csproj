@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Compares EU DSS's verdicts with ours on PAdES signatures. Not packed, not part of the solution; build it on demand. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <ArtifactsPath>$(ArtifactsPath)/tools/DssDiff</ArtifactsPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Include="System.Linq" />
+    <Using Include="System.IO" />
+    <Using Include="System" />
+    <Using Include="System.Collections.Generic" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="../../../tests/OneCrypto.AdES.Tests/Pades/PadesMapper.cs" Link="PadesMapper.cs" />
+    <ProjectReference Include="../../../src/OneCrypto.AdES/OneCrypto.AdES.csproj" />
+    <ProjectReference Include="../../../src/OneCrypto.Pdf/OneCrypto.Pdf.csproj" />
+    <ProjectReference Include="../../../src/OneCrypto.Online/OneCrypto.Online.csproj" />
+  </ItemGroup>
+
+</Project>
