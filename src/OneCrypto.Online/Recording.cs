@@ -141,6 +141,12 @@ public sealed class ReplayOptions
 {
     /// <summary>When true (default) a POST matches only a recording made with the same body; when false the body is ignored, for requests that carry a fresh nonce.</summary>
     public bool MatchBody { get; init; } = true;
+
+    /// <summary>
+    /// When true each recorded exchange is served once, in the order it was recorded, so a session that asks the same URL several times (polling an order, a nonce
+    /// that changes with every answer) replays as it happened. When false (default) the first match is served every time.
+    /// </summary>
+    public bool Sequential { get; init; }
 }
 
 /// <summary>
@@ -152,6 +158,7 @@ public sealed class ReplayTransport : ITransport
     private readonly ExchangeLog _log;
     private readonly ReplayOptions _options;
     private readonly List<string> _requests = [];
+    private readonly HashSet<RecordedExchange> _served = [];
 
     /// <summary>Creates a replayer.</summary>
     /// <param name="log">The recordings.</param>
@@ -189,6 +196,17 @@ public sealed class ReplayTransport : ITransport
         {
             if (e.Method == request.Method && e.Uri == request.Uri.AbsoluteUri && (!_options.MatchBody || e.RequestBodySha256 == hash))
             {
+                if (_options.Sequential)
+                {
+                    lock (_served)
+                    {
+                        if (!_served.Add(e))
+                        {
+                            continue;
+                        }
+                    }
+                }
+
                 return ValueTask.FromResult(new TransportResponse(e.Status, [.. e.Headers.Select(h => new KeyValuePair<string, string>(h.Name, h.Value))], new MemoryStream(e.Body, writable: false)));
             }
         }
