@@ -10,6 +10,23 @@ using RecursiveAI.OneCrypto;
 using LoadedItems file = Crypto.Load("server.pfx", _ => password);   // any key or certificate file
 ```
 
+## Getting started
+
+Each common task is one call, and the keys, recipients and `CryptoPolicy` decide the algorithms: under the default policy new keys are hybrid post-quantum, and `CryptoPolicy.Cnsa2` gives ML-DSA-87 and ML-KEM-1024 with no other change. [samples/](samples/README.md) has a complete program for each task (`dotnet run samples/03-cms-sign-with-pfx.cs`); [docs/happy-path.md](docs/happy-path.md) says what each call does.
+
+```csharp
+using RecursiveAI.OneCrypto;
+
+using PkiIdentity ca = Pki.CreateCa("Dev CA");                                  // a development CA
+using PkiIdentity server = Pki.IssueTlsServer(ca, ["localhost", "127.0.0.1"]);  // a TLS certificate from it
+byte[] signature = Cms.SignDetached(data, "signer.pfx", password);              // CMS signature with a PFX
+SignedDataReport report = Cms.VerifyDetached(signature, data, [ca.Certificate]);
+byte[] message = Pgp.Encrypt(data, bob);                                        // OpenPGP to a certificate
+TimestampResult stamp = await Tsa.StampAsync(data, new Uri("https://tsa.example/"), [tsaRoot]);
+```
+
+Coming from another library: [BouncyCastle](docs/migrate/bouncycastle.md), [PgpCore](docs/migrate/pgpcore.md), [System.Security.Cryptography.Pkcs](docs/migrate/system-security-cryptography-pkcs.md).
+
 ## Security
 
 OneCrypto has not been independently audited.

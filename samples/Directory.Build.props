@@ -1,0 +1,10 @@
+<Project>
+
+  <Import Project="$(MSBuildThisFileDirectory)../Directory.Build.props" />
+
+  <PropertyGroup>
+    <!-- Each sample is its own file-based program; without its own output folder they share one and `dotnet run` can start the wrong one. -->
+    <ArtifactsPath>$(ArtifactsPath)/samples/$(MSBuildProjectName)</ArtifactsPath>
+  </PropertyGroup>
+
+</Project>
