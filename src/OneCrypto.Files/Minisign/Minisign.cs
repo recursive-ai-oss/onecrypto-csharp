@@ -418,7 +418,9 @@ public sealed class MinisignSecretKey : IDisposable
         byte[] sk = data[8..72];
         byte[] chk = data[72..104];
         byte[] expect = Checksum(keyId, sk);
-        if (!CryptographicOperations.FixedTimeEquals(expect, chk))
+        // An unprotected key written by minisign has an all-zero checksum field; a protected key always checks out.
+        bool zeroChecksum = !protectedKey && !chk.Any(x => x != 0);
+        if (!zeroChecksum && !CryptographicOperations.FixedTimeEquals(expect, chk))
         {
             throw new MinisignFormatException(SignifyFormatError.WrongPasswordOrCorrupt, "the passphrase is wrong or the key file is damaged");
         }
