@@ -187,7 +187,7 @@ public class QualificationTests
         Certificate cert = QcCa.Value.Issue(PublicKeyInfo.FromAsymmetricAlgorithm(key), DistinguishedName.Create((KnownOids.CommonName, "Qualified Signer")), new CertificateIssueOptions
         {
             Profile = CertificateProfile.SMime,
-            NotBefore = At(2024, 1, 1),
+            NotBefore = At(2024, 6, 1),
             Validity = TimeSpan.FromDays(700),
             SubjectAlternativeNames = [GeneralName.Email("qes@example.test")],
             AdditionalExtensions = [Extension.Create(new QcStatements([new QcStatement(QcStatements.QcComplianceOid, default)]), false), Extension.Create(new CertificatePolicies([new PolicyInformation(QcPolicy, [])]), false)],
