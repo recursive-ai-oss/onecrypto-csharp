@@ -32,11 +32,6 @@ public class PadesTwoPhaseTests
     [InlineData(KeyKind.MlDsa65)]
     public void TheStateSurvivesSerialisationAndTheFilledFileVerifiesAndAugments(KeyKind kind)
     {
-        if (kind == KeyKind.MlDsa65 && !MLDsa.IsSupported)
-        {
-            return;
-        }
-
         TestSigner signer = Kit.Signer(kind);
         using var doc = PdfDocument.Open(PadesKit.Pdf(), new PdfOpenOptions { AllowEditing = true });
         using var file = new MemoryStream();

@@ -156,8 +156,10 @@ internal static class AlgorithmNames
         KnownOids.Sha3256 => "SHA3-256",
         KnownOids.Sha3384 => "SHA3-384",
         KnownOids.Sha3512 => "SHA3-512",
-        _ => SlhDsaName(oid) ?? CompositeKemName(oid) ?? oid,
+        _ => SlhDsaName(oid) ?? CompositeKemName(oid) ?? CompositeSigName(oid) ?? oid,
     };
+
+    private static string? CompositeSigName(string oid) => Primitives.CompositeMlDsa.TryFromOid(oid, out Primitives.CompositeMlDsaSet set) ? "Composite ML-DSA (" + set + ")" : null;
 
     private static string? CompositeKemName(string oid) => Primitives.CompositeMlKem.TryFromOid(oid, out Primitives.CompositeMlKemSet set) ? "Composite ML-KEM (" + set + ")" : null;
 

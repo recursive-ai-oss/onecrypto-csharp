@@ -7,7 +7,7 @@ Behaviour of the key interfaces (`RecursiveAI.OneCrypto.Keys`). A key is somethi
 | Interface | Operations | Backends in the core package |
 |---|---|---|
 | `IKey` | `PublicKey` (`PublicKeyInfo`), `Algorithm`, `Capabilities`, `Dispose` | all |
-| `ISigningKey` | `Sign(data, spec)`, `SignDigest(digest, spec)`, `Supports(spec)`, `DefaultSpec`, async twins | RSA, ECDSA, ML-DSA (platform), Ed25519, Ed448 (library) |
+| `ISigningKey` | `Sign(data, spec)`, `SignDigest(digest, spec)`, `Supports(spec)`, `DefaultSpec`, async twins | RSA, ECDSA (platform); ML-DSA, composite ML-DSA, SLH-DSA, HSS/XMSS, Ed25519, Ed448 (library); platform ML-DSA through `FromMLDsa` for FIPS mode and OS/HSM keys |
 | `IDecryptionKey` | `Decrypt(ciphertext, spec)` (RSA PKCS #1 v1.5, RSA-OAEP, ML-KEM decapsulation), `Supports(spec)`, async twin | RSA, ML-KEM (platform) |
 | `IAgreementKey` | `Agree(peerPublicKey)`, async twin | ECDH (platform), X25519, X448 (library) |
 | `IRsaKey` | `ISigningKey` and `IDecryptionKey` | RSA |
@@ -29,7 +29,8 @@ Behaviour of the key interfaces (`RecursiveAI.OneCrypto.Keys`). A key is somethi
 | `Ecdsa` | same | digest | DER `SEQUENCE { r, s }` (RFC 3279 §2.2.3) or fixed-width `r || s` (`Rfc4754`, IEEE P1363) |
 | `Ed25519` | – | message | 64 octets, pure EdDSA (RFC 8032 §5.1.6) |
 | `Ed448` | – | message + context (default empty) | 114 octets (RFC 8032 §5.2.6) |
-| `MlDsa` | – | message + context (default empty) | FIPS 204 pure signing; the parameter set follows the key |
+| `MlDsa` | – | message + context (default empty) | FIPS 204 pure signing; the parameter set follows the key. `PreparedSignature.PrepareMu` makes the first phase hand out the 64-byte message representative mu instead (`SigningInput.Mu`); `IMuSigningKey.SignMu` signs it, so the signer never sees the document, and the finished signature is an ordinary ML-DSA signature |
+| `CompositeMlDsa` | – | message + context (default empty) | draft-ietf-lamps-pq-composite-sigs-19 §3.2; the algorithm follows the key |
 
 - `Context` is at most 255 octets. X.509 (RFC 8410 §3, RFC 9881) signs with an empty one; a spec with a context has no X.509 identifier (`ToAlgorithmIdentifier` throws `NotSupportedException`), as does a P1363 ECDSA spec.
 - `SignatureSpec.DefaultFor(publicKey)`: RSA gets PKCS #1 v1.5 with SHA-256 (PSS for an RSA-PSS key), ECDSA the hash that matches the curve (≤256 bits SHA-256, ≤384 SHA-384, otherwise SHA-512), the others their only form.
@@ -63,7 +64,7 @@ PreparedSignature ::= SEQUENCE {
 }
 ```
 
-`kind`: 1 RSA PKCS #1, 2 RSA-PSS, 3 ECDSA, 4 Ed25519, 5 Ed448, 6 ML-DSA. `format`: 0 DER, 1 P1363. `hash` is the .NET hash name (`SHA256`) or empty. A reader refuses an unknown version (the message names it), an input kind that does not fit the scheme, a digest of the wrong length, a `data` whose hash is not `toSign`, and any damage, without throwing from `TryDecode`. A later version changes the version number; older readers refuse it rather than guess. The state holds the data for message schemes and for `Prepare`: treat it like the document. It never contains private key material.
+`kind`: 1 RSA PKCS #1, 2 RSA-PSS, 3 ECDSA, 4 Ed25519, 5 Ed448, 6 ML-DSA, 7 SLH-DSA, 8 hash-based, 9 composite ML-DSA. `format`: 0 DER, 1 P1363. `hash` is the .NET hash name (`SHA256`) or empty. A reader refuses an unknown version (the message names it), an input kind that does not fit the scheme, a digest of the wrong length, a `data` whose hash is not `toSign`, and any damage, without throwing from `TryDecode`. A later version changes the version number; older readers refuse it rather than guess. The state holds the data for message schemes and for `Prepare`: treat it like the document. It never contains private key material.
 
 ### OpenPGP
 

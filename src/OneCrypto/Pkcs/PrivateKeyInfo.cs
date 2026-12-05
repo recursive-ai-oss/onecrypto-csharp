@@ -507,15 +507,21 @@ public sealed partial class PrivateKeyInfo : IDisposable
                 }
 
             case KeyAlgorithm.MlDsa:
-                using (MLDsa k = ToMLDsa())
+                using (MlDsaPrivateKey k = ToMlDsaPrivateKey())
                 {
-                    return PublicKeyInfo.Parse(PlatformPostQuantum.SpkiOf(k));
+                    return Spki(k.PublicKey.ToArray());
                 }
 
             case KeyAlgorithm.MlKem:
                 using (MlKemDecapsulationKey k = ToMlKemDecapsulationKey())
                 {
                     return Spki(k.EncapsulationKey.ToArray());
+                }
+
+            case KeyAlgorithm.CompositeMlDsa:
+                using (CompositeMlDsaPrivateKey k = ToCompositeMlDsaPrivateKey())
+                {
+                    return Spki(k.PublicKey.ToArray());
                 }
 
             case KeyAlgorithm.CompositeMlKem:

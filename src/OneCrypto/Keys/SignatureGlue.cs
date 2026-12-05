@@ -35,6 +35,7 @@ internal static class SignatureGlue
             case SignatureKind.Ed448 when spec.Context.IsEmpty:
             case SignatureKind.MlDsa when spec.Context.IsEmpty:
             case SignatureKind.SlhDsa when spec.Context.IsEmpty:
+            case SignatureKind.CompositeMlDsa when spec.Context.IsEmpty:
             case SignatureKind.HashBased:
                 return key.VerifySignature(spec.ToAlgorithmIdentifier(key), data, signature);
             case SignatureKind.Ed448:
@@ -45,6 +46,8 @@ internal static class SignatureGlue
 
                 bool ok = key.KeyBits.Length == 57 && signature.Length == 114 && Primitives.Ed448.Verify(key.KeyBits.Span, data, spec.Context, signature);
                 return ok ? new(SignatureStatus.Valid, name, string.Empty, "RFC 8032 §5.2.7") : new(SignatureStatus.Invalid, name, "The Ed448 signature does not verify.", "RFC 8032 §5.2.7");
+            case SignatureKind.CompositeMlDsa:
+                return PostQuantum.VerifyCompositeMlDsa(key, spec.Context, data, signature, name);
             case SignatureKind.SlhDsa:
                 return VerifySlhDsaWithContext(spec, key, data, signature, name);
             default:
@@ -69,31 +72,8 @@ internal static class SignatureGlue
             : new(SignatureStatus.Invalid, name, "The SLH-DSA signature does not verify.", "FIPS 205 §10.3");
     }
 
-    private static SignatureVerification VerifyMlDsaWithContext(SignatureSpec spec, PublicKeyInfo key, ReadOnlySpan<byte> data, ReadOnlySpan<byte> signature, string name)
-    {
-        if (key.KeyAlgorithm != KeyAlgorithm.MlDsa)
-        {
-            return new(SignatureStatus.KeyMismatch, name, $"ML-DSA needs an ML-DSA key; the key is {key.Algorithm.Name}.", "RFC 9881 §4");
-        }
-
-        if (!MLDsa.IsSupported)
-        {
-            return new(SignatureStatus.AlgorithmNotSupported, name, $"ML-DSA is not available on {RuntimeInformation.OSDescription}.", "FIPS 204");
-        }
-
-        try
-        {
-            MLDsaAlgorithm which = key.Algorithm.Oid switch { KnownOids.MlDsa44 => MLDsaAlgorithm.MLDsa44, KnownOids.MlDsa65 => MLDsaAlgorithm.MLDsa65, _ => MLDsaAlgorithm.MLDsa87 };
-            using MLDsa k = MLDsa.ImportMLDsaPublicKey(which, key.KeyBits.Span);
-            return k.VerifyData(data, signature, spec.Context)
-                ? new(SignatureStatus.Valid, name, string.Empty, "FIPS 204 §5.3")
-                : new(SignatureStatus.Invalid, name, "The ML-DSA signature does not verify.", "FIPS 204 §5.3");
-        }
-        catch (CryptographicException e)
-        {
-            return new(SignatureStatus.Invalid, name, "The platform could not check the signature: " + e.Message, "FIPS 204 §5.3");
-        }
-    }
+    private static SignatureVerification VerifyMlDsaWithContext(SignatureSpec spec, PublicKeyInfo key, ReadOnlySpan<byte> data, ReadOnlySpan<byte> signature, string name) =>
+        PostQuantum.VerifyMlDsaWithContext(key, data, signature, spec.Context, name, "FIPS 204 §5.3", platform: false);
 
     /// <summary>Checks a signature over a digest the caller computed (RSA and ECDSA only).</summary>
     public static SignatureVerification VerifyDigest(SignatureSpec spec, PublicKeyInfo key, ReadOnlySpan<byte> digest, ReadOnlySpan<byte> signature)

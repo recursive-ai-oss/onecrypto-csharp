@@ -28,7 +28,7 @@ The streaming readers also keep the small elements around streamed content (reci
 
 ## SignedData
 
-Every signature kind the platform and our primitives have: RSA PKCS #1 v1.5, RSASSA-PSS (RFC 4056), ECDSA P-256/384/521, Ed25519 and Ed448 (RFC 8419, with SHA-512 and SHAKE256 as the digest), ML-DSA (RFC 9882) where the platform has it, SLH-DSA (RFC 9814) verification through the preview path of the X.509 models. Signers are written in the order given, so report index *i* is signer *i*.
+Every signature kind the platform and our primitives have: RSA PKCS #1 v1.5, RSASSA-PSS (RFC 4056), ECDSA P-256/384/521, Ed25519 and Ed448 (RFC 8419, with SHA-512 and SHAKE256 as the digest), ML-DSA (RFC 9882), SLH-DSA (RFC 9814), HSS/LMS (RFC 9708) and composite ML-DSA (draft-ietf-lamps-pq-composite-sigs-19; digest SHA-512), all on the library's own implementations on every platform. Signers are written in the order given, so report index *i* is signer *i*.
 
 Defaults of the builder: signed attributes on (content-type, message-digest, ESS signing-certificate-v2); signing time only when the spec gives one; the digest follows the signature algorithm; `rsaEncryption` is written as the signature algorithm for PKCS #1 v1.5.
 

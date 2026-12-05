@@ -22,6 +22,8 @@ public enum SignatureKind
     SlhDsa = 7,
     /// <summary>A stateful hash-based signature over the message: HSS/LMS (RFC 8554), XMSS or XMSS^MT (RFC 8391). The scheme follows the key. Every signature uses up a one-time leaf.</summary>
     HashBased = 8,
+    /// <summary>Composite ML-DSA (draft-ietf-lamps-pq-composite-sigs): ML-DSA and a traditional signature over one message representative, with an application context, empty by default. The algorithm follows the key.</summary>
+    CompositeMlDsa = 9,
 }
 
 /// <summary>How a signature is encoded on the wire.</summary>
@@ -115,6 +117,18 @@ public sealed class SignatureSpec : IEquatable<SignatureSpec>
         return new(SignatureKind.MlDsa, default, EcdsaSignatureFormat.Der, context.ToArray());
     }
 
+    /// <summary>Composite ML-DSA with an application context of at most 255 octets (draft §3.2); empty is what X.509 uses. The algorithm follows the key.</summary>
+    /// <exception cref="ArgumentException">The context is longer than 255 octets.</exception>
+    public static SignatureSpec CompositeMlDsa(ReadOnlySpan<byte> context = default)
+    {
+        if (context.Length > 255)
+        {
+            throw new ArgumentException("A composite ML-DSA context is at most 255 octets.", nameof(context));
+        }
+
+        return new(SignatureKind.CompositeMlDsa, default, EcdsaSignatureFormat.Der, context.ToArray());
+    }
+
     /// <summary>A hash-based signature (HSS/LMS, XMSS, XMSS^MT) over the message. It has no hash or context to choose; the key decides.</summary>
     public static SignatureSpec HashBased() => new(SignatureKind.HashBased, default, EcdsaSignatureFormat.Der, []);
 
@@ -148,6 +162,7 @@ public sealed class SignatureSpec : IEquatable<SignatureSpec>
             case KeyAlgorithm.Ed448: return Ed448();
             case KeyAlgorithm.MlDsa: return MlDsa();
             case KeyAlgorithm.SlhDsa: return SlhDsa();
+            case KeyAlgorithm.CompositeMlDsa: return CompositeMlDsa();
             case KeyAlgorithm.HssLms or KeyAlgorithm.Xmss or KeyAlgorithm.XmssMt: return HashBased();
             default: throw new ArgumentException($"A {key.Algorithm.Name} key has no signature scheme here.", nameof(key));
         }
@@ -201,10 +216,10 @@ public sealed class SignatureSpec : IEquatable<SignatureSpec>
                     return AlgorithmIdentifier.Create(key.Algorithm.Oid);
                 }
 
-                KeyAlgorithm expected = Kind == SignatureKind.SlhDsa ? KeyAlgorithm.SlhDsa : KeyAlgorithm.MlDsa;
+                KeyAlgorithm expected = Kind == SignatureKind.SlhDsa ? KeyAlgorithm.SlhDsa : Kind == SignatureKind.CompositeMlDsa ? KeyAlgorithm.CompositeMlDsa : KeyAlgorithm.MlDsa;
                 if (key is null || key.KeyAlgorithm != expected)
                 {
-                    throw new NotSupportedException($"The {(Kind == SignatureKind.SlhDsa ? "SLH-DSA" : "ML-DSA")} identifier follows the key's parameter set; pass the public key.");
+                    throw new NotSupportedException($"The {(Kind == SignatureKind.SlhDsa ? "SLH-DSA" : Kind == SignatureKind.CompositeMlDsa ? "composite ML-DSA" : "ML-DSA")} identifier follows the key's parameter set; pass the public key.");
                 }
 
                 return AlgorithmIdentifier.Create(key.Algorithm.Oid);
@@ -223,6 +238,7 @@ public sealed class SignatureSpec : IEquatable<SignatureSpec>
             SignatureKind.Ed25519 => key.KeyAlgorithm == KeyAlgorithm.Ed25519,
             SignatureKind.Ed448 => key.KeyAlgorithm == KeyAlgorithm.Ed448,
             SignatureKind.SlhDsa => key.KeyAlgorithm == KeyAlgorithm.SlhDsa,
+            SignatureKind.CompositeMlDsa => key.KeyAlgorithm == KeyAlgorithm.CompositeMlDsa,
             SignatureKind.HashBased => key.KeyAlgorithm is KeyAlgorithm.HssLms or KeyAlgorithm.Xmss or KeyAlgorithm.XmssMt,
             _ => key.KeyAlgorithm == KeyAlgorithm.MlDsa,
         };
@@ -273,6 +289,7 @@ public sealed class SignatureSpec : IEquatable<SignatureSpec>
         SignatureKind.Ed25519 => "Ed25519",
         SignatureKind.Ed448 => "Ed448",
         SignatureKind.SlhDsa => "SLH-DSA",
+        SignatureKind.CompositeMlDsa => "composite ML-DSA",
         SignatureKind.HashBased => "hash-based signature",
         _ => "ML-DSA",
     };
@@ -304,7 +321,7 @@ public sealed class SignatureSpec : IEquatable<SignatureSpec>
         byte[] ctx = s.ReadOctetStringBytes();
         s.ThrowIfNotEmpty();
         bool digestKind = kind is SignatureKind.RsaPkcs1 or SignatureKind.RsaPss or SignatureKind.Ecdsa;
-        bool contextKind = kind is SignatureKind.Ed448 or SignatureKind.MlDsa or SignatureKind.SlhDsa;
+        bool contextKind = kind is SignatureKind.Ed448 or SignatureKind.MlDsa or SignatureKind.SlhDsa or SignatureKind.CompositeMlDsa;
 
         // One canonical encoding per spec: fields that do not apply to a scheme must be empty, so a state re-encodes to the octets it was read from.
         if (!Enum.IsDefined(kind) || !Enum.IsDefined(format) || ctx.Length > 255
@@ -322,6 +339,7 @@ public sealed class SignatureSpec : IEquatable<SignatureSpec>
             SignatureKind.Ed25519 => Ed25519(),
             SignatureKind.Ed448 => Ed448(ctx),
             SignatureKind.SlhDsa => SlhDsa(ctx),
+            SignatureKind.CompositeMlDsa => CompositeMlDsa(ctx),
             SignatureKind.HashBased => HashBased(),
             _ => MlDsa(ctx),
         };

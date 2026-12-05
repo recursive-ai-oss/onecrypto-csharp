@@ -112,11 +112,25 @@ public static class PrivateKey
         return new EcdhBackend(key, ownsKey);
     }
 
-    /// <summary>Wraps an ML-DSA private key (FIPS 204). Needs a platform with ML-DSA.</summary>
+    /// <summary>Wraps one of the library's ML-DSA private keys (FIPS 204). This is the default route on every platform; the key also signs a message representative (external mu) for two-phase signing.</summary>
+    public static IMuSigningKey FromMlDsaPrivateKey(MlDsaPrivateKey key, bool ownsKey = false)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        return new OwnMlDsaBackend(key, ownsKey);
+    }
+
+    /// <summary>Wraps a platform ML-DSA private key (FIPS 204): for keys the operating system, a TPM or an HSM holds, and for FIPS mode. Needs a platform with ML-DSA.</summary>
     public static ISigningKey FromMLDsa(MLDsa key, bool ownsKey = false)
     {
         ArgumentNullException.ThrowIfNull(key);
         return new MlDsaBackend(key, ownsKey);
+    }
+
+    /// <summary>Wraps a composite ML-DSA private key (draft-ietf-lamps-pq-composite-sigs): ML-DSA with Ed25519, Ed448, ECDSA or RSA, signed together over one message representative.</summary>
+    public static ISigningKey FromCompositeMlDsa(CompositeMlDsaPrivateKey key, bool ownsKey = false)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        return new CompositeMlDsaBackend(key, ownsKey);
     }
 
     /// <summary>Wraps one of the library's SLH-DSA private keys (FIPS 205). This is the default route on every platform.</summary>
@@ -442,6 +456,60 @@ public static class PrivateKey
         }
     }
 
+    private sealed class OwnMlDsaBackend : Backend<MlDsaPrivateKey>, IMuSigningKey
+    {
+        public OwnMlDsaBackend(MlDsaPrivateKey key, bool owns)
+            : base(key, owns, Ed(Pkcs.PrivateKeyInfo.MlDsaOid(key.Parameters), key.PublicKey.ToArray()), KeyCapabilities.Sign)
+        {
+        }
+
+        public SignatureSpec DefaultSpec => SignatureSpec.MlDsa();
+
+        public bool Supports(SignatureSpec spec) => spec.Kind == SignatureKind.MlDsa;
+
+        public byte[] Sign(ReadOnlySpan<byte> data, SignatureSpec spec)
+        {
+            Live();
+            if (!Supports(spec))
+            {
+                throw NotThis(spec, "ML-DSA");
+            }
+
+            // FIPS 204 Algorithm 2: the hedged variant draws 32 fresh random bytes for every signature.
+            var sig = new byte[MlDsaScheme.GetSignatureSize(Key.Parameters)];
+            Span<byte> rnd = stackalloc byte[MlDsaScheme.RandomnessSize];
+            RandomNumberGenerator.Fill(rnd);
+            if (!Key.TrySign(data, spec.Context, rnd, sig, out int written) || written != sig.Length)
+            {
+                throw new CryptographicException("ML-DSA signing failed.");
+            }
+
+            return sig;
+        }
+
+        public byte[] SignMu(ReadOnlySpan<byte> mu, SignatureSpec spec)
+        {
+            Live();
+            if (!Supports(spec))
+            {
+                throw NotThis(spec, "ML-DSA");
+            }
+
+            // FIPS 204 Algorithm 7 with an externally computed mu (the message representative): the signer never sees the message.
+            var sig = new byte[MlDsaScheme.GetSignatureSize(Key.Parameters)];
+            Span<byte> rnd = stackalloc byte[MlDsaScheme.RandomnessSize];
+            RandomNumberGenerator.Fill(rnd);
+            if (!Key.TrySignMu(mu, rnd, sig, out int written) || written != sig.Length)
+            {
+                throw new CryptographicException("ML-DSA signing failed.");
+            }
+
+            return sig;
+        }
+
+        public byte[] SignDigest(ReadOnlySpan<byte> digest, SignatureSpec spec) => throw new NotSupportedException("ML-DSA signs the message, not a digest.");
+    }
+
     private sealed class MlDsaBackend : Backend<MLDsa>, ISigningKey
     {
         public MlDsaBackend(MLDsa key, bool owns)
@@ -499,6 +567,31 @@ public static class PrivateKey
         }
 
         public byte[] SignDigest(ReadOnlySpan<byte> digest, SignatureSpec spec) => throw new NotSupportedException("Hash-based signatures sign the message, not a digest.");
+    }
+
+    private sealed class CompositeMlDsaBackend : Backend<CompositeMlDsaPrivateKey>, ISigningKey
+    {
+        public CompositeMlDsaBackend(CompositeMlDsaPrivateKey key, bool owns)
+            : base(key, owns, Ed(CompositeMlDsa.GetOid(key.Set), key.PublicKey.ToArray()), KeyCapabilities.Sign)
+        {
+        }
+
+        public SignatureSpec DefaultSpec => SignatureSpec.CompositeMlDsa();
+
+        public bool Supports(SignatureSpec spec) => spec.Kind == SignatureKind.CompositeMlDsa;
+
+        public byte[] Sign(ReadOnlySpan<byte> data, SignatureSpec spec)
+        {
+            Live();
+            if (!Supports(spec))
+            {
+                throw NotThis(spec, "composite ML-DSA");
+            }
+
+            return Key.Sign(data, spec.Context);
+        }
+
+        public byte[] SignDigest(ReadOnlySpan<byte> digest, SignatureSpec spec) => throw new NotSupportedException("Composite ML-DSA signs the message, not a digest.");
     }
 
     private sealed class SlhDsaBackend : Backend<SlhDsaPrivateKey>, ISigningKey

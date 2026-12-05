@@ -100,6 +100,28 @@ public sealed partial record CryptoPolicy
     public PostQuantumKemSuite NewKemSuite { get; init; } = PostQuantumKemSuite.X25519MlKem768;
 
     /// <summary>
+    /// Generates a signing key of the algorithm <see cref="NewSignatureSuite"/> names: ECDSA P-256 for <see cref="PostQuantumSignatureSuite.Classical"/>,
+    /// composite ML-DSA-65 with Ed25519 for the <c>Standard</c> default, ML-DSA-87 for <c>Cnsa2</c>. The caller disposes the key.
+    /// </summary>
+    public Keys.ISigningKey GenerateSigningKey() => NewSignatureSuite switch
+    {
+        PostQuantumSignatureSuite.CompositeMlDsa65Ed25519 => Keys.PrivateKey.FromCompositeMlDsa(Primitives.CompositeMlDsaPrivateKey.Generate(Primitives.CompositeMlDsaSet.MlDsa65Ed25519), ownsKey: true),
+        PostQuantumSignatureSuite.MlDsa87 => Keys.PrivateKey.FromMlDsaPrivateKey(Primitives.MlDsaPrivateKey.Generate(Primitives.MlDsaParameterSet.MlDsa87), ownsKey: true),
+        _ => Keys.PrivateKey.FromECDsa(System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256), ownsKey: true),
+    };
+
+    /// <summary>
+    /// Generates a decryption key of the algorithm <see cref="NewKemSuite"/> names: RSA-3072 for <see cref="PostQuantumKemSuite.Classical"/>, composite
+    /// ML-KEM-768 with X25519 for the <c>Standard</c> default, ML-KEM-1024 for <c>Cnsa2</c>. The caller disposes the key.
+    /// </summary>
+    public Keys.IDecryptionKey GenerateDecryptionKey() => NewKemSuite switch
+    {
+        PostQuantumKemSuite.X25519MlKem768 => Keys.PrivateKey.FromCompositeMlKem(Primitives.CompositeMlKemPrivateKey.Generate(Primitives.CompositeMlKemSet.MlKem768X25519), ownsKey: true),
+        PostQuantumKemSuite.MlKem1024 => Keys.PrivateKey.FromMlKemDecapsulationKey(Primitives.MlKemDecapsulationKey.Generate(Primitives.MlKemSet.MlKem1024), ownsKey: true),
+        _ => Keys.PrivateKey.FromRsa(System.Security.Cryptography.RSA.Create(3072), ownsKey: true),
+    };
+
+    /// <summary>
     /// Classifies an algorithm against a quantum computer and today's attackers: quantum-vulnerable, hybrid, post-quantum, symmetric-ok or weak.
     /// Under <see cref="Cnsa2"/> the note also says when a parameter set is below the CNSA 2.0 level.
     /// </summary>

@@ -221,11 +221,6 @@ public class PadesRoundTripTests
     [InlineData(KeyKind.MlDsa65)]
     public void KeysThatSignTheAttributesThemselvesRoundTripAtEveryLevel(KeyKind kind)
     {
-        if (kind == KeyKind.MlDsa65 && !MLDsa.IsSupported)
-        {
-            return;
-        }
-
         TestSigner signer = Kit.Signer(kind);
         DateTimeOffset at = Kit.Now;
         DateTimeOffset later = at.AddHours(1);

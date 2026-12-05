@@ -16,6 +16,21 @@ public class PostQuantumPolicyTests
     }
 
     [Fact]
+    public void NewKeysFollowThePresetsSuites()
+    {
+        using RecursiveAI.OneCrypto.Keys.ISigningKey std = CryptoPolicy.Standard.GenerateSigningKey();
+        Assert.Equal(KeyAlgorithm.CompositeMlDsa, std.PublicKey.KeyAlgorithm);
+        using RecursiveAI.OneCrypto.Keys.ISigningKey cnsa = CryptoPolicy.Cnsa2.GenerateSigningKey();
+        Assert.Equal(RecursiveAI.OneCrypto.KnownOids.MlDsa87, cnsa.PublicKey.Algorithm.Oid);
+        using RecursiveAI.OneCrypto.Keys.IDecryptionKey kem = CryptoPolicy.Standard.GenerateDecryptionKey();
+        Assert.Equal(KeyAlgorithm.CompositeMlKem, kem.PublicKey.KeyAlgorithm);
+        using RecursiveAI.OneCrypto.Keys.IDecryptionKey kem1024 = CryptoPolicy.Cnsa2.GenerateDecryptionKey();
+        Assert.Equal(RecursiveAI.OneCrypto.KnownOids.MlKem1024, kem1024.PublicKey.Algorithm.Oid);
+        using RecursiveAI.OneCrypto.Keys.ISigningKey classical = (CryptoPolicy.Standard with { NewSignatureSuite = PostQuantumSignatureSuite.Classical }).GenerateSigningKey();
+        Assert.Equal(KeyAlgorithm.EllipticCurve, classical.PublicKey.KeyAlgorithm);
+    }
+
+    [Fact]
     public void PresetsChooseHybridOrPostQuantumOnly()
     {
         Assert.Equal(PostQuantumSignatureSuite.CompositeMlDsa65Ed25519, CryptoPolicy.Standard.NewSignatureSuite);

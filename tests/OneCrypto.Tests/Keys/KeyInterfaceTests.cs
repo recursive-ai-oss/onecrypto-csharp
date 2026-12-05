@@ -88,9 +88,8 @@ public class KeyInterfaceTests
     [Fact]
     public void MlDsaSignsWithAndWithoutContext()
     {
-        Assert.SkipUnless(MLDsa.IsSupported, "ML-DSA is not available on this platform");
-        using MLDsa m = MLDsa.GenerateKey(MLDsaAlgorithm.MLDsa65);
-        using ISigningKey k = PrivateKey.FromMLDsa(m);
+        using RecursiveAI.OneCrypto.Primitives.MlDsaPrivateKey m = RecursiveAI.OneCrypto.Primitives.MlDsaPrivateKey.Generate(RecursiveAI.OneCrypto.Primitives.MlDsaParameterSet.MlDsa65);
+        using ISigningKey k = PrivateKey.FromMlDsaPrivateKey(m);
         RoundTrip(k, SignatureSpec.MlDsa());
         RoundTrip(k, SignatureSpec.MlDsa("c"u8));
         Assert.False(SignatureSpec.MlDsa().Verify(k.PublicKey, Message, k.Sign(Message, SignatureSpec.MlDsa("c"u8))).IsValid);
@@ -207,12 +206,12 @@ public class KeyInterfaceTests
         using Ed448PrivateKey e4 = Ed448PrivateKey.Generate();
         using ISigningKey k448 = PrivateKey.FromEd448(e4);
         var cases = new List<(string Name, ISigningKey Key, SignatureSpec Spec)> { ("ed25519", k25, SignatureSpec.Ed25519()), ("ed448", k448, SignatureSpec.Ed448()) };
-        MLDsa? ml = null;
+        RecursiveAI.OneCrypto.Primitives.MlDsaPrivateKey? ml = null;
         ISigningKey? mlKey = null;
-        if (MLDsa.IsSupported && OpenSslTool.Has("ML-DSA-65"))
+        if (OpenSslTool.Has("ML-DSA-65"))
         {
-            ml = MLDsa.GenerateKey(MLDsaAlgorithm.MLDsa65);
-            mlKey = PrivateKey.FromMLDsa(ml);
+            ml = RecursiveAI.OneCrypto.Primitives.MlDsaPrivateKey.Generate(RecursiveAI.OneCrypto.Primitives.MlDsaParameterSet.MlDsa65);
+            mlKey = PrivateKey.FromMlDsaPrivateKey(ml);
             cases.Add(("mldsa65", mlKey, SignatureSpec.MlDsa()));
         }
 
