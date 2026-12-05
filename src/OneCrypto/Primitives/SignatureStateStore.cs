@@ -124,6 +124,12 @@ public sealed class InMemorySignatureStateStore : ISignatureStateStore
 
     private void Bind(ulong capacity)
     {
+        if (_next > capacity)
+        {
+            // A counter beyond the capacity cannot belong to this key, and would make "remaining" wrap around to a huge number.
+            throw new SignatureStateException("The store's counter is beyond the key's capacity.");
+        }
+
         if (_capacity == 0)
         {
             _capacity = capacity;
@@ -245,7 +251,11 @@ public sealed class FileSignatureStateStore : ISignatureStateStore
             using FileStream fs = OpenExclusive();
             Span<byte> both = stackalloc byte[RecordSize * 2]; // fixed small buffer
             fs.Position = 0;
-            fs.ReadExactly(both);
+            if (fs.Read(both) < both.Length || fs.Length < both.Length)
+            {
+                // A truncated file is damage like any other: report it as such, never as a bare end-of-stream error.
+                throw new SignatureStateException("The signature state file is truncated; it is damaged and the key must not be used.");
+            }
             bool okA = Decode(both[..RecordSize], out ulong seqA, out ulong nextA, out ulong capA);
             bool okB = Decode(both[RecordSize..], out ulong seqB, out ulong nextB, out ulong capB);
             if (!okA && !okB)

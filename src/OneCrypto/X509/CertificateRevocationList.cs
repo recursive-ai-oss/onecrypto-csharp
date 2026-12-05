@@ -295,7 +295,9 @@ public sealed class CertificateRevocationList : IEquatable<CertificateRevocation
 
     /// <summary>Checks the list's signature with the CRL issuer's public key over the received <c>tbsCertList</c> octets.</summary>
     /// <remarks>Only the signature is checked: scope, freshness and the issuer's authority belong to the validator.</remarks>
-    public SignatureVerification VerifySignature(PublicKeyInfo issuerKey)
+    public SignatureVerification VerifySignature(PublicKeyInfo issuerKey) => VerifySignature(issuerKey, false);
+
+    internal SignatureVerification VerifySignature(PublicKeyInfo issuerKey, bool platformPq)
     {
         ArgumentNullException.ThrowIfNull(issuerKey);
         try
@@ -311,7 +313,7 @@ public sealed class CertificateRevocationList : IEquatable<CertificateRevocation
                 return new(SignatureStatus.Invalid, outer.Name, "The signature BIT STRING has unused bits.", "RFC 5280 §5.1.1.3");
             }
 
-            return issuerKey.VerifySignature(outer, _tbs.Span, Signature.Span);
+            return issuerKey.VerifySignature(outer, _tbs.Span, Signature.Span, platformPq);
         }
         catch (X509ParseException e)
         {

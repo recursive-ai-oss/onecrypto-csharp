@@ -32,6 +32,12 @@ internal static class Program
             return LmsSignTiming.Run();
         }
 
+        // ONECRYPTO_KECCAK4=scalar forces the single-state permutation in the four-way users, to measure what the vector path buys.
+        if (Environment.GetEnvironmentVariable("ONECRYPTO_KECCAK4") == "scalar")
+        {
+            RecursiveAI.OneCrypto.Primitives.Fallback.Keccak4.UseVectors = false;
+        }
+
         bool quick = false;
         string? summaryFile = null;
         var rest = new List<string>();

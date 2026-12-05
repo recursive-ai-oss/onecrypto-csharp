@@ -20,6 +20,11 @@ internal sealed class SignatureBuilder : IDisposable
         _key = key;
         _type = type;
         KeyPacket kp = key.Key.Packet;
+        if (policy.FipsMode && PqcSessionKeys.IsPostQuantum(kp.Algorithm))
+        {
+            throw PqcSessionKeys.FipsRefusal(kp.Algorithm);
+        }
+
         _hash = hash ?? DefaultHash(kp);
         if (PgpHash.IsManaged(_hash))
         {
@@ -180,6 +185,9 @@ public sealed class PgpWriteOptions
 {
     /// <summary>The signing time and the time recipients' keys are judged at. Required; there is no default clock.</summary>
     public required DateTimeOffset Now { get; init; }
+
+    /// <summary>For the fix commands: the data is a finished packet stream (an inner message with its own signatures and compression); it is encrypted as it is.</summary>
+    internal bool InnerIsPacketStream { get; init; }
 
     /// <summary>Keys that sign the message (inline, one-pass) or the data (detached and cleartext).</summary>
     public IReadOnlyList<PgpSecretKey> Signers { get; init; } = [];
@@ -352,6 +360,20 @@ public static partial class PgpMessageWriter
         foreach (PgpCertificate c in o.Recipients)
         {
             bool classical = o.ClassicalOnlyRecipients.Any(x => x.Fingerprint.AsSpan().SequenceEqual(c.Fingerprint));
+            if (!classical && policy.PostQuantum == PostQuantumMode.Off)
+            {
+                // PostQuantumMode.Off prefers a classical encryption key for every recipient, as the per-recipient list does for one; a
+                // recipient who has only a post-quantum key still gets it, since refusing would help nobody.
+                try
+                {
+                    keys.Add(EncryptionKey(c, o.Now, policy, classicalOnly: true));
+                    continue;
+                }
+                catch (PgpException e) when (e.Failure == PgpFailure.KeyCannotPerform)
+                {
+                }
+            }
+
             keys.Add(EncryptionKey(c, o.Now, policy, classical));
         }
 
@@ -516,11 +538,24 @@ public static partial class PgpMessageWriter
     {
         PgpKey? best = null;
         bool tooSmall = false;
+        PublicKeyAlgorithm? fipsSkipped = null;
         foreach (PgpKey k in c.Keys)
         {
             PgpKeyState st = k.StateAt(now);
             bool algOk = k.Algorithm is PublicKeyAlgorithm.Rsa or PublicKeyAlgorithm.RsaEncryptOnly or PublicKeyAlgorithm.Ecdh or PublicKeyAlgorithm.X25519 or PublicKeyAlgorithm.X448 or PublicKeyAlgorithm.MlKem768X25519 or PublicKeyAlgorithm.MlKem1024X448 or PublicKeyAlgorithm.LibrePgpKyber;
             if (classicalOnly && IsPostQuantum(k))
+            {
+                continue;
+            }
+
+            if (policy.FipsMode && IsPostQuantum(k))
+            {
+                fipsSkipped = k.Algorithm;
+                continue;
+            }
+
+            // RFC 9980 §3.5: a post-quantum key in a version it is not allowed in is not a key to encrypt to.
+            if (!PqcSessionKeys.KeyVersionAllowed(k.Algorithm, k.Packet.Version))
             {
                 continue;
             }
@@ -549,6 +584,11 @@ public static partial class PgpMessageWriter
         if (best is not null && policy.PostQuantum == PostQuantumMode.PostQuantumOnly && !IsPostQuantum(best))
         {
             throw new PgpException(PgpFailure.PolicyViolation, "The policy allows only post-quantum encryption keys for new data and the certificate has none.");
+        }
+
+        if (best is null && fipsSkipped is { } refused)
+        {
+            throw PqcSessionKeys.FipsRefusal(refused);
         }
 
         return best ?? throw (tooSmall
@@ -656,6 +696,12 @@ public static partial class PgpMessageWriter
     /// <summary>The inner message: optional compression, optional one-pass signatures around a streamed literal packet.</summary>
     private static void WriteInner(Stream plaintext, Stream sink, PgpWriteOptions o, CryptoPolicy policy)
     {
+        if (o.InnerIsPacketStream)
+        {
+            plaintext.CopyTo(sink);
+            return;
+        }
+
         if (o.Compression != CompressionAlgorithm.Uncompressed)
         {
             // RFC 9580 §5.6: the compressed packet holds the whole inner message, signatures included. BZip2 has no platform support here.

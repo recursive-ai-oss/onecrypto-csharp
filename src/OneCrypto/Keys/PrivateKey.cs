@@ -150,14 +150,14 @@ public static class PrivateKey
         return new HashBasedBackend<HssPrivateKey>(key, ownsKey, KnownOids.HssLmsHashSig, key.PublicKey.ToArray(), static (k, m) => k.Sign(m));
     }
 
-    /// <summary>Wraps an XMSS private key (RFC 8391); see <see cref="FromHss"/> for the state rule.</summary>
+    /// <summary>Wraps an XMSS private key (RFC 8391); see <see cref="FromHss(HssPrivateKey, bool)"/> for the state rule.</summary>
     public static ISigningKey FromXmss(XmssPrivateKey key, bool ownsKey = false)
     {
         ArgumentNullException.ThrowIfNull(key);
         return new HashBasedBackend<XmssPrivateKey>(key, ownsKey, KnownOids.XmssHashSig, key.PublicKey.ToArray(), static (k, m) => k.Sign(m));
     }
 
-    /// <summary>Wraps an XMSS^MT private key (RFC 8391); see <see cref="FromHss"/> for the state rule.</summary>
+    /// <summary>Wraps an XMSS^MT private key (RFC 8391); see <see cref="FromHss(HssPrivateKey, bool)"/> for the state rule.</summary>
     public static ISigningKey FromXmssMt(XmssMtPrivateKey key, bool ownsKey = false)
     {
         ArgumentNullException.ThrowIfNull(key);
@@ -317,6 +317,144 @@ public static class PrivateKey
         "ML-KEM-768" => KnownOids.MlKem768,
         _ => KnownOids.MlKem1024,
     }, pub);
+
+    // ---- FIPS mode ----
+    // Under CryptoPolicy.FipsMode a post-quantum key the library holds is handed to the platform and every operation runs there; where the platform lacks
+    // the algorithm, or has no such algorithm at all (the composites and the hash-based schemes), the call refuses with AlgorithmNotSupported. It never
+    // runs the library's own code. Without the switch these overloads are the ones above.
+
+    private static AlgorithmNotSupportedException FipsRefusal(string algorithm) =>
+        Platform.NotSupported(algorithm, "FIPS mode sends post-quantum operations to the platform, which has no " + algorithm);
+
+    /// <summary>As <see cref="FromMlDsaPrivateKey(MlDsaPrivateKey, bool)"/>, but under FIPS mode the key is copied into the platform's ML-DSA and signs there (the copy is owned by the result; with <paramref name="ownsKey"/> the library's key is disposed).</summary>
+    /// <exception cref="AlgorithmNotSupportedException">FIPS mode is on and the platform has no ML-DSA.</exception>
+    public static ISigningKey FromMlDsaPrivateKey(MlDsaPrivateKey key, Policy.CryptoPolicy policy, bool ownsKey = false)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        ArgumentNullException.ThrowIfNull(policy);
+        if (!policy.FipsMode)
+        {
+            return FromMlDsaPrivateKey(key, ownsKey);
+        }
+
+        MLDsa platform = PlatformPostQuantum.HandOver(key);
+        if (ownsKey)
+        {
+            key.Dispose();
+        }
+
+        return FromMLDsa(platform, ownsKey: true);
+    }
+
+    /// <summary>As <see cref="FromSlhDsa(SlhDsaPrivateKey, bool)"/>, but under FIPS mode the key is copied into the platform's SLH-DSA and signs there.</summary>
+    /// <exception cref="AlgorithmNotSupportedException">FIPS mode is on and the platform has no SLH-DSA.</exception>
+    public static ISigningKey FromSlhDsa(SlhDsaPrivateKey key, Policy.CryptoPolicy policy, bool ownsKey = false)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        ArgumentNullException.ThrowIfNull(policy);
+        if (!policy.FipsMode)
+        {
+            return FromSlhDsa(key, ownsKey);
+        }
+
+        PlatformPostQuantum.SlhDsaHandle platform = PlatformPostQuantum.HandOver(key);
+        if (ownsKey)
+        {
+            key.Dispose();
+        }
+
+        return new PlatformSlhDsaBackend(platform);
+    }
+
+    /// <summary>As <see cref="FromMlKemDecapsulationKey(MlKemDecapsulationKey, bool)"/>, but under FIPS mode the key is copied into the platform's ML-KEM and decapsulates there.</summary>
+    /// <exception cref="AlgorithmNotSupportedException">FIPS mode is on and the platform has no ML-KEM.</exception>
+    public static IDecryptionKey FromMlKemDecapsulationKey(MlKemDecapsulationKey key, Policy.CryptoPolicy policy, bool ownsKey = false)
+    {
+        ArgumentNullException.ThrowIfNull(key);
+        ArgumentNullException.ThrowIfNull(policy);
+        if (!policy.FipsMode)
+        {
+            return FromMlKemDecapsulationKey(key, ownsKey);
+        }
+
+        MLKem platform = PlatformPostQuantum.HandOver(key);
+        if (ownsKey)
+        {
+            key.Dispose();
+        }
+
+        return FromMLKem(platform, ownsKey: true);
+    }
+
+    /// <summary>As <see cref="FromCompositeMlDsa(CompositeMlDsaPrivateKey, bool)"/>; refused under FIPS mode, because the platform has no composite ML-DSA.</summary>
+    /// <exception cref="AlgorithmNotSupportedException">FIPS mode is on.</exception>
+    public static ISigningKey FromCompositeMlDsa(CompositeMlDsaPrivateKey key, Policy.CryptoPolicy policy, bool ownsKey = false)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        return policy.FipsMode ? throw FipsRefusal("composite ML-DSA") : FromCompositeMlDsa(key, ownsKey);
+    }
+
+    /// <summary>As <see cref="FromCompositeMlKem(CompositeMlKemPrivateKey, bool)"/>; refused under FIPS mode, because the platform has no composite ML-KEM.</summary>
+    /// <exception cref="AlgorithmNotSupportedException">FIPS mode is on.</exception>
+    public static IDecryptionKey FromCompositeMlKem(CompositeMlKemPrivateKey key, Policy.CryptoPolicy policy, bool ownsKey = false)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        return policy.FipsMode ? throw FipsRefusal("composite ML-KEM") : FromCompositeMlKem(key, ownsKey);
+    }
+
+    /// <summary>As <see cref="FromHss(HssPrivateKey, bool)"/>; refused under FIPS mode, because the platform has no LMS/HSS.</summary>
+    /// <exception cref="AlgorithmNotSupportedException">FIPS mode is on.</exception>
+    public static ISigningKey FromHss(HssPrivateKey key, Policy.CryptoPolicy policy, bool ownsKey = false)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        return policy.FipsMode ? throw FipsRefusal("LMS/HSS") : FromHss(key, ownsKey);
+    }
+
+    /// <summary>As <see cref="FromXmss(XmssPrivateKey, bool)"/>; refused under FIPS mode, because the platform has no XMSS.</summary>
+    /// <exception cref="AlgorithmNotSupportedException">FIPS mode is on.</exception>
+    public static ISigningKey FromXmss(XmssPrivateKey key, Policy.CryptoPolicy policy, bool ownsKey = false)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        return policy.FipsMode ? throw FipsRefusal("XMSS") : FromXmss(key, ownsKey);
+    }
+
+    /// <summary>As <see cref="FromXmssMt(XmssMtPrivateKey, bool)"/>; refused under FIPS mode, because the platform has no XMSS^MT.</summary>
+    /// <exception cref="AlgorithmNotSupportedException">FIPS mode is on.</exception>
+    public static ISigningKey FromXmssMt(XmssMtPrivateKey key, Policy.CryptoPolicy policy, bool ownsKey = false)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        return policy.FipsMode ? throw FipsRefusal("XMSS^MT") : FromXmssMt(key, ownsKey);
+    }
+
+    /// <summary>Generates an ML-DSA key: the library's own, or under FIPS mode the platform's. The caller disposes the key.</summary>
+    /// <exception cref="AlgorithmNotSupportedException">FIPS mode is on and the platform has no ML-DSA.</exception>
+    public static ISigningKey GenerateMlDsa(MlDsaParameterSet set, Policy.CryptoPolicy policy)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        return policy.FipsMode
+            ? FromMLDsa(PlatformPostQuantum.GenerateMlDsa(set), ownsKey: true)
+            : FromMlDsaPrivateKey(MlDsaPrivateKey.Generate(set), ownsKey: true);
+    }
+
+    /// <summary>Generates an SLH-DSA key: the library's own, or under FIPS mode the platform's. The caller disposes the key.</summary>
+    /// <exception cref="AlgorithmNotSupportedException">FIPS mode is on and the platform has no SLH-DSA.</exception>
+    public static ISigningKey GenerateSlhDsa(SlhDsaVariant set, Policy.CryptoPolicy policy)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        return policy.FipsMode
+            ? new PlatformSlhDsaBackend(PlatformPostQuantum.GenerateSlhDsa(set))
+            : FromSlhDsa(SlhDsaPrivateKey.Generate(set), ownsKey: true);
+    }
+
+    /// <summary>Generates an ML-KEM key: the library's own, or under FIPS mode the platform's. The caller disposes the key.</summary>
+    /// <exception cref="AlgorithmNotSupportedException">FIPS mode is on and the platform has no ML-KEM.</exception>
+    public static IDecryptionKey GenerateMlKem(MlKemSet set, Policy.CryptoPolicy policy)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        return policy.FipsMode
+            ? FromMLKem(PlatformPostQuantum.GenerateMlKem(set), ownsKey: true)
+            : FromMlKemDecapsulationKey(MlKemDecapsulationKey.Generate(set), ownsKey: true);
+    }
 
     private abstract class Backend<T> : IKey
         where T : class
@@ -625,6 +763,31 @@ public static class PrivateKey
             }
 
             return sig;
+        }
+
+        public byte[] SignDigest(ReadOnlySpan<byte> digest, SignatureSpec spec) => throw new NotSupportedException("SLH-DSA signs the message, not a digest.");
+    }
+
+    private sealed class PlatformSlhDsaBackend : Backend<PlatformPostQuantum.SlhDsaHandle>, ISigningKey
+    {
+        public PlatformSlhDsaBackend(PlatformPostQuantum.SlhDsaHandle key)
+            : base(key, true, Ed(PostQuantum.SlhDsaOid(key.Variant), key.PublicKey), KeyCapabilities.Sign)
+        {
+        }
+
+        public SignatureSpec DefaultSpec => SignatureSpec.SlhDsa();
+
+        public bool Supports(SignatureSpec spec) => spec.Kind == SignatureKind.SlhDsa;
+
+        public byte[] Sign(ReadOnlySpan<byte> data, SignatureSpec spec)
+        {
+            Live();
+            if (!Supports(spec))
+            {
+                throw NotThis(spec, "SLH-DSA");
+            }
+
+            return Key.Sign(data, spec.Context);
         }
 
         public byte[] SignDigest(ReadOnlySpan<byte> digest, SignatureSpec spec) => throw new NotSupportedException("SLH-DSA signs the message, not a digest.");

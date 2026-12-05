@@ -514,6 +514,23 @@ internal sealed class MessageProcessor : IDisposable
                 case PacketTag.SymmetricallyEncryptedData:
                     {
                         using Stream plain = OpenEncrypted(f, pkesks, skesks);
+                        if (_o.RawInnerPackets && depth == 0)
+                        {
+                            // Only the encryption layer is removed: the packets inside (one-pass signatures, literal data, signatures, compression) go on unchanged.
+                            // The stream's own integrity check (MDC or AEAD tag) still runs to its end, and it throws before the caller may use the output.
+                            if (_out is null)
+                            {
+                                throw new InvalidOperationException("RawInnerPackets needs an output stream.");
+                            }
+
+                            plain.CopyTo(_out);
+                            _sawLiteral = true;
+                            pkesks.Clear();
+                            skesks.Clear();
+                            terminal = true;
+                            break;
+                        }
+
                         ProcessLayer(plain, depth + 1);
                         pkesks.Clear();
                         skesks.Clear();
@@ -900,6 +917,11 @@ internal sealed class MessageProcessor : IDisposable
                     }
 
                     tried = true;
+                    if (_policy.FipsMode && PqcSessionKeys.IsPostQuantum(unlocked.Key.Algorithm))
+                    {
+                        throw PqcSessionKeys.FipsRefusal(unlocked.Key.Algorithm);
+                    }
+
                     SessionKeys.Recovered? rec = SessionKeys.Decrypt(unlocked, p);
                     if (rec is { } r)
                     {
@@ -917,6 +939,11 @@ internal sealed class MessageProcessor : IDisposable
                 }
 
                 tried = true;
+                if (_policy.FipsMode && PqcSessionKeys.IsPostQuantum(external.Key.Algorithm))
+                {
+                    throw PqcSessionKeys.FipsRefusal(external.Key.Algorithm);
+                }
+
                 SessionKeys.Recovered? rec = SessionKeys.Decrypt(external, p);
                 if (rec is { } r)
                 {

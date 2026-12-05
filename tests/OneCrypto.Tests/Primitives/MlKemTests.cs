@@ -205,6 +205,12 @@ public class MlKemTests
         {
             Keccak4.UseVectors = before;
         }
+
+        // the 128-bit two-way form (the arm64 path) runs on any machine with Vector128, so it is checked everywhere
+        ulong[] two = (ulong[])four.Clone();
+        Keccak4.PermuteAdvSimd(two, 0);
+        Keccak4.PermuteAdvSimd(two, 1);
+        Assert.Equal(expected, two);
     }
 
     [Theory]

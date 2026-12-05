@@ -137,7 +137,7 @@ The suites ran on x64 Linux; on macOS arm64 the CCTV files pass as well (the NIS
 | Encapsulation | 0.85 / 0.82 / 0.74 | 1.09 / 1.10 / 1.06 |
 | Decapsulation | 0.73 / 0.74 / 0.67 | 0.96 / 0.95 / 0.94 |
 
-On arm64, encapsulation is above the bar's geomean of 1.0 (worst row 1.10, inside the 1.25 row limit): there is no vectorised four-way Keccak there yet. The platform's `MLKem` was not available on either machine, so no native row. Machines: x64, a 32-thread Linux host with .NET 10.0.402 and load 1 to 9 during the runs; arm64, an Apple-silicon Mac with .NET 10.0.403 and load 4 to 10.
+On arm64, encapsulation is above the bar's geomean of 1.0 (worst row 1.10, inside the 1.25 row limit): a two-way `AdvSimd` four-way Keccak now exists there but moves no row beyond the noise (indicative Apple M2 runs of the same build with the vector path off and on, ratios to BouncyCastle: encapsulation 1.10 / 1.07 / 1.03 off and 1.07 / 1.10 / 0.96 on for 512 / 768 / 1024, decapsulation 0.96 / 0.95 / 0.92 and 0.93 / 0.95 / 0.88, key generation 0.80 / 0.79 / 0.76 and 0.78 / 0.80 / 0.72); matrix sampling is a small part of an encapsulation, so the remaining gap is outside the Keccak permutation. The platform's `MLKem` was not available on either machine, so no native row. Machines: x64, a 32-thread Linux host with .NET 10.0.402 and load 1 to 9 during the runs; arm64, an Apple-silicon Mac with .NET 10.0.403 and load 4 to 10.
 
 ## Robustness
 
@@ -171,6 +171,16 @@ The per-platform availability of each algorithm (linux-x64 with OpenSSL 3.0 and 
 
 `onecrypto scan` (docs/scan.md) is checked against its committed corpus (`tests/OneCrypto.Scan.Tests`: the expected algorithm and verdict per file, hostile archives stopped by the limits with typed issues), its CBOM against the CycloneDX 1.6 JSON schema, and its TLS probe against a local OpenSSL `s_server` that does and does not offer `X25519MLKEM768`, and against public endpoints that do.
 
+## Fix commands
+
+`onecrypto fix` (docs/fix.md) is checked three ways.
+
+- **Tests** (`tests/OneCrypto.Fix.Tests`): each verb on its own files; scan, fix, scan again over the committed scan corpus (the asset is post-quantum afterwards and its finding is gone); a CMS message re-encrypted to an ML-KEM certificate and opened again with the new key (EnvelopedData, AuthEnvelopedData, PEM input); `--from scan.json` through the command line (a dry run writes nothing, `--apply` writes into `--out`, an existing result is never overwritten, a damaged scan result is a usage error).
+- **Other tools, black box** (`tools/fix/interop.sh`, `tools/fix/pgp-sq.sh`, `tools/fix/stream.sh`): OpenSSL reads, verifies and (3.6) decrypts what the fixes write; `ssh-keygen` reads the rotated key; poppler `pdfsig` reads the PDF (it lists the ML-DSA signature as invalid because it cannot verify ML-DSA CMS; our verifier accepts it); Sequoia `sq` 1.5.0 opens an OpenPGP message re-encrypted to an RFC 9980 certificate (ours and its own), exchanges messages with a key rotated to carry an ML-KEM subkey in both directions, and verifies a re-signed detached signature (11 of 11).
+- **Memory:** re-encrypting a 1 GiB CMS EnvelopedData message peaks at about 51 MiB resident and a 1 GiB OpenPGP message at about 111 MiB, and OpenSSL 3.6.2 decrypts the CMS result to the same bytes.
+
+The reader behind `--from` has a fuzz target (`fixfrom`).
+
 ## Constant time
 
 Secret-handling code is written without secret-dependent branches, memory indices or early exits, and each secret-handling primitive has a dudect-style timing test (fixed-vs-random classes, Welch's t-test; [timing.md](timing.md)).
@@ -196,7 +206,7 @@ SLH-DSA (FIPS 205) is OneCrypto's own implementation on every platform; see [pq.
 | Signature verification | ACVP `SLH-DSA-sigVer-FIPS205` and `-tr1`: modified R, FORS, hypertree, message, too short, too long | 504 + 504 run, 0 failed |
 | OpenSSL 3.5.9 | every set, both directions (their signature verifies with us, ours with them, a key of theirs imported, a key of ours imported); deterministic signatures with a context byte-identical to OpenSSL's | 12 of 12 sets pass (24 tests, 0 failed) |
 | Platform `SlhDsa` (OpenSSL 3.5.9 behind it) | same, both directions | 12 of 12 sets pass |
-| Constant time | dudect-style targets for signing and key generation, [timing.md](timing.md#slh-dsa-signing-and-key-generation-indicative-runs) | x64: the four signing targets run pass (max abs t 1.98); arm64: eight of nine targets pass (max abs t 3.62); one is flagged: SHAKE-128f signing with a varying SK.seed (9.18, control 1.70), no claim for it |
+| Constant time | dudect-style targets for signing and key generation, [timing.md](timing.md#slh-dsa-signing-and-key-generation-indicative-runs) | x64: the four signing targets run pass (max abs t 1.98); arm64: eight of nine targets pass (max abs t 3.62); one was flagged before the Keccak permutation was reworked (SHAKE-128f signing with a varying SK.seed, 9.18, control 1.70); on the current code it passes (2.31, control 2.29, paired fixed seeds 1.61, N = 4,000, one Apple M2 run), cause of the earlier flag not found, see [timing.md](timing.md#the-arm64-shake-128f-sign-sk-seed-flag-re-examined) |
 | Platforms | NativeAOT smoke (zero warnings, round trips for SHAKE-128f and SHA2-128f), browser-wasm smoke under Node 26 (the same round trips) | pass |
 
 The claim, where it stands: no secret-dependent branch, loop bound or array index in SLH-DSA signing and key generation, and no flagged difference on the targets that pass above. It covers OneCrypto's code plus the platform SHA-2 and OneCrypto's Keccak as called; verification takes public data only. It does not cover the platform's SHA-2 beyond what the targets exercise, nor power or electromagnetic channels.

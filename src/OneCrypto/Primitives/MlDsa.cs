@@ -571,7 +571,14 @@ public sealed class MlDsaPrivateKey : IDisposable
     {
         Span<byte> rnd = stackalloc byte[MlDsaScheme.RandomnessSize];
         RandomNumberGenerator.Fill(rnd);
-        return TrySign(message, context, rnd, signature, out bytesWritten);
+        try
+        {
+            return TrySign(message, context, rnd, signature, out bytesWritten);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(rnd); // the hedging randomness feeds the secret nonce derivation
+        }
     }
 
     /// <summary>Signs with the given 32 bytes of randomness; <see cref="MlDsaScheme.DeterministicRandomness"/> gives the deterministic variant.</summary>

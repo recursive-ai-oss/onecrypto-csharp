@@ -11,7 +11,7 @@ namespace RecursiveAI.OneCrypto.Primitives.Internal;
 /// </summary>
 internal struct SlhAdrs
 {
-    // Address types, Table 1.
+    // Address types, section 4.2.
     public const uint WotsHash = 0;
     public const uint WotsPk = 1;
     public const uint Tree = 2;
@@ -61,8 +61,8 @@ internal struct SlhAdrs
 }
 
 /// <summary>
-/// The tweakable hash functions F, H and T_l, the PRF and the message functions PRF_msg and H_msg for one key (FIPS 205 sections 10
-/// and 11), with the key's PK.seed and, when signing or generating, SK.seed. SHAKE comes from the managed Keccak; SHA-2 from the
+/// The tweakable hash functions F, H and T_l, the PRF and the message functions PRF_msg and H_msg for one key (FIPS 205 sections 11.1
+/// and 11.2), with the key's PK.seed and, when signing or generating, SK.seed. SHAKE comes from the managed Keccak; SHA-2 from the
 /// platform. Nothing here branches on secret data: the SK.seed only ever enters a hash input.
 /// </summary>
 internal readonly ref struct SlhCtx
@@ -81,7 +81,7 @@ internal readonly ref struct SlhCtx
         SkSeed = skSeed;
     }
 
-    /// <summary>F: one WOTS+ chain step or one FORS leaf (Table 5 / 6). Output may alias <paramref name="m"/>.</summary>
+    /// <summary>F: one WOTS+ chain step or one FORS leaf (sections 11.1 and 11.2). Output may alias <paramref name="m"/>.</summary>
     public void F(in SlhAdrs adrs, ReadOnlySpan<byte> m, Span<byte> output)
     {
         if (P.Shake)
@@ -179,7 +179,7 @@ internal readonly ref struct SlhCtx
         }
     }
 
-    /// <summary>PRF_msg: the randomiser R from SK.prf, the per-signature random bytes and the message (Table 5 / 6).</summary>
+    /// <summary>PRF_msg: the randomiser R from SK.prf, the per-signature random bytes and the message (sections 11.1 and 11.2).</summary>
     public void PrfMsg(ReadOnlySpan<byte> skPrf, ReadOnlySpan<byte> optRand, ReadOnlySpan<byte> prefix, ReadOnlySpan<byte> message, Span<byte> r)
     {
         int n = P.N;
@@ -217,7 +217,7 @@ internal readonly ref struct SlhCtx
         }
     }
 
-    /// <summary>H_msg: the (m-byte) digest that selects the FORS leaves, the hypertree and the leaf (Table 5 / 6).</summary>
+    /// <summary>H_msg: the (m-byte) digest that selects the FORS leaves, the hypertree and the leaf (sections 11.1 and 11.2).</summary>
     public void HMsg(ReadOnlySpan<byte> r, ReadOnlySpan<byte> pkRoot, ReadOnlySpan<byte> prefix, ReadOnlySpan<byte> message, Span<byte> digest)
     {
         int n = P.N;
