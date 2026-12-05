@@ -98,7 +98,9 @@ internal static class TimeStampChecker
             return Fail(result, ValidationSubIndication.CryptoConstraintsFailureNoPoe, "An algorithm of the time-stamp is not acceptable at " + controlTime.ToString("u", System.Globalization.CultureInfo.InvariantCulture) + ": " + why, ValidationIndication.Indeterminate);
         }
 
-        ChainOutcome chain = ChainChecker.Check(authority, policy, pool, revocation, controlTime, validationTime, controlTime < validationTime, KnownOids.TimeStamping);
+        // The token carries the authority's chain certificates (RFC 3161 certReq); they are untrusted material for building the path.
+        Certificate[] chainPool = [.. pool, .. token.Certificates.Where(c => !pool.Contains(c))];
+        ChainOutcome chain = ChainChecker.Check(authority, policy, chainPool, revocation, controlTime, validationTime, controlTime < validationTime, KnownOids.TimeStamping);
         result.Chain = chain.Report;
         if (chain.Indication != ValidationIndication.TotalPassed)
         {
