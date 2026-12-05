@@ -62,6 +62,24 @@ public class PadesProcessTests
     }
 
     [Fact]
+    public async Task ThePdfBridgeGivesTheEtsiVerdictAndReportInOneCall()
+    {
+        (byte[] pdf, _) = await MakeAsync(PadesLevel.LongTermArchive);
+        using PdfDocument file = PdfDocument.Open(pdf);
+        PdfEtsiReport r = file.ValidateEtsiAt([Kit.Root.Certificate], Kit.Now.AddHours(1));
+        SignatureValidationResult one = Assert.Single(r.Signatures);
+        Assert.Equal(ValidationIndication.TotalPassed, one.Indication);
+        Assert.True(r.AllPassed);
+        Assert.Null(Assert.Single(r.Qualifications));
+        Assert.NotNull(r.Report);
+
+        byte[] bad = [.. pdf];
+        bad[200] ^= 0x20;
+        using PdfDocument tampered = PdfDocument.Open(bad);
+        Assert.False(tampered.ValidateEtsiAt([Kit.Root.Certificate], Kit.Now.AddHours(1)).AllPassed);
+    }
+
+    [Fact]
     public async Task AChangedByteInTheSignedRangeFailsAndAFileTimeStampsDoNotMakeItPass()
     {
         (byte[] pdf, ValidationMaterial material) = await MakeAsync(PadesLevel.LongTermArchive);
