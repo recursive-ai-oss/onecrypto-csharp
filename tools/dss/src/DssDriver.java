@@ -58,8 +58,8 @@ public final class DssDriver {
 
         switch (args[0]) {
             case "validate" -> validate(a);
-            case "sign" -> a.containsKey("xades") ? signXades(a) : sign(a);
-            case "extend" -> a.containsKey("xades") ? extendXades(a) : extend(a);
+            case "sign" -> { if (a.containsKey("xades")) { signXades(a); } else { sign(a); } }
+            case "extend" -> { if (a.containsKey("xades")) { extendXades(a); } else { extend(a); } }
             default -> throw new IllegalArgumentException(args[0]);
         }
     }
