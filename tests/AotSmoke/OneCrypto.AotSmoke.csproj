@@ -39,6 +39,7 @@
     <Compile Include="../Common/AgentSmoke.cs" Link="AgentSmoke.cs" />
     <Compile Include="../Common/ScanSmoke.cs" Link="ScanSmoke.cs" />
     <Compile Include="../Common/FixSmoke.cs" Link="FixSmoke.cs" />
+    <Compile Include="../Common/HappyPathSmoke.cs" Link="HappyPathSmoke.cs" />
   </ItemGroup>
 
   <ItemGroup>
