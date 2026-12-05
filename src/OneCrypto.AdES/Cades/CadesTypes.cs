@@ -215,6 +215,25 @@ public sealed class CadesSignOptions
 
     /// <summary>The algorithm policy asked about the new signature (default <see cref="CryptoPolicy.Standard"/>).</summary>
     public CryptoPolicy Policy { get; init; } = CryptoPolicy.Standard;
+
+    /// <summary>A copy of these options for a detached signature.</summary>
+    internal CadesSignOptions AsDetached() => new()
+    {
+        Level = Level,
+        SigningTime = SigningTime,
+        Detached = true,
+        ContentType = ContentType,
+        Certificates = Certificates,
+        ContentDescription = ContentDescription,
+        MimeType = MimeType,
+        CommitmentTypes = CommitmentTypes,
+        SignaturePolicy = SignaturePolicy,
+        AdditionalSignedAttributes = AdditionalSignedAttributes,
+        Timestamp = Timestamp,
+        TimestampHash = TimestampHash,
+        ValidationData = ValidationData,
+        Policy = Policy,
+    };
 }
 
 /// <summary>Choices for <see cref="CadesAugmenter"/>.</summary>

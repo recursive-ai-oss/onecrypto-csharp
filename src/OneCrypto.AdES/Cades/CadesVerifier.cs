@@ -248,7 +248,7 @@ public static class CadesVerifier
         };
     }
 
-    private static CadesTimeStampReport VerifyTimeStamp(TimeStampEvidence evidence, List<Certificate> pool, RevocationData revocation, CadesVerifyOptions options)
+    internal static CadesTimeStampReport VerifyTimeStamp(TimeStampEvidence evidence, List<Certificate> pool, RevocationData revocation, CadesVerifyOptions options)
     {
         var checks = new List<CmsCheck>();
         if (!SignedData.TryParse(evidence.Token, out SignedData? token, null, allowTrailingZeros: true) || token is null || !token.HasEncapsulatedContent

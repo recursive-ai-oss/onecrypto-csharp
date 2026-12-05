@@ -1,0 +1,485 @@
+using System.Security.Cryptography;
+using RecursiveAI.OneCrypto.AdES.Cades;
+using RecursiveAI.OneCrypto.AdES.Validation;
+using RecursiveAI.OneCrypto.Tsp;
+using RecursiveAI.OneCrypto.Validation;
+using RecursiveAI.OneCrypto.Wire.Cms;
+using RecursiveAI.OneCrypto.X509;
+
+namespace RecursiveAI.OneCrypto.AdES.Asic;
+
+/// <summary>
+/// Turns the XAdES signatures of one <c>META-INF/signatures*.xml</c> file into the format-neutral view. The XAdES package supplies it; the container passes its
+/// entries as received so every reference is digested over the original octets.
+/// </summary>
+/// <param name="container">The container.</param>
+/// <param name="signatureFile">The signatures file.</param>
+/// <param name="cancellationToken">Cancels the call.</param>
+/// <returns>One view per signature in the file.</returns>
+public delegate ValueTask<IReadOnlyList<SignatureValidationInput>> AsicXadesReader(AsicContainer container, AsicEntry signatureFile, CancellationToken cancellationToken);
+
+/// <summary>Choices for <see cref="AsicVerifier"/>.</summary>
+public sealed class AsicVerifyOptions
+{
+    /// <summary>Trust anchors the signers' and time-stamp authorities' paths must end in.</summary>
+    public IReadOnlyList<TrustAnchor> TrustAnchors { get; init; } = [];
+
+    /// <summary>Untrusted intermediates to build paths with.</summary>
+    public IReadOnlyList<Certificate> Intermediates { get; init; } = [];
+
+    /// <summary>CRLs and OCSP responses to use besides those the signatures carry.</summary>
+    public RevocationData? Revocation { get; init; }
+
+    /// <summary>The instant to validate at when no time-stamp proves an earlier one. Required: nothing here reads a clock.</summary>
+    public required DateTimeOffset ReferenceTime { get; init; }
+
+    /// <summary>The algorithm policy (default <see cref="RecursiveAI.OneCrypto.Policy.CryptoPolicy.Standard"/>).</summary>
+    public RecursiveAI.OneCrypto.Policy.CryptoPolicy Policy { get; init; } = RecursiveAI.OneCrypto.Policy.CryptoPolicy.Standard;
+
+    /// <summary>Ask for revocation data for every certificate (default true); missing data then makes the verdict Indeterminate.</summary>
+    public bool RequireRevocation { get; init; } = true;
+
+    /// <summary>Limits for reading the container (default <see cref="AsicLimits.Default"/>).</summary>
+    public AsicLimits Limits { get; init; } = AsicLimits.Default;
+
+    /// <summary>Accept data files that no signature, time-stamp or manifest covers (default false: they are reported and the verdict is Indeterminate).</summary>
+    public bool AllowUncoveredDataObjects { get; init; }
+
+    /// <summary>The XAdES adapter. Null reports every <c>signatures*.xml</c> as <see cref="AsicIssue.UnsupportedEvidence"/> and never validates it.</summary>
+    public AsicXadesReader? XadesReader { get; init; }
+}
+
+/// <summary>The result for one signature or time-stamp file of a container.</summary>
+public sealed class AsicSignatureReport
+{
+    internal AsicSignatureReport(string file, AsicEvidenceKind kind, string? manifest, IReadOnlyList<string> covered, CadesReport? cades, CadesTimeStampReport? timeStamp,
+        IReadOnlyList<AsicFinding> findings, CadesVerdict verdict, IReadOnlyList<SignatureValidationInput> inputs)
+    {
+        File = file;
+        Kind = kind;
+        Manifest = manifest;
+        CoveredDataObjects = covered;
+        Cades = cades;
+        TimeStamp = timeStamp;
+        Findings = findings;
+        Verdict = verdict;
+        Inputs = inputs;
+    }
+
+    /// <summary>The signature or time-stamp file.</summary>
+    public string File { get; }
+
+    /// <summary>What it holds.</summary>
+    public AsicEvidenceKind Kind { get; }
+
+    /// <summary>The ASiCManifest that names it, or null for ASiC-S.</summary>
+    public string? Manifest { get; }
+
+    /// <summary>The data files it covers.</summary>
+    public IReadOnlyList<string> CoveredDataObjects { get; }
+
+    /// <summary>The CAdES result, for a signature file.</summary>
+    public CadesReport? Cades { get; }
+
+    /// <summary>The result for a time-stamp token file.</summary>
+    public CadesTimeStampReport? TimeStamp { get; }
+
+    /// <summary>What the container structure says about this signature (manifest digests, missing files).</summary>
+    public IReadOnlyList<AsicFinding> Findings { get; }
+
+    /// <summary>The verdict, combining the structure and the signature checks.</summary>
+    public CadesVerdict Verdict { get; }
+
+    /// <summary>The format-neutral views, one per signature, for the validation process.</summary>
+    public IReadOnlyList<SignatureValidationInput> Inputs { get; }
+
+    internal AsicSignatureReport AddInputFindings(List<AsicFinding> extra) => new(File, Kind, Manifest, CoveredDataObjects, Cades, TimeStamp, Findings, Verdict,
+        [.. Inputs.Select(i => AsicVerifier.WithFindings(i, extra))]);
+}
+
+/// <summary>The result of verifying a container.</summary>
+public sealed class AsicReport
+{
+    internal AsicReport(AsicKind kind, IReadOnlyList<AsicFinding> findings, IReadOnlyList<AsicSignatureReport> signatures, IReadOnlyList<string> uncovered, CadesVerdict verdict)
+    {
+        Kind = kind;
+        Findings = findings;
+        Signatures = signatures;
+        UncoveredDataObjects = uncovered;
+        Verdict = verdict;
+    }
+
+    /// <summary>The container type the structure shows.</summary>
+    public AsicKind Kind { get; }
+
+    /// <summary>Container-level findings (mimetype, structure, uncovered data).</summary>
+    public IReadOnlyList<AsicFinding> Findings { get; }
+
+    /// <summary>One report per signature or time-stamp file.</summary>
+    public IReadOnlyList<AsicSignatureReport> Signatures { get; }
+
+    /// <summary>Data files outside META-INF that nothing covers.</summary>
+    public IReadOnlyList<string> UncoveredDataObjects { get; }
+
+    /// <summary>The weakest of the signature verdicts, or Invalid when a fatal finding or no signature exists; Indeterminate when data files are uncovered.</summary>
+    public CadesVerdict Verdict { get; }
+}
+
+/// <summary>
+/// Verifies ASiC containers (ETSI EN 319 162-1). Every data object is digested over its stored octets and compared with the manifest (§4.4.4.2 d), every signature file
+/// is checked by <see cref="CadesVerifier"/> against the file or manifest it covers, and every data file no signature covers is reported. A tampered file, a missing
+/// signature, an extra unsigned file, a wrong media type and a zip bomb each give a typed <see cref="AsicIssue"/>, never a bare false.
+/// </summary>
+public static class AsicVerifier
+{
+    private const string Asic = "ETSI EN 319 162-1";
+
+    /// <summary>Reads and verifies a container.</summary>
+    /// <param name="zip">The ZIP octets.</param>
+    /// <param name="options">Anchors, the reference time and limits.</param>
+    /// <param name="cancellationToken">Cancels the XAdES adapter.</param>
+    /// <returns>A report; a container that cannot be read gives an Invalid report with the reason as a finding.</returns>
+    public static async ValueTask<AsicReport> VerifyAsync(ReadOnlyMemory<byte> zip, AsicVerifyOptions options, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        if (!AsicContainer.TryRead(zip, options.Limits, out AsicContainer? container, out AsicFinding? failure) || container is null)
+        {
+            return new AsicReport(AsicKind.Simple, [failure!], [], [], CadesVerdict.Invalid);
+        }
+
+        return await VerifyAsync(container, options, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Synchronous twin of <see cref="VerifyAsync(ReadOnlyMemory{byte}, AsicVerifyOptions, CancellationToken)"/>.</summary>
+    /// <param name="zip">The ZIP octets.</param>
+    /// <param name="options">Anchors, the reference time and limits.</param>
+    public static AsicReport Verify(ReadOnlyMemory<byte> zip, AsicVerifyOptions options) => VerifyAsync(zip, options).AsTask().GetAwaiter().GetResult();
+
+    /// <summary>Verifies a container already read.</summary>
+    /// <param name="container">The container.</param>
+    /// <param name="options">Anchors, the reference time and limits.</param>
+    /// <param name="cancellationToken">Cancels the XAdES adapter.</param>
+    public static async ValueTask<AsicReport> VerifyAsync(AsicContainer container, AsicVerifyOptions options, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(container);
+        ArgumentNullException.ThrowIfNull(options);
+        var findings = new List<AsicFinding>(container.ReadFindings);
+        var signatures = new List<AsicSignatureReport>();
+        var covered = new HashSet<string>(StringComparer.Ordinal);
+        AsicKind kind = container.Kind;
+        CheckMimeType(container, kind, findings);
+
+        List<(AsicEntry Entry, AsicEvidenceKind Kind)> evidence = [.. container.EvidenceFiles];
+        if (kind == AsicKind.Simple)
+        {
+            await VerifySimple(container, evidence, options, findings, signatures, covered, cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            await VerifyExtended(container, evidence, options, findings, signatures, covered, cancellationToken).ConfigureAwait(false);
+        }
+
+        List<string> uncovered = [.. container.DataFiles.Select(static e => e.Name).Where(n => !covered.Contains(n))];
+        foreach (string u in uncovered)
+        {
+            findings.Add(new AsicFinding(AsicIssue.UncoveredDataObject, u, $"The data file {u} is covered by no signature, time-stamp or manifest.", Asic + " §4.4.2", Fatal: false));
+        }
+
+        // The views go to the validation process with what the container says about them, uncovered files included.
+        List<AsicFinding> uncoveredFindings = [.. findings.Where(static f => f.Issue == AsicIssue.UncoveredDataObject)];
+        if (uncoveredFindings.Count > 0)
+        {
+            for (int i = 0; i < signatures.Count; i++)
+            {
+                signatures[i] = signatures[i].AddInputFindings(uncoveredFindings);
+            }
+        }
+
+        if (signatures.Count == 0)
+        {
+            findings.Add(new AsicFinding(AsicIssue.NoSignatureFile, string.Empty, "The container holds no signature or time-stamp file.", Asic + " §4.3.3.2"));
+        }
+
+        CadesVerdict verdict = signatures.Count == 0 ? CadesVerdict.Invalid : signatures.Max(static s => s.Verdict);
+        if (findings.Any(static f => f.Fatal))
+        {
+            verdict = CadesVerdict.Invalid;
+        }
+        else if (uncovered.Count > 0 && !options.AllowUncoveredDataObjects && verdict == CadesVerdict.Valid)
+        {
+            verdict = CadesVerdict.Indeterminate;
+        }
+
+        return new AsicReport(kind, findings, signatures, uncovered, verdict);
+    }
+
+    /// <summary>
+    /// The format-neutral views of every signature in a container, one per signature, with the container's findings (uncovered data files, manifest mismatches)
+    /// attached to each as <see cref="SignatureValidationInput.FormatFindings"/>.
+    /// </summary>
+    /// <param name="container">The container.</param>
+    /// <param name="cancellationToken">Cancels the XAdES adapter.</param>
+    /// <param name="xades">The XAdES adapter, or null.</param>
+    public static async ValueTask<IReadOnlyList<SignatureValidationInput>> ToValidationInputsAsync(AsicContainer container, AsicXadesReader? xades = null, CancellationToken cancellationToken = default)
+    {
+        AsicReport report = await VerifyAsync(container, new AsicVerifyOptions { ReferenceTime = DateTimeOffset.UnixEpoch, RequireRevocation = false, XadesReader = xades }, cancellationToken).ConfigureAwait(false);
+        return [.. report.Signatures.SelectMany(static s => s.Inputs)];
+    }
+
+    /// <summary>The octets a signature file covers: the one data file of an ASiC-S container, or the manifest that names the file in an ASiC-E container.</summary>
+    internal static ReadOnlyMemory<byte>? SignedBytesOf(AsicContainer container, string signatureFile)
+    {
+        if (container.Kind == AsicKind.Simple)
+        {
+            return container.DataFiles.FirstOrDefault()?.Content;
+        }
+
+        foreach (AsicEntry e in container.Entries.Where(static e => AsicNames.IsManifest(e.Name)))
+        {
+            if (AsicManifest.TryParse(e.Content.Span, out AsicManifest? m, out _) && m is not null && m.SignatureFile == signatureFile)
+            {
+                return e.Content;
+            }
+        }
+
+        return null;
+    }
+
+    private static void CheckMimeType(AsicContainer container, AsicKind kind, List<AsicFinding> findings)
+    {
+        string? mime = container.MimeType;
+        if (mime is null)
+        {
+            return;
+        }
+
+        bool extendedStructure = kind == AsicKind.Extended;
+        bool hasCades = container.EvidenceFiles.Any(static e => e.Kind is AsicEvidenceKind.CadesSignature or AsicEvidenceKind.TimeStampToken);
+
+        // §4.4.4.1: an ASiC-E with CAdES carries exactly the ASiC-E media type. §4.3.3.1: an ASiC-S carries the ASiC-S type or the signed file's own type, never the ASiC-E one.
+        if (extendedStructure && hasCades && container.Entries.Any(static e => AsicNames.IsManifest(e.Name)) && mime != AsicContainer.ExtendedMimeType)
+        {
+            findings.Add(new AsicFinding(AsicIssue.WrongMimeType, "mimetype", $"An ASiC-E container with CAdES has the media type {AsicContainer.ExtendedMimeType}, not {Printable(mime)}.", Asic + " §4.4.4.1"));
+        }
+        else if (!extendedStructure && mime == AsicContainer.ExtendedMimeType)
+        {
+            findings.Add(new AsicFinding(AsicIssue.WrongMimeType, "mimetype", "The container is shaped like ASiC-S (one data file) but its media type says ASiC-E.", Asic + " §4.3.3.1"));
+        }
+    }
+
+    private static string Printable(string s) => new(s.Select(static c => c < 0x20 || c == 0x7F ? '?' : c).Take(80).ToArray());
+
+    // ---- ASiC-S -------------------------------------------------------------------------------------------------------------
+
+    private static async ValueTask VerifySimple(AsicContainer container, List<(AsicEntry Entry, AsicEvidenceKind Kind)> evidence, AsicVerifyOptions options, List<AsicFinding> findings,
+        List<AsicSignatureReport> signatures, HashSet<string> covered, CancellationToken ct)
+    {
+        AsicEntry[] data = [.. container.DataFiles];
+        if (data.Length != 1 || data[0].Name.Contains('/'))
+        {
+            findings.Add(new AsicFinding(AsicIssue.SimpleStructure, string.Empty, "An ASiC-S container has exactly one data file, at the root, besides mimetype and META-INF.", Asic + " §4.3.3.2 point 2"));
+            return;
+        }
+
+        var evidenceFiles = evidence.Where(static e => e.Kind != AsicEvidenceKind.EvidenceRecord || true).ToList();
+        if (evidenceFiles.Count > 1)
+        {
+            findings.Add(new AsicFinding(AsicIssue.SimpleStructure, string.Empty, "META-INF of an ASiC-S container holds only one of timestamp.tst, signature.p7s and signatures.xml.", Asic + " §4.3.3.2 point 4"));
+        }
+
+        foreach ((AsicEntry file, AsicEvidenceKind kind) in evidenceFiles)
+        {
+            covered.Add(data[0].Name);
+            signatures.Add(await Evidence(container, file, kind, null, data[0].Content, [data[0].Name], [], options, ct).ConfigureAwait(false));
+        }
+    }
+
+    // ---- ASiC-E -------------------------------------------------------------------------------------------------------------
+
+    private static async ValueTask VerifyExtended(AsicContainer container, List<(AsicEntry Entry, AsicEvidenceKind Kind)> evidence, AsicVerifyOptions options, List<AsicFinding> findings,
+        List<AsicSignatureReport> signatures, HashSet<string> covered, CancellationToken ct)
+    {
+        var referenced = new HashSet<string>(StringComparer.Ordinal);
+        foreach (AsicEntry manifestEntry in container.Entries.Where(static e => AsicNames.IsManifest(e.Name)))
+        {
+            var local = new List<AsicFinding>();
+            string? error = null;
+            AsicManifest? manifest = null;
+            if (manifestEntry.Content.Length > options.Limits.MaxMetadataBytes || !AsicManifest.TryParse(manifestEntry.Content.Span, out manifest, out error) || manifest is null)
+            {
+                local.Add(new AsicFinding(AsicIssue.BadManifest, manifestEntry.Name, "The manifest cannot be used: " + (error ?? "it is too large") + ".", Asic + " §A.4"));
+                findings.AddRange(local);
+                continue;
+            }
+
+            referenced.Add(manifest.SignatureFile);
+            var names = new List<string>();
+            foreach (AsicDataObjectReference r in manifest.DataObjects)
+            {
+                AsicEntry? target = container.Find(r.Name);
+                if (target is null || target.IsDirectory)
+                {
+                    local.Add(new AsicFinding(AsicIssue.ManifestReferenceMissing, r.Name, $"The manifest {manifestEntry.Name} names {r.Name}, which is not in the container.", Asic + " §A.6"));
+                    continue;
+                }
+
+                if (!AsicZip.TryDigest(r.DigestMethod, target.Content.Span, out byte[] actual))
+                {
+                    local.Add(new AsicFinding(AsicIssue.BadManifest, r.Name, "The digest method " + r.DigestMethod + " is not supported.", Asic + " §A.4.2"));
+                    continue;
+                }
+
+                if (!CryptographicOperations.FixedTimeEquals(actual, r.Digest.Span))
+                {
+                    local.Add(new AsicFinding(AsicIssue.DigestMismatch, r.Name, $"The data object {r.Name} differs from what the manifest {manifestEntry.Name} digested.", Asic + " §4.4.4.2 d"));
+                    names.Add(r.Name);
+                    continue;
+                }
+
+                names.Add(r.Name);
+                covered.Add(r.Name);
+            }
+
+            AsicEntry? sigFile = container.Find(manifest.SignatureFile);
+            if (sigFile is null)
+            {
+                local.Add(new AsicFinding(AsicIssue.SignatureFileMissing, manifest.SignatureFile, $"The manifest {manifestEntry.Name} names the signature file {manifest.SignatureFile}, which is not in the container.", Asic + " §A.4.1 point 1"));
+                findings.AddRange(local);
+                continue;
+            }
+
+            AsicEvidenceKind? kind = AsicNames.EvidenceKind(sigFile.Name);
+            if (kind is null or AsicEvidenceKind.XadesSignatures)
+            {
+                local.Add(new AsicFinding(AsicIssue.UnsupportedEvidence, sigFile.Name, "The manifest names a file that is neither a *signature*.p7s, a *timestamp*.tst nor an evidence record.", Asic + " §4.4.4.2"));
+                findings.AddRange(local);
+                continue;
+            }
+
+            signatures.Add(await Evidence(container, sigFile, kind.Value, manifestEntry.Name, manifestEntry.Content, names, local, options, ct).ConfigureAwait(false));
+        }
+
+        foreach ((AsicEntry file, AsicEvidenceKind kind) in evidence)
+        {
+            if (kind == AsicEvidenceKind.XadesSignatures)
+            {
+                signatures.Add(await Xades(container, file, options, ct).ConfigureAwait(false));
+            }
+            else if (!referenced.Contains(file.Name))
+            {
+                findings.Add(new AsicFinding(AsicIssue.UnsupportedEvidence, file.Name, "No manifest names this file, so it covers nothing.", Asic + " §4.4.4.2 point 3", Fatal: false));
+            }
+        }
+    }
+
+    private static async ValueTask<AsicSignatureReport> Xades(AsicContainer container, AsicEntry file, AsicVerifyOptions options, CancellationToken ct)
+    {
+        if (options.XadesReader is null)
+        {
+            var f = new AsicFinding(AsicIssue.UnsupportedEvidence, file.Name, "No XAdES adapter was given, so the signatures in this file are not validated.", Asic + " §4.4.3.2", Fatal: false);
+            return new AsicSignatureReport(file.Name, AsicEvidenceKind.XadesSignatures, null, [], null, null, [f], CadesVerdict.Indeterminate, []);
+        }
+
+        IReadOnlyList<SignatureValidationInput> inputs = await options.XadesReader(container, file, ct).ConfigureAwait(false);
+        return new AsicSignatureReport(file.Name, AsicEvidenceKind.XadesSignatures, null, [], null, null, [], CadesVerdict.Indeterminate, inputs);
+    }
+
+    // ---- one signature or time-stamp file -----------------------------------------------------------------------------------
+
+    private static ValueTask<AsicSignatureReport> Evidence(AsicContainer container, AsicEntry file, AsicEvidenceKind kind, string? manifest, ReadOnlyMemory<byte> signed, IReadOnlyList<string> names,
+        List<AsicFinding> structure, AsicVerifyOptions options, CancellationToken ct)
+    {
+        _ = ct;
+        var findings = new List<AsicFinding>(structure);
+        bool fatalStructure = findings.Any(static f => f.Fatal);
+        if (kind == AsicEvidenceKind.CadesSignature)
+        {
+            CadesVerifyOptions v = CadesOptions(options, signed);
+            CadesReport report = file.Content.Length > options.Limits.MaxMetadataBytes ? new CadesReport([]) : CadesVerifier.Verify(file.Content, v);
+            IReadOnlyList<SignatureValidationInput> inputs = [];
+            if (SignedData.TryParse(file.Content, out SignedData? cms, null, allowTrailingZeros: true) && cms is not null)
+            {
+                inputs = [.. CadesReader.ToValidationInputs(cms, signed).Select(i => WithFindings(i, findings))];
+            }
+            else
+            {
+                findings.Add(new AsicFinding(AsicIssue.BadManifest, file.Name, "The signature file is not a CMS SignedData message.", "ETSI EN 319 122-1 §4.4"));
+                fatalStructure = true;
+            }
+
+            CadesVerdict verdict = fatalStructure ? CadesVerdict.Invalid : report.Verdict;
+            return ValueTask.FromResult(new AsicSignatureReport(file.Name, kind, manifest, names, report, null, findings, verdict, inputs));
+        }
+
+        if (kind == AsicEvidenceKind.TimeStampToken)
+        {
+            var evidence = new TimeStampEvidence
+            {
+                Name = file.Name,
+                Kind = TimeStampKind.Content,
+                Token = file.Content,
+                ComputeImprint = alg => CryptographicOperations.HashData(alg, signed.Span),
+            };
+            CadesTimeStampReport ts = CadesVerifier.VerifyTimeStamp(evidence, [.. options.Intermediates], options.Revocation ?? new RevocationData(), CadesOptions(options, signed));
+            CadesVerdict verdict = fatalStructure || !ts.IsValid ? CadesVerdict.Invalid : ts.Checks.Any(static c => c.Rule == "trust" && c.Status != CmsCheckStatus.Passed) ? CadesVerdict.Indeterminate : CadesVerdict.Valid;
+            return ValueTask.FromResult(new AsicSignatureReport(file.Name, kind, manifest, names, null, ts, findings, verdict, [TimeStampInput(file, signed, names, findings)]));
+        }
+
+        findings.Add(new AsicFinding(AsicIssue.UnsupportedEvidence, file.Name, "Evidence records are recognised but not validated.", Asic + " §4.3.3.2 point 4d", Fatal: false));
+        return ValueTask.FromResult(new AsicSignatureReport(file.Name, kind, manifest, names, null, null, findings, CadesVerdict.Indeterminate, []));
+    }
+
+    private static CadesVerifyOptions CadesOptions(AsicVerifyOptions o, ReadOnlyMemory<byte> signed) => new()
+    {
+        TrustAnchors = o.TrustAnchors,
+        Intermediates = o.Intermediates,
+        Revocation = o.Revocation,
+        ReferenceTime = o.ReferenceTime,
+        Policy = o.Policy,
+        RequireRevocation = o.RequireRevocation,
+        DetachedContent = signed,
+    };
+
+    /// <summary>A time-stamp token over a file has no signature of its own; its view is a reference to the data and the token as the only time-stamp.</summary>
+    private static SignatureValidationInput TimeStampInput(AsicEntry file, ReadOnlyMemory<byte> signed, IReadOnlyList<string> names, List<AsicFinding> findings) => new()
+    {
+        Format = SignatureFormat.Other,
+        Id = file.Name,
+        References =
+        [
+            new SignedDataReference
+            {
+                Name = names.Count == 1 ? names[0] : "manifest",
+                DigestAlgorithm = HashAlgorithmName.SHA256,
+                DeclaredDigest = SHA256.HashData(signed.Span),
+                ComputedDigest = SHA256.HashData(signed.Span),
+            },
+        ],
+        Signature = new SignatureCrypto { SignedBytes = signed, Algorithm = AlgorithmIdentifier.Create("1.2.840.113549.1.1.11"), Value = default },
+        TimeStamps =
+        [
+            new TimeStampEvidence { Name = file.Name, Kind = TimeStampKind.Content, Token = file.Content, ComputeImprint = alg => CryptographicOperations.HashData(alg, signed.Span) },
+        ],
+        FormatFindings = [.. findings.Select(static f => new FormatFinding(f.Issue.ToString(), f.Message, f.Reference, f.Fatal))],
+    };
+
+    internal static SignatureValidationInput WithFindings(SignatureValidationInput i, List<AsicFinding> findings) => new()
+    {
+        Format = i.Format,
+        Id = i.Id,
+        ClaimedLevel = i.ClaimedLevel,
+        References = i.References,
+        Signature = i.Signature,
+        Signer = i.Signer,
+        CandidateCertificates = i.CandidateCertificates,
+        SigningCertificate = i.SigningCertificate,
+        ClaimedSigningTime = i.ClaimedSigningTime,
+        SignaturePolicy = i.SignaturePolicy,
+        Attributes = i.Attributes,
+        TimeStamps = i.TimeStamps,
+        ValidationData = i.ValidationData,
+        ExternalProofs = i.ExternalProofs,
+        CounterSignatures = i.CounterSignatures,
+        FormatFindings = [.. i.FormatFindings, .. findings.Select(static f => new FormatFinding(f.Issue.ToString(), f.Message, f.Reference, f.Fatal))],
+    };
+}
