@@ -17,6 +17,9 @@ internal static class PostQuantumSmoke
 {
     public static bool Run()
     {
+        // Each stage prints its elapsed time, so a slow platform shows where the time goes.
+        long start = System.Diagnostics.Stopwatch.GetTimestamp();
+        void Lap(string stage) => Console.WriteLine($"  pq {stage} {System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalMilliseconds:F0} ms");
         // The issuer signs with Ed25519, which the library does everywhere.
         using Ed25519PrivateKey ca = Ed25519PrivateKey.Generate();
         ISigningKey caKey = PrivateKey.FromEd25519(ca);
@@ -45,21 +48,26 @@ internal static class PostQuantumSmoke
             X509Signer.FromKey(key));
 
         using SlhDsaPrivateKey slh = SlhDsaPrivateKey.Generate(SlhDsaVariant.Sha2128f);
+        Lap("slh-keygen");
         Certificate slhCert = SelfSigned("slh", PrivateKey.FromSlhDsa(slh));
         if (!slhCert.VerifySignature(slhCert.PublicKey).IsValid)
         {
             return false;
         }
 
+        Lap("slh-cert");
         using HssPrivateKey hss = HssPrivateKey.Generate([new LmsParameters(LmsType.Sha256M32H5, LmotsType.Sha256N32W4)], new InMemorySignatureStateStore());
         Certificate hssCert = SelfSigned("hss", PrivateKey.FromHss(hss));
+        Lap("hss");
         using XmssPrivateKey xmss = XmssPrivateKey.Generate(XmssType.Sha2H10N256, new InMemorySignatureStateStore());
         Certificate xmssCert = SelfSigned("xmss", PrivateKey.FromXmss(xmss));
+        Lap("xmss");
         if (!hssCert.VerifySignature(hssCert.PublicKey).IsValid || !xmssCert.VerifySignature(xmssCert.PublicKey).IsValid)
         {
             return false;
         }
 
+        Lap("hss-xmss-verify");
         // ML-DSA and composite ML-DSA (with Ed25519, which runs everywhere): certificates, and a two-phase signature through an external mu.
         using MlDsaPrivateKey mldsa = MlDsaPrivateKey.Generate(MlDsaParameterSet.MlDsa65);
         ISigningKey mlKey = PrivateKey.FromMlDsaPrivateKey(mldsa);
@@ -71,6 +79,7 @@ internal static class PostQuantumSmoke
             return false;
         }
 
+        Lap("mldsa");
         PreparedSignature prepared = PreparedSignature.PrepareMu(mlKey.PublicKey, SignatureSpec.MlDsa(), "mu"u8, RecursiveAI.OneCrypto.Policy.CryptoPolicy.Permissive, when);
         if (prepared.SignWith(mlKey).Length != MlDsaScheme.GetSignatureSize(MlDsaParameterSet.MlDsa65))
         {
@@ -84,6 +93,7 @@ internal static class PostQuantumSmoke
             return false;
         }
 
+        Lap("mu");
         // Composite ML-KEM with X25519 through PKCS#8, and a CMS message to it.
         using CompositeMlKemPrivateKey composite = CompositeMlKemPrivateKey.Generate(CompositeMlKemSet.MlKem768X25519);
         using PrivateKeyInfo info = PrivateKeyInfo.FromCompositeMlKemPrivateKey(composite);

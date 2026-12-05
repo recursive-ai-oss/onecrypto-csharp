@@ -14,6 +14,8 @@
     <InternalsVisibleTo Include="$(LibName).Fuzz" />
     <InternalsVisibleTo Include="$(LibName).Timing" />
     <InternalsVisibleTo Include="$(LibName).AotSmoke" />
+    <InternalsVisibleTo Include="$(LibName).IosSmoke" />
+    <InternalsVisibleTo Include="$(LibName).AndroidSmoke" />
     <InternalsVisibleTo Include="$(LibName).WasmSmoke" />
   </ItemGroup>
 

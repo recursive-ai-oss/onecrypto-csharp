@@ -1,0 +1,29 @@
+<Project>
+
+  <!-- What the iOS and Android smoke apps share: the one smoke list (MobileSmoke), the shared smokes it calls and the library packages it needs. -->
+  <ItemGroup>
+    <Using Include="System.Linq" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Builds signatures and recipients with a test CA, so the smoke can verify and decrypt real messages. -->
+    <Compile Include="$(MSBuildThisFileDirectory)../OneCrypto.Tests/Support/SigKit.cs" Link="Support/SigKit.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../OneCrypto.Tests/Support/CmsFixture.cs" Link="Support/CmsFixture.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../OneCrypto.Tests/Support/CmsKeys.cs" Link="Support/CmsKeys.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../OneCrypto.Tests/Support/RecipientKit.cs" Link="Support/RecipientKit.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)MobileSmoke.cs" Link="MobileSmoke.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)FallbackSmoke.cs" Link="FallbackSmoke.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)MlKemSmoke.cs" Link="MlKemSmoke.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)PostQuantumSmoke.cs" Link="PostQuantumSmoke.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)LoadSmoke.cs" Link="LoadSmoke.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)ValidationSmoke.cs" Link="ValidationSmoke.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)OpenPgpSmoke.cs" Link="OpenPgpSmoke.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)ScanSmoke.cs" Link="ScanSmoke.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="$(MSBuildThisFileDirectory)../../src/OneCrypto/OneCrypto.csproj" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)../../src/OneCrypto.OpenPgp/OneCrypto.OpenPgp.csproj" />
+  </ItemGroup>
+
+</Project>

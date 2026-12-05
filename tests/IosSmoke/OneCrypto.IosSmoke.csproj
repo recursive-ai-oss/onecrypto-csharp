@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Runs the shared phone smoke (tests/Common/MobileSmoke.cs) inside an iOS app on the simulator. `run.sh` builds
+       it, installs it on a booted simulator and reads the result from the app's console. Not part of the solution: it needs macOS, Xcode
+       and the ios workload. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-ios</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <AssemblyName>OneCrypto.IosSmoke</AssemblyName>
+    <RootNamespace>OneCrypto.IosSmoke</RootNamespace>
+    <ApplicationId>org.recursiveai.onecrypto.smoke</ApplicationId>
+    <SupportedOSPlatformVersion>17.0</SupportedOSPlatformVersion>
+    <RuntimeIdentifier>iossimulator-arm64</RuntimeIdentifier>
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
+  </PropertyGroup>
+
+  <!-- NativeAOT exists for devices only: the simulator runs the trimmed Mono runtime, and the device build proves the NativeAOT compile
+       (run.sh DEVICE_AOT=1). -->
+  <PropertyGroup Condition="'$(RuntimeIdentifier)' == 'ios-arm64'">
+    <PublishAot>true</PublishAot>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <Import Project="../Common/MobileSmoke.props" />
+
+</Project>
