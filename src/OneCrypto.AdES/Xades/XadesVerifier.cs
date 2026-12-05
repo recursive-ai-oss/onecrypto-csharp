@@ -75,10 +75,14 @@ public sealed class XadesTimeStampReport
     public string? Problem { get; }
 
     /// <summary>The time the token proves, when it verified.</summary>
-    public DateTimeOffset? GenTime => Report?.IsValid == true ? Report.GenTime : null;
+    public DateTimeOffset? GenTime => Holds(Report) ? Report!.GenTime : null;
 
     /// <summary>True when the token is well-formed, its signature verifies and it covers the right octets (trust is separate, see <see cref="Trusted"/>).</summary>
-    public bool IsValid => Problem is null && Report is { IsValid: true };
+    public bool IsValid => Problem is null && Holds(Report);
+
+    // The token's own rules held. An authority whose revocation no data settled (RevocationUnknown) still holds here: this report speaks of the
+    // token, and the XAdES verifier reports the unsettled trust as a warning rather than rejecting the signature.
+    private static bool Holds(TimeStampReport? report) => report is { Outcome: VerificationOutcome.Valid or VerificationOutcome.RevocationUnknown };
 }
 
 /// <summary>The verdict on one XAdES signature.</summary>
@@ -397,7 +401,7 @@ public static class XadesVerifier
                 RevocationDataTime = revocationDataTime,
             });
             CmsCheck? trust = report.Find("trust");
-            bool trusted = options.TrustAnchors.Count > 0 && report.IsValid && trust is { Status: CmsCheckStatus.Passed or CmsCheckStatus.Warning };
+            bool trusted = options.TrustAnchors.Count > 0 && (report.Outcome is VerificationOutcome.Valid or VerificationOutcome.RevocationUnknown) && trust is { Status: CmsCheckStatus.Passed or CmsCheckStatus.Warning or CmsCheckStatus.RevocationUnknown };
             into.Add(new XadesTimeStampReport(t, i, report, trusted, null));
         }
     }

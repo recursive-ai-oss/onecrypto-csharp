@@ -27,10 +27,7 @@ public class AgeVectorTests
     [MemberData(nameof(Files))]
     public void Vector(string name)
     {
-        if (!Directory.Exists(Dir))
-        {
-            Assert.Fail("age vectors are missing: run tools/fetch-age-vectors.sh");
-        }
+        Assert.SkipUnless(Directory.Exists(Dir), "age vectors are not fetched (tools/fetch-age-vectors.sh)");
 
         byte[] all = File.ReadAllBytes(Path.Combine(Dir, name));
         int sep = IndexOf(all, "\n\n"u8);

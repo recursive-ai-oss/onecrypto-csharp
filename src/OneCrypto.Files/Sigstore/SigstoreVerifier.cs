@@ -758,7 +758,8 @@ public static class SigstoreVerifier
 
                 TimeStampRequest req = TimeStampRequest.Create(new TimeStampRequestOptions { Hash = HashAlgorithmName.SHA256, MessageImprint = SHA256.HashData(signature), CertReq = true });
                 TimeStampReport rep = TimeStampVerifier.Verify(req, token, new TimeStampVerifyOptions { ExtraCertificates = extra, TrustAnchors = anchors, ReferenceTime = null });
-                if (rep.Info is { } info && rep.IsValid && tsa.ValidAt(info.GenTime))
+                // The trusted root pins the authority's chain; Sigstore does not ask for revocation data on it, so an authority whose revocation no data settled still counts.
+                if (rep.Info is { } info && rep.Outcome is VerificationOutcome.Valid or VerificationOutcome.RevocationUnknown && tsa.ValidAt(info.GenTime))
                 {
                     return info.GenTime;
                 }
