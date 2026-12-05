@@ -115,9 +115,9 @@ public static class Acme
     {
         ArgumentNullException.ThrowIfNull(current);
         var accountEc = ECDsa.Create();
-        accountEc.ImportFromPem(accountKeyPem);
         try
         {
+            accountEc.ImportFromPem(accountKeyPem);
             using ISigningKey accountKey = PrivateKey.FromECDsa(accountEc);
             using var client = new AcmeClient(directory, accountKey, new AcmeOptions { Fetcher = fetcher });
             client.UseAccount(accountUrl);

@@ -19,6 +19,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
+- Sigstore verification of a DSSE bundle now requires the envelope to cover the artifact (an in-toto subject digest, or the payload itself for other payload types); before, any artifact verified against a valid envelope by the right signer. A signify or minisign secret key file with a key-derivation cost no implementation can run is a typed limit error instead of an arithmetic exception. `AgeScryptIdentity` takes a maximum work factor of 1 to 30 only. ACME refuses an authorization for an identifier that was not requested, before anything is presented to the caller's responder, and a malformed `Location` header is a typed error. `EstClient` requires an `https` base URL unless `EstOptions.AllowInsecureHttp` is set. A CMP response signer certificate issued by a pinned CA has to be inside its validity period. SCEP refuses a success answer with no certificate for the requested key.
+
 - OpenPGP encryption under `Strict` and `Cnsa2` no longer refuses messages in the AEAD containers (SEIPD v2 and OCB Encrypted Data): the unauthenticated-content rule is asked only of containers without their own authentication.
 - The PDF bridge reserves more room for the signature and the document time-stamp when the signer's key is post-quantum or the policy asks for post-quantum algorithms, so B-LTA signatures with ML-DSA, SLH-DSA or composite keys fit.
 - Reading a time-stamp token accepts any non-empty INTEGER as the TSTInfo serial number (RFC 3161 section 2.4.2 asks for a unique INTEGER, not a positive one); real authorities issue zero and negative values. The authority handler still issues positive numbers.

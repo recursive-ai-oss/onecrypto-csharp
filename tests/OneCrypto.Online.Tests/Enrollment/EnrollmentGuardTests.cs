@@ -72,6 +72,15 @@ public sealed class EnrollmentGuardTests
     }
 
     [Fact]
+    public void EstIsSpokenOverHttpsOnlyUnlessATestServerIsAllowed()
+    {
+        // RFC 7030 §3.3: over plain HTTP the Authorization header, the CA certificates and the issued certificate would cross the network unprotected.
+        Assert.Throws<ArgumentException>(() => new EstClient(new Uri("http://est.test/.well-known/est"), new EstOptions { Authorization = "Basic dXNlcjpwdw==" }));
+        _ = new EstClient(new Uri("http://127.0.0.1:8080/.well-known/est"), new EstOptions { AllowInsecureHttp = true });
+        _ = new EstClient(new Uri("https://est.test/.well-known/est"));
+    }
+
+    [Fact]
     public async Task TheDefaultFetcherKeepsServerNamedRedirectsOutOfPrivateRanges()
     {
         // With the default guard, a redirect to a loopback address is refused even though the first hop was fine.

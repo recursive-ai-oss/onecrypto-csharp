@@ -48,6 +48,9 @@ internal sealed class FakeScepServer : ITransport
     /// <summary>Sign the answer with a certificate that is not the CA's.</summary>
     public bool WrongSigner { get; set; }
 
+    /// <summary>Answer an enrolment with SUCCESS but with no certificate for the requested key.</summary>
+    public bool WrongKey { get; set; }
+
     public List<string> Operations { get; } = [];
 
     public string? LastMessageType { get; private set; }
@@ -100,7 +103,7 @@ internal sealed class FakeScepServer : ITransport
 
             CertificateSigningRequest csr = CertificateSigningRequest.Parse(inner);
             Issued = _ca.Issue(csr, new CertificateIssueOptions { Profile = CertificateProfile.TlsClient, NotBefore = DateTimeOffset.UtcNow.AddMinutes(-1), Validity = TimeSpan.FromDays(30) });
-            return Rep(client, txid, nonce, "0", null, Degenerate([Issued, _ca.Certificate], []));
+            return Rep(client, txid, nonce, "0", null, Degenerate(WrongKey ? [_ca.Certificate] : [Issued, _ca.Certificate], []));
         }
 
         if (type == "20")
@@ -255,6 +258,19 @@ public sealed class ScepClientTests
             Assert.Equal(ScepStatus.Success, done.Status);
             Assert.Equal("20", server.LastMessageType);
             Assert.Equal(pending.TransactionId, done.TransactionId);
+        }
+    }
+
+    [Fact]
+    public async Task ASuccessWithoutACertificateForTheRequestedKeyIsRefused()
+    {
+        (ScepClient client, _) = Make(s => s.WrongKey = true);
+        ScepCaCertificates ca = await client.GetCaCertificatesAsync();
+        (CertificateSigningRequest csr, IRsaKey key, RSA rsa) = NewRequest();
+        using (rsa)
+        {
+            EnrollmentException ex = await Assert.ThrowsAsync<EnrollmentException>(async () => await client.EnrollAsync(ca, csr, key));
+            Assert.Equal(EnrollmentFailure.VerificationFailed, ex.Failure);
         }
     }
 

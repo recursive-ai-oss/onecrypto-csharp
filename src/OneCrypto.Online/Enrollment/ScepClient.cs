@@ -330,6 +330,13 @@ public sealed class ScepClient
         // CertPoll (RFC 8894 §3.3.3) is asked with the CA's issuer name and the request's subject.
         byte[] issuerAndSubject = DerWriter.Sequence(ca.Ca.Subject.Encoded.ToArray(), request.Subject.Encoded.ToArray());
         ScepResult r = await ExchangeAsync(ca, messageType, txid, request.Encoded.ToArray(), signerCertificate, signerKey, signerKey, issuerAndSubject, cancellationToken).ConfigureAwait(false);
+
+        // The CA signed the answer, but a certificate for some other key is not the one that was asked for, and the caller would pair it with this key.
+        if (r.Status == ScepStatus.Success && !r.Certificates.Any(c => c.PublicKey.Equals(request.PublicKey)))
+        {
+            throw new EnrollmentException(EnrollmentFailure.VerificationFailed, "none of the issued certificates carries the requested public key");
+        }
+
         return r;
     }
 
