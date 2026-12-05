@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using OneCrypto.Tests.Support;
 using OneCrypto.Tests.X509;
+using Pki = OneCrypto.Tests.X509.Pki;
 using RecursiveAI.OneCrypto;
 using RecursiveAI.OneCrypto.Keys;
 using RecursiveAI.OneCrypto.Policy;
