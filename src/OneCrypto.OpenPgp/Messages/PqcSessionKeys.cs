@@ -20,6 +20,28 @@ internal static class PqcSessionKeys
         return kek;
     }
 
+    /// <summary>
+    /// RFC 9980 §3.5 and §4.3.2: the post-quantum algorithms belong to version 6 keys; ML-KEM-768 + X25519 is also allowed in version 4
+    /// encryption subkeys. A key that breaks the binding is neither used to encrypt nor to decrypt.
+    /// </summary>
+    internal static bool KeyVersionAllowed(PublicKeyAlgorithm algorithm, byte keyVersion) => algorithm switch
+    {
+        PublicKeyAlgorithm.MlKem768X25519 => keyVersion is 4 or 6,
+        PublicKeyAlgorithm.MlKem1024X448 or PublicKeyAlgorithm.MlDsa65Ed25519 or PublicKeyAlgorithm.MlDsa87Ed448
+            or PublicKeyAlgorithm.SlhDsaShake128s or PublicKeyAlgorithm.SlhDsaShake128f or PublicKeyAlgorithm.SlhDsaShake256s => keyVersion == 6,
+        _ => true,
+    };
+
+    /// <summary>
+    /// FIPS mode: OpenPGP's post-quantum algorithms (the RFC 9980 composites and SLH-DSA, and LibrePGP's Kyber) run on the library's own ML-KEM, ML-DSA
+    /// and SLH-DSA, and the platform has no composite. Under <see cref="Policy.CryptoPolicy.FipsMode"/> they are refused, never run on the library's code.
+    /// </summary>
+    internal static bool IsPostQuantum(PublicKeyAlgorithm a) => a is PublicKeyAlgorithm.MlKem768X25519 or PublicKeyAlgorithm.MlKem1024X448 or PublicKeyAlgorithm.LibrePgpKyber
+        or PublicKeyAlgorithm.MlDsa65Ed25519 or PublicKeyAlgorithm.MlDsa87Ed448 or PublicKeyAlgorithm.SlhDsaShake128s or PublicKeyAlgorithm.SlhDsaShake128f or PublicKeyAlgorithm.SlhDsaShake256s;
+
+    internal static AlgorithmNotSupportedException FipsRefusal(PublicKeyAlgorithm a) =>
+        Internal.Platform.NotSupported($"OpenPGP {a}", "FIPS mode never uses the library's own post-quantum code, and OpenPGP is not routed to the platform; OpenPGP post-quantum keys are refused in FIPS mode");
+
     private static (MlKemSet Kem, int EcdhSize) Params(PublicKeyAlgorithm algorithm) => algorithm == PublicKeyAlgorithm.MlKem768X25519
         ? (MlKemSet.MlKem768, 32)
         : (MlKemSet.MlKem1024, 56);
@@ -29,6 +51,11 @@ internal static class PqcSessionKeys
     /// <summary>RFC 9980 §4.2.4. Null on any failure, as for the other algorithms.</summary>
     internal static SessionKeys.Recovered? Decrypt(PgpSecretKey key, PublicKeyEncryptedSessionKeyPacket p)
     {
+        if (!KeyVersionAllowed(key.Key.Algorithm, key.Key.Packet.Version))
+        {
+            return null;
+        }
+
         (MlKemSet kemAlg, int size) = Params(p.Algorithm);
         List<byte[]> sec = key.SecretParts();
         byte[] ecdhCt = p.Values[0].ToArray();

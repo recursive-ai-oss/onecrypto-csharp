@@ -317,6 +317,9 @@ public sealed class Certificate : IEquatable<Certificate>
     /// <remarks>Only the signature is checked: validity dates, name chaining and constraints are the path validator's job (RFC 5280 §6).</remarks>
     public SignatureVerification VerifySignature(PublicKeyInfo issuerKey) => VerifySignatureCore(issuerKey, null, default);
 
+    /// <summary>As <see cref="VerifySignature(PublicKeyInfo)"/>, sending ML-DSA and SLH-DSA checks to the platform when <paramref name="platformPq"/> is set (FIPS mode).</summary>
+    internal SignatureVerification VerifySignature(PublicKeyInfo issuerKey, bool platformPq) => VerifySignatureCore(issuerKey, null, default, platformPq);
+
     /// <summary>
     /// Checks this certificate's signature with <paramref name="issuerKey"/> and judges its hash and the issuer's key by <paramref name="policy"/> at
     /// <paramref name="at"/>. A SHA-1 certificate verified at a time the policy rejects SHA-1 ends as <see cref="SignatureStatus.PolicyRejected"/>; the decisions
@@ -331,7 +334,7 @@ public sealed class Certificate : IEquatable<Certificate>
         return VerifySignatureCore(issuerKey, policy, at);
     }
 
-    private SignatureVerification VerifySignatureCore(PublicKeyInfo issuerKey, Policy.CryptoPolicy? policy, DateTimeOffset at)
+    private SignatureVerification VerifySignatureCore(PublicKeyInfo issuerKey, Policy.CryptoPolicy? policy, DateTimeOffset at, bool platformPq = false)
     {
         ArgumentNullException.ThrowIfNull(issuerKey);
         AlgorithmIdentifier outer;
@@ -354,7 +357,7 @@ public sealed class Certificate : IEquatable<Certificate>
         }
 
         return policy is null
-            ? issuerKey.VerifySignature(outer, _tbs.Span, _signature.Span)
+            ? issuerKey.VerifySignature(outer, _tbs.Span, _signature.Span, platformPq)
             : issuerKey.VerifySignature(outer, _tbs.Span, _signature.Span, policy, at);
     }
 

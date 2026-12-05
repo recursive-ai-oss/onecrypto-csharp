@@ -330,6 +330,13 @@ public sealed class PublicKeyInfo : IEquatable<PublicKeyInfo>
         return SignatureAlgorithms.Verify(this, signatureAlgorithm, data, signature);
     }
 
+    /// <summary>As <see cref="VerifySignature(AlgorithmIdentifier, ReadOnlySpan{byte}, ReadOnlySpan{byte})"/>, with the post-quantum check sent to the platform when <paramref name="platformPq"/> is set (FIPS mode).</summary>
+    internal SignatureVerification VerifySignature(AlgorithmIdentifier signatureAlgorithm, ReadOnlySpan<byte> data, ReadOnlySpan<byte> signature, bool platformPq)
+    {
+        ArgumentNullException.ThrowIfNull(signatureAlgorithm);
+        return SignatureAlgorithms.Verify(this, signatureAlgorithm, data, signature, platformPq);
+    }
+
     /// <inheritdoc/>
     public bool Equals(PublicKeyInfo? other) => other is not null && Encoded.Span.SequenceEqual(other.Encoded.Span);
 

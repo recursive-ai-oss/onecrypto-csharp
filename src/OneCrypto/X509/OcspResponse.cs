@@ -252,7 +252,9 @@ public sealed class OcspBasicResponse : IEquatable<OcspBasicResponse>
 
     /// <summary>Checks the signature with the responder's public key over the received <c>tbsResponseData</c> octets.</summary>
     /// <remarks>Whether that key may sign for the certificate's issuer is path validation (RFC 6960 §4.2.2.2).</remarks>
-    public SignatureVerification VerifySignature(PublicKeyInfo responderKey)
+    public SignatureVerification VerifySignature(PublicKeyInfo responderKey) => VerifySignature(responderKey, false);
+
+    internal SignatureVerification VerifySignature(PublicKeyInfo responderKey, bool platformPq)
     {
         ArgumentNullException.ThrowIfNull(responderKey);
         if (SignatureUnusedBits != 0)
@@ -262,7 +264,7 @@ public sealed class OcspBasicResponse : IEquatable<OcspBasicResponse>
 
         try
         {
-            return responderKey.VerifySignature(SignatureAlgorithm, TbsResponseData.Span, Signature.Span);
+            return responderKey.VerifySignature(SignatureAlgorithm, TbsResponseData.Span, Signature.Span, platformPq);
         }
         catch (X509ParseException e)
         {

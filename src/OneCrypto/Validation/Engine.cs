@@ -77,7 +77,7 @@ internal sealed partial class Engine
         }
 
         _st.SigChecks++;
-        SignatureVerification r = cert.VerifySignature(key);
+        SignatureVerification r = cert.VerifySignature(key, _o.Policy.FipsMode);
         _st.SigCache[(cert, key)] = r;
         return r;
     }
@@ -96,7 +96,7 @@ internal sealed partial class Engine
         }
 
         _st.SigChecks++;
-        SignatureVerification r = crl.VerifySignature(key);
+        SignatureVerification r = crl.VerifySignature(key, _o.Policy.FipsMode);
         _st.SigCache[(crl, key)] = r;
         return r;
     }
@@ -115,7 +115,7 @@ internal sealed partial class Engine
         }
 
         _st.SigChecks++;
-        SignatureVerification r = resp.VerifySignature(key);
+        SignatureVerification r = resp.VerifySignature(key, _o.Policy.FipsMode);
         _st.SigCache[(resp, key)] = r;
         return r;
     }
