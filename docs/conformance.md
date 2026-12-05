@@ -248,3 +248,17 @@ Full test projects on a Linux x64 node: OpenSSL 3.0.13, OneCrypto.Tests 1,445 pa
 | NativeAOT | `tests/AotSmoke` publish, linux-x64, zero warnings; run prints `ok` | pass |
 | Browser suite, native | `post-quantum` area against OpenSSL 3.6.2 fixtures (ML-DSA-65, SLH-DSA certificates, CMS signed by both, a KEMRecipientInfo message to ML-KEM-768) and generated composite, LMS and XMSS certificates | 9/9 |
 | Constant time (indicative, x64 AMD Ryzen 9 7950X3D, node under load, 200,000 measurements) | two-phase ML-DSA-65 `SignMu`, fixed against random mu: max \|t\| 1.97 and 2.05 (two runs); KEM glue 1.65, composite 2.14 | pass |
+
+## Release gate run (0.5)
+
+The post-quantum release was checked on x64 (Ubuntu-family Linux, AMD Ryzen 9 7950X3D, .NET 10.0.403) and arm64 (macOS, Apple M2, .NET 10.0.403). Counts are tests run / failed / skipped.
+
+| Check | Result |
+|---|---|
+| Speed against BouncyCastle 2.7.0, publishable runs | ML-KEM 0.68 (x64) and 0.90 (arm64) geomean, ML-DSA 0.86 and 0.94, SLH-DSA 0.90 to 0.98 (SHAKE sets below 1; SHA2 sets 1.28 to 1.40 on x64, accepted deviation) and 0.61 to 0.65, SHAKE/SHA3 0.69; LMS SHA-256 on x64 1.48 to 1.66, arm64 sign 0.35 (deviation, same cause as the SLH-DSA SHA2 sets); [benchmarks.md](benchmarks.md#results-05-release-gate-publishable) |
+| Timing evidence, publishable runs | ML-KEM, ML-DSA, ML-DSA two-phase, LM-OTS/WOTS+/LMS and Keccak targets on x64 and arm64: every target below 4.5 (largest 3.83); SLH-DSA on x64 and the SHA2 sets on arm64 not yet run; [timing.md](timing.md#results-05-release-gate-publishable) |
+| arm64 test projects (macOS) | OneCrypto.Tests 1,795 / 2 / 179 (the two failures were the Brainpool composite vectors, which now report `AlgorithmNotSupported` and pass as a typed refusal there); Keys.Tests 184 / 0 / 105; Pdf.Tests 172 / 0 / 6; Scan.Tests 115 / 0 / 3 (the TLS-probe handshake tests skip on macOS, whose TLS stack has no TLS 1.3) |
+| OpenPGP tests, x64 | 777 / 0 / 18 skipped (oracle-gated) |
+| Fuzzing, 600 s per target, one process each | `pq` 3.25 M executions, `sigstate` 0.61 M, `hashsig` 1.49 M, `scan` 2.93 M, `fixfrom` 25.1 M, `pgppacket` 13.4 M, `pgpkey` 0.26 M, `x509` 18.0 M; no crashes in the final round. A first `pgpkey` round found that merging a certificate with itself added packets when it held the same User ID twice; fixed, with a committed test input |
+| NativeAOT smoke app (linux-x64) | 170 runs (100 in sequence, 40 in parallel groups of eight, 30 first), 0 failures, no core dumps |
+| Package validation | the six published packages pack with validation against 0.4.0-preview.2: additions only |

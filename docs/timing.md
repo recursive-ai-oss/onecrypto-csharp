@@ -468,3 +468,79 @@ The x64 runs were on shared Linux hosts under other load (load average 5 to 30 d
 The flag above came from the code before the permutation was reworked. Re-run on the same Apple M2 with the reworked Keccak (quiet machine, load 1.9 to 2.3, one process, `DOTNET_TieredCompilation=0`, 4,000 signatures per target, heavy-class lease, node job j_2wc9rphh8q, lease l_bw4syx6hvr): `sign-sk-seed` max abs t 2.31 (halves 3.25 and 1.34; fixed 26,031 us, random 26,033 us), `sign-sk-seed-control` 2.29, and the new `sign-sk-seed-pair` 1.61, which gives each class its own fixed seed so that neither class repeats data the other does not. All pass. Signing is also faster (26.0 ms against 31.2 ms, runs on different days under different load), so the code the flag was seen on no longer exists in that form. What this establishes: the flag does not reproduce with the current code. What it does not establish: its cause. The same target was not re-run on the old code on the same day (the baseline run was not obtained before the lease ended), so a code-layout or harness origin is not separated from a one-off. No claim is made from the old measurement, and none of the targets on the current code flags.
 
 Keccak-only targets, so that a per-call difference in the sponge would show without the 26 ms call around it (Apple M2, load about 2, 200,000 measurements each, heavy-class, node job j_j3ajywskzn on lease l_r24115b868): `Keccak/shake256-prf-secret-16B-x500` (500 SHAKE256 calls per measurement, each over PK.seed, an address and the 16-byte secret) max abs t 1.36 and control 2.33 on the old permutation, 2.18 and 1.29 on the new, in default tiering; with `DOTNET_TieredCompilation=0`, 1.52 and 3.25 (old), 2.54 and 1.34 (new). `Keccak/shake256-secret-1000B-out-32B` 1.87 (control 2.16), `Keccak/control-shake128-secret-32B-out-300B` 2.20, the earlier SHA-3/SHAKE targets 0.72 to 2.31, and `Keccak4/permute-secret-state` 0.97 (control 1.48). Not yet run on x64 for the new targets.
+
+## Results: 0.5 release gate (publishable)
+
+Targets run by `tools/timing-pq.sh <group> <outdir>` with full-opt JIT (`DOTNET_TieredCompilation=0`), as exclusive benchmark jobs. Threshold 4.5; a control with both classes random sits beside each secret target. Every target in the table passes (largest value 3.83); nothing is claimed for a target not in it.
+
+- **x64:** AMD Ryzen 9 7950X3D, .NET 10.0.403, CPU busy during each run 5.3% to 5.5% on average, worst 5-second sample 6.3%. Groups: ML-KEM (incl. implicit rejection, the key interface, composite ML-KEM-768 + X25519, the RFC 9980 combiner and unwrap) 300,000 calls; ML-DSA 100,000; ML-DSA-65 two-phase SignMu 30,000; LM-OTS, WOTS+ and LMS 6,000; Keccak 60,000.
+- **arm64:** Apple M2, .NET 10.0.403, 91.9% to 93.5% idle before each run, whole machine. The call counts are lower than on x64 so that each group fits 20 minutes: ML-KEM 250,000 calls; ML-DSA 40,000; two-phase 30,000; hashsig 6,000; Keccak 60,000; SLH-DSA-SHAKE-128f 1,500 signatures per target.
+- **Not yet run:** SLH-DSA on x64 (all three groups) and the SLH-DSA SHA2 sets on arm64. The earlier indicative SLH-DSA figures above stand as indicative only.
+
+| Target | x64 N | x64 max abs t | arm64 N | arm64 max abs t |
+|---|---|---|---|---|
+| LM-OTS sign-seed-sha256-w4 | 6,000 | 2.92 | 6,000 | 2.07 |
+| LM-OTS sign-seed-shake256-n24-w2 | 6,000 | 1.69 | 6,000 | 1.29 |
+| LM-OTS keygen-seed-sha256-w2 | 6,000 | 1.56 | 6,000 | 2.10 |
+| LM-OTS control-sign-seed-sha256-w4 | 6,000 | 1.41 | 6,000 | 2.43 |
+| LM-OTS control-sign-seed-shake256-n24-w2 | 6,000 | 2.29 | 6,000 | 1.57 |
+| LM-OTS control-keygen-seed-sha256-w2 | 6,000 | 1.94 | 6,000 | 1.71 |
+| LMS keygen-seed-sha256-n24-h5-w1 | 6,000 | 2.01 | 6,000 | 1.68 |
+| LMS control-keygen-seed-sha256-n24-h5-w1 | 6,000 | 1.33 | 6,000 | 2.40 |
+| WOTS+ sign-secret-seed-sha256 | 6,000 | 2.30 | 6,000 | 1.80 |
+| WOTS+ sign-secret-seed-shake256-n24 | 6,000 | 1.70 | 6,000 | 2.68 |
+| WOTS+ keygen-secret-seed-sha256 | 6,000 | 0.99 | 6,000 | 1.57 |
+| WOTS+ control-sign-secret-seed-sha256 | 6,000 | 2.26 | 6,000 | 1.46 |
+| WOTS+ control-sign-secret-seed-shake256-n24 | 6,000 | 3.27 | 6,000 | 2.04 |
+| WOTS+ control-keygen-secret-seed-sha256 | 6,000 | 1.36 | 6,000 | 1.53 |
+| Keccak sha3-224-secret-40B | 60,000 | 1.64 | 60,000 | 1.26 |
+| Keccak sha3-256-secret-200B | 60,000 | 1.99 | 60,000 | 2.17 |
+| Keccak sha3-512-secret-64B | 60,000 | 1.32 | 60,000 | 1.39 |
+| Keccak shake128-secret-32B-out-300B | 60,000 | 2.68 | 60,000 | 0.69 |
+| Keccak shake256-secret-57B-out-114B | 60,000 | 2.51 | 60,000 | 1.25 |
+| Keccak control-shake128-secret-32B-out-300B | 60,000 | 1.50 | 60,000 | 1.49 |
+| Keccak shake256-secret-1000B-out-32B | 60,000 | 1.50 | 60,000 | 1.57 |
+| Keccak control-shake256-secret-1000B-out-32B | 60,000 | 1.98 | 60,000 | 1.23 |
+| Keccak shake256-prf-secret-16B-x500 | 60,000 | 1.88 | 60,000 | 2.74 |
+| Keccak control-shake256-prf-secret-16B-x500 | 60,000 | 2.09 | 60,000 | 2.38 |
+| Keccak4 permute-secret-state | 60,000 | 1.96 | 60,000 | 1.35 |
+| Keccak4 control-permute-secret-state | 60,000 | 1.13 | 60,000 | 2.15 |
+| ML-DSA-44 keygen-from-secrets | 100,000 | 1.64 | 40,000 | 1.68 |
+| ML-DSA-44 keygen-from-secrets-control | 100,000 | 1.84 | 40,000 | 2.38 |
+| ML-DSA-44 sign-attempt-key | 100,000 | 2.23 | 40,000 | 1.53 |
+| ML-DSA-44 sign-attempt-key-control | 100,000 | 2.96 | 40,000 | 1.09 |
+| ML-DSA-65 keygen-from-secrets | 100,000 | 2.50 | 40,000 | 1.64 |
+| ML-DSA-65 keygen-from-secrets-control | 100,000 | 2.61 | 40,000 | 3.34 |
+| ML-DSA-65 sign-attempt-key | 100,000 | 1.80 | 40,000 | 2.39 |
+| ML-DSA-65 sign-attempt-key-control | 100,000 | 2.57 | 40,000 | 2.12 |
+| ML-DSA-87 keygen-from-secrets | 100,000 | 1.29 | 40,000 | 3.83 |
+| ML-DSA-87 keygen-from-secrets-control | 100,000 | 2.18 | 40,000 | 1.46 |
+| ML-DSA-87 sign-attempt-key | 100,000 | 1.92 | 40,000 | 1.82 |
+| ML-DSA-87 sign-attempt-key-control | 100,000 | 1.20 | 40,000 | 1.90 |
+| Composite ML-KEM-768+X25519 decapsulate-valid-vs-invalid-ct | 100,000 | 2.81 | 250,000 | 1.36 |
+| ML-KEM-1024 decapsulate-key-valid-ct | 300,000 | 1.59 | 250,000 | 1.85 |
+| ML-KEM-1024 decapsulate-key-invalid-ct | 300,000 | 2.04 | 250,000 | 2.03 |
+| ML-KEM-1024 keygen-secret-stage-sigma | 300,000 | 0.88 | 250,000 | 3.46 |
+| ML-KEM-1024 encapsulate-message | 300,000 | 1.06 | 250,000 | 1.39 |
+| ML-KEM-1024 pair-decapsulate-valid-vs-invalid-ct | 300,000 | 2.16 | 250,000 | 2.23 |
+| ML-KEM-512 decapsulate-key-valid-ct | 300,000 | 3.32 | 250,000 | 1.66 |
+| ML-KEM-512 decapsulate-key-invalid-ct | 300,000 | 2.36 | 250,000 | 2.68 |
+| ML-KEM-512 keygen-secret-stage-sigma | 300,000 | 1.49 | 250,000 | 2.59 |
+| ML-KEM-512 encapsulate-message | 300,000 | 2.58 | 250,000 | 1.87 |
+| ML-KEM-512 pair-decapsulate-valid-vs-invalid-ct | 300,000 | 2.13 | 250,000 | 1.74 |
+| ML-KEM-768 key interface decrypt-valid-vs-invalid-ct | 300,000 | 1.17 | 250,000 | 2.32 |
+| ML-KEM-768 decapsulate-key-valid-ct | 300,000 | 2.40 | 250,000 | 2.29 |
+| ML-KEM-768 decapsulate-key-invalid-ct | 300,000 | 1.71 | 250,000 | 1.56 |
+| ML-KEM-768 keygen-secret-stage-sigma | 300,000 | 2.32 | 250,000 | 1.73 |
+| ML-KEM-768 encapsulate-message | 300,000 | 1.78 | 250,000 | 1.60 |
+| ML-KEM-768 control-decapsulate-key-valid-ct | 300,000 | 2.16 | 250,000 | 2.57 |
+| ML-KEM-768 pair-decapsulate-valid-vs-invalid-ct | 300,000 | 2.74 | 250,000 | 1.88 |
+| OpenPgpKemCombiner mlkem768-x25519-combine-unwrap | 300,000 | 1.74 | 250,000 | 2.06 |
+| OpenPgpKemCombiner mlkem768-x25519-combine-unwrap-control | 300,000 | 2.90 | 250,000 | 1.32 |
+| ML-DSA-65 two-phase sign-mu-fixed-vs-random-mu | 30,000 | 1.98 | 30,000 | 1.51 |
+| SLH-DSA-SHAKE-128f sign-sk-seed | not run |  | 1,500 | 1.82 |
+| SLH-DSA-SHAKE-128f sign-sk-seed-control | not run |  | 1,500 | 1.80 |
+| SLH-DSA-SHAKE-128f sign-sk-seed-pair | not run |  | 1,500 | 3.73 |
+| SLH-DSA-SHAKE-128f sign-sk-prf | not run |  | 1,500 | 1.00 |
+| SLH-DSA-SHAKE-128f keygen-sk-seed | not run |  | 1,500 | 2.17 |
+
