@@ -93,7 +93,7 @@ public class PadesRoundTripTests
         Assert.True(sig.IsSound());
         Assert.Null(sig.ProofOfExistence);
         Assert.Equal(CmsCheckStatus.Warning, sig.Find("proof-of-existence")!.Status);
-        Assert.Equal(CmsCheckStatus.Warning, sig.Find("chain")!.Status);
+        Assert.Equal(CmsCheckStatus.RevocationUnknown, sig.Find("chain")!.Status);
         Assert.Equal(RevocationStatus.Unknown, sig.Chain!.RevocationSummary);
 
         // The signing time written in the file is a claim: moving the reference time past the certificate's life invalidates it.
