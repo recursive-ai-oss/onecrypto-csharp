@@ -340,6 +340,8 @@ internal static class FixWriter
             : role switch
             {
                 "private-key" when style == NameStyle.Key => $"{stem}.pq{ext}",
+                "public-key" when style == NameStyle.Key => $"{stem}.pq.pub{ext}",
+                "revocation" => $"{stem}.pq.revocation{ext}",
                 "private-key" => $"{stem}.pq.key{ext}",
                 "request" => $"{stem}.pq.csr{ext}",
                 "signer-private-key" => $"{stem}.pq.signer.key.pem",

@@ -119,4 +119,46 @@ public sealed class PgpFixTests
         Assert.False(refused.Ran);
         Assert.Equal(FixFailure.InvalidOriginal, refused.Failure);
     }
+
+    [Fact]
+    public void ASubkeyIsAddedToAnExistingKeyAndMessagesCanThenBeSentToIt()
+    {
+        (Workdir w, _, _, byte[] plain) = Setup(armor: true);
+        using (w)
+        {
+            byte[] before = File.ReadAllBytes(w.File("bob.pub"));
+            File.WriteAllBytes(w.File("bob.key"), Key("Bob <bob@example.test>").Export(armor: true));
+            FixOutcome o = Fixing.Fix.Run(new FixRequest { Verb = FixVerb.Rotate, Path = w.File("bob.key"), Now = Now, Apply = true, Target = FixTarget.X25519MlKem768 }, new PgpFixHandler());
+            Assert.True(o.Ran, o.Refusal);
+            PgpCertificate updated = PgpCertificate.Parse(File.ReadAllBytes(w.File("bob.pq.key")));
+            Assert.Contains(updated.Keys, k => k.Algorithm == RecursiveAI.OneCrypto.OpenPgp.Packets.PublicKeyAlgorithm.MlKem768X25519);
+            Assert.False(File.Exists(w.File("bob.key.partial")));
+            Assert.Equal(before, File.ReadAllBytes(w.File("bob.pub")));
+
+            // The message moves to the new public certificate and opens with the new secret key.
+            FixOutcome re = Fixing.Fix.Run(Request(w, "msg.pgp", "alice.key", "bob.pq.pub.key"), new PgpFixHandler());
+            Assert.True(re.Ran, re.Refusal);
+            using var outp = new MemoryStream();
+            PgpMessageReader.Read(File.OpenRead(w.File("msg.pq.pgp")), outp, new PgpReadOptions { Now = Now, SecretKeys = [updated] });
+            Assert.Equal(plain, outp.ToArray());
+
+            FixOutcome again = Fixing.Fix.Run(new FixRequest { Verb = FixVerb.Rotate, Path = w.File("bob.pq.key"), Now = Now, Apply = false, Target = FixTarget.X25519MlKem768 }, new PgpFixHandler());
+            Assert.Contains(again.Result!.Items, i => i.Description.Contains("already has", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public void ASignatureTargetMakesANewCertifiedKeyAndAnUnappliedRevocation()
+    {
+        using var w = new Workdir();
+        PgpCertificate old = Key("Dana <dana@example.test>");
+        File.WriteAllBytes(w.File("dana.asc"), old.Export(armor: true));
+        FixOutcome o = Fixing.Fix.Run(new FixRequest { Verb = FixVerb.Rotate, Path = w.File("dana.asc"), Now = Now, Apply = true, Target = FixTarget.MlDsa65 }, new PgpFixHandler());
+        Assert.True(o.Ran, o.Refusal);
+        PgpCertificate fresh = PgpCertificate.Parse(File.ReadAllBytes(w.File("dana.pq.asc")));
+        Assert.Equal(RecursiveAI.OneCrypto.OpenPgp.Packets.PublicKeyAlgorithm.MlDsa65Ed25519, fresh.Primary.Algorithm);
+        Assert.Contains("Dana <dana@example.test>", fresh.UserIds);
+        Assert.True(File.Exists(w.File("dana.pq.revocation.asc")));
+        Assert.NotEqual(old.Fingerprint, fresh.Fingerprint);
+    }
 }

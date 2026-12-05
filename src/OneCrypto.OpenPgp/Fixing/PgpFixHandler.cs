@@ -1,6 +1,7 @@
 using System.Linq;
 using System.Text;
 using RecursiveAI.OneCrypto.Fixing;
+using RecursiveAI.OneCrypto.OpenPgp.Packets;
 using RecursiveAI.OneCrypto.Policy;
 using RecursiveAI.OneCrypto.Scanning;
 
@@ -292,8 +293,69 @@ public sealed class PgpFixHandler : IFixHandler
 
     // ---- rotate ----
 
-    private static FixResult Rotate(FixRequest r) =>
-        throw new FixException(FixFailure.UnsupportedInput, $"Rotating the OpenPGP key '{r.Path}' is not available in this build.");
+    // A post-quantum encryption subkey is added to the existing key (RFC 9980 appendix A.2), so the identity, its certifications and its signing key stay. A signature
+    // target (ml-dsa-*) cannot be added to a key that people have certified: it makes a new key, certified by the old one, and writes the old key's revocation certificate
+    // without applying it, because revoking is the owner's decision (RFC 9580 §5.2.3.31, §10.1.2).
+    private static FixResult Rotate(FixRequest r)
+    {
+        FixTarget target = r.Target is { Kind: not FixTargetKind.Same } t ? t : r.Preset == FixPreset.Cnsa2 ? FixTarget.X448MlKem1024 : FixTarget.X25519MlKem768;
+        PgpCertificate cert = PgpCertificate.ParseAll(File.ReadAllBytes(r.Path)).FirstOrDefault(static c => c.HasSecretKeyMaterial)
+            ?? throw new FixException(FixFailure.MissingInput, $"'{r.Path}' holds no secret key; rotating needs it to sign the change.");
+        byte[][] passwords = r.Password?.Invoke(r.Path) is { } pw ? [Encoding.UTF8.GetBytes(pw)] : [];
+        bool armor = IsArmored(r.Path);
+        CryptoPolicy policy = r.Policy ?? CryptoPolicy.Standard;
+        if (!PgpSecretKey.TryUnlock(cert.Primary, passwords, out PgpSecretKey? primary) || primary is null)
+        {
+            throw new FixException(FixFailure.MissingInput, "The secret key is protected; give its passphrase with --password-file.");
+        }
+
+        using (primary)
+        {
+            var res = new FixResult("rotate") { Style = NameStyle.Key };
+            if (target.Kind is FixTargetKind.X25519MlKem768 or FixTargetKind.X448MlKem1024 or FixTargetKind.MlKem768 or FixTargetKind.MlKem1024)
+            {
+                if (cert.Keys.Any(static k => k.Algorithm is PublicKeyAlgorithm.MlKem768X25519 or PublicKeyAlgorithm.MlKem1024X448))
+                {
+                    res.Add(FixAction.Skipped, "subkey", "The key already has a post-quantum encryption subkey.");
+                    return res;
+                }
+
+                PgpCertificate updated = PgpKeyEditor.AddSubkey(cert, primary, PgpSubkeyKind.PostQuantumEncryption, r.Now, null, passwords.Length > 0 ? passwords[0] : null, policy);
+                PgpKey added = updated.Keys[^1];
+                res.AddFile("private-key", updated.Export(armor), $"The same key with a post-quantum encryption subkey added ({(added.Algorithm == PublicKeyAlgorithm.MlKem1024X448 ? "ML-KEM-1024 + X448" : "ML-KEM-768 + X25519")}, RFC 9980). Identity, certifications and the signing key are unchanged.");
+                res.AddFile("public-key", updated.ExportPublic(armor), "Its public certificate: publish this one (keyserver, WKD, mail) so senders can encrypt to the new subkey.");
+                res.Add(FixAction.Kept, "old-key", "The old key file is unchanged, and the old encryption subkey stays usable for messages already sent to it.");
+                res.Add(FixAction.Skipped, "signatures", "The signing key is not changed: OpenPGP signatures on the key itself stay classical here. Use a signature target (ml-dsa-65) to make a new key with a post-quantum signing key.");
+                return res;
+            }
+
+            if (target.Kind is FixTargetKind.MlDsa65 or FixTargetKind.MlDsa87)
+            {
+                string[] ids = [.. cert.UserIds];
+                PgpCertificate fresh = PgpKeyGenerator.Generate(new PgpKeyGenerationOptions
+                {
+                    Now = r.Now,
+                    UserIds = ids,
+                    Profile = target.Kind == FixTargetKind.MlDsa87 ? PgpKeyProfile.Rfc9980PqcHigh : PgpKeyProfile.Rfc9980Pqc,
+                    Policy = policy,
+                });
+                PgpCertificate certified = fresh;
+                foreach (string id in ids)
+                {
+                    certified = PgpKeyEditor.Certify(certified, id, primary, r.Now, null, true, policy);
+                }
+
+                PgpCertificate revocation = PgpKeyEditor.CreateRevocationCertificate(cert, primary, PgpRevocationReason.Superseded, "Replaced by a post-quantum key", r.Now, policy);
+                res.AddFile("private-key", certified.Export(armor), $"A new post-quantum key ({(target.Kind == FixTargetKind.MlDsa87 ? "ML-DSA-87 + Ed448, ML-KEM-1024 + X448" : "ML-DSA-65 + Ed25519, ML-KEM-768 + X25519")}, RFC 9980) with the same User IDs, certified by the old key so the old key's signers can trust it.");
+                res.AddFile("public-key", certified.ExportPublic(armor), "Its public certificate.");
+                res.AddFile("revocation", revocation.ExportPublic(armor), "A revocation certificate for the old key, made but NOT applied: import it when everyone has the new key.");
+                res.Add(FixAction.Kept, "old-key", "The old key file is unchanged and still valid.");
+                return res;
+            }
+
+            throw new FixException(FixFailure.UnsupportedTarget, $"{target.Name} is not an OpenPGP key target. Use x25519-ml-kem-768 (add an encryption subkey), ml-dsa-65 or ml-dsa-87 (a new key).");
+        }
+    }
 
     // ---- sniffing ----
 

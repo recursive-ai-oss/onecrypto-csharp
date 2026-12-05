@@ -53,7 +53,9 @@ CMS EnvelopedData and AuthEnvelopedData (DER or PEM) and OpenPGP messages. `--ke
 ## rotate
 
 - **OpenSSH keys:** RSA, DSA and ECDSA keys move to Ed25519 (`PROTOCOL.key` format), keeping the comment; `--new-passphrase-file` protects the new file. **OpenSSH has no post-quantum host or user key type**, so this is as far as an SSH key can go, and the report says so. The session key exchange (`mlkem768x25519-sha256`) is the part that already protects against a recording. Files: `<name>.pq` and `<name>.pq.pub`.
-- **OpenPGP keys:** not yet available in this build; it arrives with the OpenPGP post-quantum profiles.
+- **OpenPGP keys** (secret key file; `--password-file` for a protected one):
+  - `x25519-ml-kem-768` (the default; `x448-ml-kem-1024` under `--policy cnsa2`) **adds a post-quantum encryption subkey to the existing key** (RFC 9980 appendix A.2): the identity, certifications and signing key stay. Files: `<name>.pq<ext>` (the secret key with the subkey) and `<name>.pq.pub<ext>` (the certificate to publish). A key that already has one is reported and left alone.
+  - `ml-dsa-65` or `ml-dsa-87` **makes a new key** (RFC 9980 profiles) with the same User IDs, certified by the old key, and writes the old key's revocation certificate **without applying it** (`<name>.pq.revocation<ext>`): revoking is yours to decide once everyone has the new key.
 
 ## Whole fix lists
 
