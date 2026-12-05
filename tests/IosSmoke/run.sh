@@ -31,7 +31,7 @@ if ! dotnet workload list 2>/dev/null | grep -q '^ios'; then
 fi
 
 echo "XCODE $(xcodebuild -version 2>&1 | tr '\n' ' ')"
-rm -rf "$work/artifacts"
+rm -rf "$work/artifacts" "$work/smoke.log"
 ONECRYPTO_ARTIFACTS="$work/artifacts" dotnet build "$here/OneCrypto.IosSmoke.csproj" -c Release -r iossimulator-arm64 -v quiet -clp:NoSummary \
   | tee "$work/build.log"
 app="$(find "$work/artifacts" -name '*.app' -type d -path "$work/artifacts/bin/*iossimulator*" | head -1)"
@@ -70,7 +70,7 @@ while [ $SECONDS -lt $deadline ]; do
 done
 if ! grep -qs '^SMOKE-RESULT' "$container/Documents/smoke.log"; then
   # Still running after the timeout: record whether it is busy and where.
-  pid="$(pgrep -f "$app/OneCrypto.IosSmoke" | head -1 || true)"
+  pid="$(pgrep -f "/OneCrypto.IosSmoke.app/OneCrypto.IosSmoke" | head -1 || true)"
   if [ -n "$pid" ]; then ps -o %cpu,etime -p "$pid" >&2; sample "$pid" 3 -file "$work/sample.txt" >/dev/null 2>&1 || true; fi
 fi
 kill "$launch_pid" 2>/dev/null || true

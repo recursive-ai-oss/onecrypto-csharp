@@ -26,6 +26,7 @@ public sealed class SmokeApplication : UIApplicationDelegate
 {
     public override bool FinishedLaunching(UIApplication application, NSDictionary? launchOptions)
     {
+        NSProcessInfo.ProcessInfo.BeginActivity(NSActivityOptions.UserInitiated, "phone smoke");
         return true;
     }
 
@@ -47,6 +48,27 @@ public sealed class SmokeApplication : UIApplicationDelegate
         }
 
         Environment.Exit(code);
+    }
+}
+
+/// <summary>
+/// A foreground window keeps the app active. Without a scene iOS suspends the process shortly after launch, which freezes the smoke
+/// thread at an arbitrary point (it looks like a hang in whichever step is running).
+/// </summary>
+[Register("SmokeScene")]
+public sealed class SmokeScene : UIResponder, IUIWindowSceneDelegate
+{
+    [Export("window")]
+    public UIWindow? Window { get; set; }
+
+    [Export("scene:willConnectToSession:options:")]
+    public void WillConnect(UIScene scene, UISceneSession session, UISceneConnectionOptions connectionOptions)
+    {
+        if (scene is UIWindowScene windowScene)
+        {
+            Window = new UIWindow(windowScene) { RootViewController = new UIViewController() };
+            Window.MakeKeyAndVisible();
+        }
     }
 }
 
