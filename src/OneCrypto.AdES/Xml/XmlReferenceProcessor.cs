@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Security.Cryptography;
 
 namespace RecursiveAI.OneCrypto.Wire.Xml;
@@ -156,6 +157,20 @@ internal static class XmlReferenceProcessor
                         // XML Signature §6.6.4: the signature that contains this reference is removed from the node-set.
                         set = set.Excluding(signature.Element);
                         break;
+                    case XmlAlgorithms.XPathFilter2:
+                        if (set is null || !TryReadSubtractSignatures(t.Element))
+                        {
+                            report.UnresolvedReason = "the XPath Filter 2.0 transform is accepted only as a single subtract of every ds:Signature (the form that stands in for the enveloped-signature transform)";
+                            return report;
+                        }
+
+                        // XML Signature 1.1 §6.6.4 / XPath Filter 2.0 §4: subtracting /descendant::ds:Signature removes every signature element and what is inside it.
+                        foreach (XmlNode other in tree.Document.Descendants(XmlAlgorithms.Ds, "Signature"))
+                        {
+                            set = set.Excluding(other);
+                        }
+
+                        break;
                     case XmlAlgorithms.Base64:
                         octets = Base64Transform(set, octets);
                         set = null;
@@ -221,11 +236,47 @@ internal static class XmlReferenceProcessor
         finally
         {
             report.TransformsApplied = applied;
-            if (report.Excluded.Count == 0 && applied.Contains(XmlAlgorithms.Enveloped))
+            if (report.Excluded.Count == 0 && (applied.Contains(XmlAlgorithms.Enveloped) || applied.Contains(XmlAlgorithms.XPathFilter2)))
             {
                 report.Excluded = [signature.Element];
             }
         }
+    }
+
+    /// <summary>
+    /// True for exactly one <c>XPath</c> child in the Filter 2.0 namespace with <c>Filter="subtract"</c> whose expression selects every <c>ds:Signature</c>.
+    /// Nothing else of XPath is evaluated: an arbitrary expression is a way to hide what was signed.
+    /// </summary>
+    private static bool TryReadSubtractSignatures(XmlNode transform)
+    {
+        List<XmlNode> kids = [.. transform.Children.Where(static c => c.Kind == XmlNodeKind.Element)];
+        if (kids.Count != 1 || !kids[0].Is(XmlAlgorithms.XPathFilter2, "XPath") || kids[0].GetAttribute("Filter") != "subtract" || kids[0].Children.Any(static c => c.Kind == XmlNodeKind.Element))
+        {
+            return false;
+        }
+
+        string text = string.Concat(kids[0].Children.Where(static c => c.Kind == XmlNodeKind.Text).Select(static c => c.Value)).Trim();
+        string name;
+        if (text.StartsWith("/descendant::", StringComparison.Ordinal))
+        {
+            name = text["/descendant::".Length..];
+        }
+        else if (text.StartsWith("//", StringComparison.Ordinal))
+        {
+            name = text[2..];
+        }
+        else
+        {
+            return false;
+        }
+
+        int colon = name.IndexOf(':', StringComparison.Ordinal);
+        if (colon <= 0 || name[(colon + 1)..] != "Signature")
+        {
+            return false;
+        }
+
+        return kids[0].InScopeNamespaces().TryGetValue(name[..colon], out string? uri) && uri == XmlAlgorithms.Ds;
     }
 
     private static byte[] Base64Transform(XmlNodeSet? set, byte[]? octets)

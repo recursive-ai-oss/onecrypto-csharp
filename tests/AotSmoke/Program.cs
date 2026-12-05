@@ -552,5 +552,11 @@ if (!await OneCrypto.Smoke.HappyPathSmoke.Run())
     return 1;
 }
 
+if (!OneCrypto.Smoke.XadesSmoke.Run())
+{
+    Console.Error.WriteLine("the XML signatures failed");
+    return 1;
+}
+
 Console.WriteLine("OneCrypto AOT smoke: ok");
 return 0;

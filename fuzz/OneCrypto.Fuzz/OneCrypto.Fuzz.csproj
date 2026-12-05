@@ -26,7 +26,14 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The XAdES target signs its starting files with the PKI of the AdES tests. -->
+    <Compile Include="../../tests/OneCrypto.AdES.Tests/Support/XadesKit.cs" Link="Support/XadesKit.cs" />
+    <Compile Include="../../tests/OneCrypto.AdES.Tests/Support/TestPki.cs" Link="Support/AdesTestPki.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="../../src/OneCrypto/OneCrypto.csproj" />
+    <ProjectReference Include="../../src/OneCrypto.AdES/OneCrypto.AdES.csproj" />
     <ProjectReference Include="../../src/OneCrypto.Pdf/OneCrypto.Pdf.csproj" />
     <ProjectReference Include="../../src/OneCrypto.Online/OneCrypto.Online.csproj" />
     <ProjectReference Include="../../src/OneCrypto.OpenPgp/OneCrypto.OpenPgp.csproj" />

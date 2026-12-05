@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Security.Cryptography;
 using RecursiveAI.OneCrypto.AdES.Xades;
 using RecursiveAI.OneCrypto.Issuance;

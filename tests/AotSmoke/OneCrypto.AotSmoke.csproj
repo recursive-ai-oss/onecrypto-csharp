@@ -40,6 +40,10 @@
     <Compile Include="../Common/ScanSmoke.cs" Link="ScanSmoke.cs" />
     <Compile Include="../Common/FixSmoke.cs" Link="FixSmoke.cs" />
     <Compile Include="../Common/HappyPathSmoke.cs" Link="HappyPathSmoke.cs" />
+    <Compile Include="../Common/XadesSmoke.cs" Link="XadesSmoke.cs" />
+    <!-- The XAdES smoke signs with the PKI of the AdES tests. -->
+    <Compile Include="../OneCrypto.AdES.Tests/Support/XadesKit.cs" Link="Support/XadesKit.cs" />
+    <Compile Include="../OneCrypto.AdES.Tests/Support/TestPki.cs" Link="Support/AdesTestPki.cs" />
   </ItemGroup>
 
   <ItemGroup>
@@ -48,6 +52,7 @@
     <ProjectReference Include="../../src/OneCrypto.Online/OneCrypto.Online.csproj" />
     <ProjectReference Include="../../src/OneCrypto.OpenPgp/OneCrypto.OpenPgp.csproj" />
     <ProjectReference Include="../../src/OneCrypto.Keys/OneCrypto.Keys.csproj" />
+    <ProjectReference Include="../../src/OneCrypto.AdES/OneCrypto.AdES.csproj" />
   </ItemGroup>
 
 </Project>

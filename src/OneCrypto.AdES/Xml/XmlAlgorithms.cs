@@ -21,9 +21,9 @@ internal static class XmlAlgorithms
     public const string ExcC14nComments = "http://www.w3.org/2001/10/xml-exc-c14n#WithComments";
 
     public const string Enveloped = "http://www.w3.org/2000/09/xmldsig#enveloped-signature";
+    public const string XPathFilter2 = "http://www.w3.org/2002/06/xmldsig-filter2";
     public const string Base64 = "http://www.w3.org/2000/09/xmldsig#base64";
     public const string XPath = "http://www.w3.org/TR/1999/REC-xpath-19991116";
-    public const string XPathFilter2 = "http://www.w3.org/2002/06/xmldsig-filter2";
     public const string Xslt = "http://www.w3.org/TR/1999/REC-xslt-19991116";
 
     public const string RsaPssGeneric = More2007 + "rsa-pss";
