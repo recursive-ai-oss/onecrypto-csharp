@@ -17,7 +17,9 @@ internal static class KeyCommands
     /// <summary>The profiles generate-key accepts; the first is the default (draft §7.12).</summary>
     internal static readonly (string Name, string Description, PgpKeyProfile Profile)[] Profiles =
     [
-        ("default", "use the implementer's recommendations: version 4 EdDSA and ECDH keys over Curve25519, which GnuPG, RNP, Sequoia, OpenPGP.js and GopenPGP all read", PgpKeyProfile.Rfc4880Curve25519),
+        ("default", "use the implementer's recommendations: version 4 EdDSA and ECDH keys over Curve25519, which GnuPG, RNP, Sequoia, OpenPGP.js and GopenPGP all read", PgpKeyGenerator.StandardProfile),
+        ("classical", "alias for default", PgpKeyProfile.Rfc4880Curve25519),
+        ("pq-subkey", "version 4 Curve25519 keys with an added ML-KEM-768 + X25519 encryption subkey; RNP 0.17.0 refuses the certificate, GnuPG, gosop and OpenPGP.js cannot decrypt to the subkey, Sequoia sq 1.5.0 can", PgpKeyProfile.Rfc4880Curve25519PqSubkey),
         ("rfc9580", "version 6 Ed25519 and X25519 keys", PgpKeyProfile.Rfc9580),
         ("rfc9580-v4", "version 4 keys with the native Ed25519 and X25519 algorithms", PgpKeyProfile.Rfc9580V4),
         ("rfc9580-ed448", "version 6 Ed448 and X448 keys", PgpKeyProfile.Rfc9580Ed448),
@@ -31,8 +33,11 @@ internal static class KeyCommands
         ("security", "higher security, maybe reduced performance: version 6 Ed448 and X448 keys", PgpKeyProfile.Rfc9580Ed448),
         ("performance", "higher performance, maybe reduced security: version 6 Ed25519 and X25519 keys", PgpKeyProfile.Rfc9580),
         ("rfc9980", "alias for pqc", PgpKeyProfile.Rfc9980Pqc),
-        ("pqc", "version 6 ML-DSA-65 + Ed25519 and ML-KEM-768 + X25519 keys (RFC 9980; needs platform support)", PgpKeyProfile.Rfc9980Pqc),
-        ("pqc-high", "version 6 ML-DSA-87 + Ed448 and ML-KEM-1024 + X448 keys (RFC 9980; needs platform support)", PgpKeyProfile.Rfc9980PqcHigh),
+        ("pqc", "version 6 ML-DSA-65 + Ed25519 and ML-KEM-768 + X25519 keys (RFC 9980)", PgpKeyProfile.Rfc9980Pqc),
+        ("pqc-high", "version 6 ML-DSA-87 + Ed448 and ML-KEM-1024 + X448 keys (RFC 9980)", PgpKeyProfile.Rfc9980PqcHigh),
+        ("pqc-slh-128s", "version 6 SLH-DSA-SHAKE-128s and ML-KEM-768 + X25519 keys (RFC 9980; small signatures, slow signing)", PgpKeyProfile.Rfc9980SlhDsa128s),
+        ("pqc-slh-128f", "version 6 SLH-DSA-SHAKE-128f and ML-KEM-768 + X25519 keys (RFC 9980; fast signing, large signatures)", PgpKeyProfile.Rfc9980SlhDsa128f),
+        ("pqc-slh-256s", "version 6 SLH-DSA-SHAKE-256s and ML-KEM-1024 + X448 keys (RFC 9980)", PgpKeyProfile.Rfc9980SlhDsa256s),
     ];
 
     internal static string ProfileList() => string.Concat(Profiles.Select(p => p.Name + ": " + p.Description + "\n"));

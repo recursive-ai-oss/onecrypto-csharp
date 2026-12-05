@@ -305,6 +305,14 @@ public sealed class PgpSecretKey : IDisposable
                 parts.Add(Take(ref m, 57));
                 parts.Add(Take(ref m, 32));
                 break;
+            case PublicKeyAlgorithm.SlhDsaShake128s:
+            case PublicKeyAlgorithm.SlhDsaShake128f:
+                // RFC 9980 §6.2.2.2: the whole SLH-DSA private key, 4n octets.
+                parts.Add(Take(ref m, 64));
+                break;
+            case PublicKeyAlgorithm.SlhDsaShake256s:
+                parts.Add(Take(ref m, 128));
+                break;
             case PublicKeyAlgorithm.Rsa:
             case PublicKeyAlgorithm.RsaEncryptOnly:
             case PublicKeyAlgorithm.RsaSignOnly:
@@ -379,6 +387,34 @@ public sealed class PgpSecretKey : IDisposable
         return Take(ref m, n);
     }
 
+    /// <summary>RFC 9980 §6.1.2: signs the digest with the hedged pure SLH-DSA and an empty context.</summary>
+    internal byte[] SignSlhDsa(byte[] digest)
+    {
+        List<byte[]> p = Parts();
+        try
+        {
+            using SlhDsaPrivateKey slh = SlhDsaPrivateKey.FromPrivateKey(PgpAlgorithms.SlhDsaSet(Key.Algorithm), p[0]);
+            byte[] sig = new byte[SlhDsaScheme.GetSignatureSize(PgpAlgorithms.SlhDsaSet(Key.Algorithm))];
+            if (!slh.TrySign(digest, sig, out int written) || written != sig.Length)
+            {
+                throw new PgpException(PgpFailure.KeyCannotPerform, "The SLH-DSA signature could not be made.");
+            }
+
+            return sig;
+        }
+        catch (ArgumentException)
+        {
+            throw new PgpException(PgpFailure.KeyCannotPerform, "The SLH-DSA secret key is not valid.");
+        }
+        finally
+        {
+            foreach (byte[] b in p)
+            {
+                CryptographicOperations.ZeroMemory(b);
+            }
+        }
+    }
+
     /// <summary>RFC 9980 §5.2.2: signs the digest with both components of an ML-DSA + EdDSA key and returns the EdDSA signature followed by the ML-DSA signature.</summary>
     internal byte[] SignComposite(byte[] digest)
     {
@@ -391,12 +427,15 @@ public sealed class PgpSecretKey : IDisposable
                 throw new PgpException(PgpFailure.KeyCannotPerform, "The key is not an ML-DSA composite.");
             }
 
-            RecursiveAI.OneCrypto.Internal.Platform.RequireMlDsa();
             using ISigningKey ed = is25519 ? PrivateKey.FromEd25519(Ed25519PrivateKey.FromSeed(p[0]), true) : PrivateKey.FromEd448(Ed448PrivateKey.FromSeed(p[0]), true);
             byte[] edSig = ed.Sign(digest, is25519 ? SignatureSpec.Ed25519() : SignatureSpec.Ed448());
-            using MLDsa ml = MLDsa.ImportMLDsaPrivateSeed(is25519 ? MLDsaAlgorithm.MLDsa65 : MLDsaAlgorithm.MLDsa87, p[1]);
-            byte[] mlSig = new byte[ml.Algorithm.SignatureSizeInBytes];
-            ml.SignData(digest.AsSpan(), mlSig.AsSpan(), default);
+            MlDsaParameterSet set = is25519 ? MlDsaParameterSet.MlDsa65 : MlDsaParameterSet.MlDsa87;
+            using MlDsaPrivateKey ml = MlDsaPrivateKey.FromSeed(set, p[1]);
+            byte[] mlSig = new byte[MlDsaScheme.GetSignatureSize(set)];
+            if (!ml.TrySign(digest, default, mlSig, out int written) || written != mlSig.Length)
+            {
+                throw new PgpException(PgpFailure.KeyCannotPerform, "The ML-DSA signature could not be made.");
+            }
             return [.. edSig, .. mlSig];
         }
         finally

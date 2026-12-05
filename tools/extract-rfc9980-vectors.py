@@ -1,4 +1,4 @@
-# Extracts the armored sample keys, messages and signatures of RFC 9980 Appendix A.1 to A.4 into testdata/openpgp/rfc9980.
+# Extracts the armored sample keys, messages and signatures of RFC 9980 Appendix A.1 to A.7 into testdata/openpgp/rfc9980.
 # Usage: python3 tools/extract-rfc9980-vectors.py path/to/rfc9980.txt
 import re, os, sys
 txt = open('' + (sys.argv[1] if len(sys.argv) > 1 else 'rfc9980.txt') + '').read().split('\n')
@@ -14,6 +14,9 @@ names = {
  '2.1': 'A_2_sec', '2.2': 'A_2_pub', '2.3': 'A_2_msg_seipd1', '2.4': 'A_2_msg_seipd2',
  '3.1': 'A_3_sec', '3.2': 'A_3_pub', '3.3': 'A_3_msg', '3.4': 'A_3_sig',
  '4.1': 'A_4_sec', '4.2': 'A_4_pub', '4.3': 'A_4_msg', '4.4': 'A_4_sig',
+ '5.1': 'A_5_sec', '5.2': 'A_5_pub', '5.3': 'A_5_msg', '5.4': 'A_5_sig',
+ '6.1': 'A_6_sec', '6.2': 'A_6_pub', '6.3': 'A_6_sig',
+ '7.1': 'A_7_sec', '7.2': 'A_7_pub', '7.3': 'A_7_sig',
 }
 cur = None
 dest = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'testdata', 'openpgp', 'rfc9980')

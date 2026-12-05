@@ -8,6 +8,14 @@ namespace RecursiveAI.OneCrypto.OpenPgp;
 /// <summary>Maps OpenPGP algorithm identifiers onto the platform's and the library's primitives.</summary>
 internal static class PgpAlgorithms
 {
+    /// <summary>The SLH-DSA parameter set of an RFC 9980 algorithm identifier (SHAKE only).</summary>
+    internal static SlhDsaVariant SlhDsaSet(PublicKeyAlgorithm algorithm) => algorithm switch
+    {
+        PublicKeyAlgorithm.SlhDsaShake128s => SlhDsaVariant.Shake128s,
+        PublicKeyAlgorithm.SlhDsaShake128f => SlhDsaVariant.Shake128f,
+        _ => SlhDsaVariant.Shake256s,
+    };
+
     /// <summary>The exact bit length of a big-endian integer (a key modulus), not the length of the octets that hold it.</summary>
     internal static int BitLength(ReadOnlySpan<byte> bigEndian)
     {

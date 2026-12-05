@@ -122,6 +122,13 @@ public enum PgpSubkeyKind
 
     /// <summary>Authenticates (key flag 0x20).</summary>
     Authentication,
+
+    /// <summary>
+    /// Encrypts communications and storage with an ML-KEM + X25519 / X448 composite (RFC 9980 section 4): ML-KEM-1024 + X448 under an Ed448 or NIST P-384/P-521 primary key,
+    /// ML-KEM-768 + X25519 under any other. It can be added to a version 4 or a version 6 key, so an existing key can offer post-quantum encryption
+    /// without a new identity (RFC 9980 appendix A.2).
+    /// </summary>
+    PostQuantumEncryption,
 }
 
 /// <summary>How much a certifier vouches for a User ID (RFC 9580 §5.2.1.3).</summary>
@@ -576,7 +583,7 @@ public static class PgpKeyEditor
         byte[] sk = SignatureEngine.KeyInput(sub.Public);
         PgpKeyUsage usage = kind switch
         {
-            PgpSubkeyKind.Encryption => PgpKeyUsage.EncryptCommunications | PgpKeyUsage.EncryptStorage,
+            PgpSubkeyKind.Encryption or PgpSubkeyKind.PostQuantumEncryption => PgpKeyUsage.EncryptCommunications | PgpKeyUsage.EncryptStorage,
             PgpSubkeyKind.Signing => PgpKeyUsage.Sign,
             _ => PgpKeyUsage.Authenticate,
         };
@@ -609,6 +616,12 @@ public static class PgpKeyEditor
     private static PgpKeyGenerator.KeyKind SubkeyKind(KeyPacket primary, PgpSubkeyKind kind)
     {
         bool enc = kind == PgpSubkeyKind.Encryption;
+        if (kind == PgpSubkeyKind.PostQuantumEncryption)
+        {
+            bool high = primary.Algorithm == PublicKeyAlgorithm.Ed448 || (primary.Algorithm == PublicKeyAlgorithm.Ecdsa && SignatureEngine.Curves.TryFind(primary.Material.CurveOid.Span, out int curveSize) && curveSize >= 48);
+            return high ? PgpKeyGenerator.KeyKind.MlKem1024X448 : PgpKeyGenerator.KeyKind.MlKem768X25519;
+        }
+
         switch (primary.Algorithm)
         {
             case PublicKeyAlgorithm.Ed25519:
@@ -633,6 +646,11 @@ public static class PgpKeyEditor
 
             case PublicKeyAlgorithm.MlDsa65Ed25519:
                 return enc ? PgpKeyGenerator.KeyKind.MlKem768X25519 : PgpKeyGenerator.KeyKind.MlDsa65Ed25519;
+            case PublicKeyAlgorithm.SlhDsaShake128s:
+            case PublicKeyAlgorithm.SlhDsaShake128f:
+                return enc ? PgpKeyGenerator.KeyKind.MlKem768X25519 : PgpKeyGenerator.KeyKind.SlhDsaShake128f;
+            case PublicKeyAlgorithm.SlhDsaShake256s:
+                return enc ? PgpKeyGenerator.KeyKind.MlKem1024X448 : PgpKeyGenerator.KeyKind.SlhDsaShake256s;
             case PublicKeyAlgorithm.MlDsa87Ed448:
                 return enc ? PgpKeyGenerator.KeyKind.MlKem1024X448 : PgpKeyGenerator.KeyKind.MlDsa87Ed448;
             default:
