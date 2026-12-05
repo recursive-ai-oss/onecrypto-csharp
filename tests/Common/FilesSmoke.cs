@@ -27,7 +27,13 @@ internal static class FilesSmoke
         }
 
         // SSHSIG with an Ed25519 key: the allowed-signers line is made from the key's own public half.
-        using Ed25519PrivateKey ed = Ed25519PrivateKey.FromSeed(new byte[32].Select((_, i) => (byte)(i + 1)).ToArray());
+        byte[] seed = new byte[32];
+        for (int i = 0; i < seed.Length; i++)
+        {
+            seed[i] = (byte)(i + 1);
+        }
+
+        using Ed25519PrivateKey ed = Ed25519PrivateKey.FromSeed(seed);
         using ISigningKey key = PrivateKey.FromEd25519(ed);
         SshPublicKey ssh = SshPublicKey.FromPublicKeyInfo(key.PublicKey);
         string armored = SshSigner.Sign(key, "file", data).ToString();

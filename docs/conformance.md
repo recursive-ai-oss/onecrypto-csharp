@@ -248,5 +248,5 @@ Full test projects on a Linux x64 node: OpenSSL 3.0.13, OneCrypto.Tests 1,445 pa
 | age | ssh-rsa decrypt | not supported: typed `AlgorithmNotSupportedException` (the platform's RSA has no OAEP label); documented in `files.md` |
 | minisign, signify, SSHSIG | minisign 0.12, signify (OpenBSD, Debian 32-1.1build1) and OpenSSH 10.2 `ssh-keygen -Y`, both directions, protected keys, `find-principals`, namespace and identity rejection | 31/31 |
 | Sigstore | sigstore-conformance `bundle-verify` fixtures at `acb38c9e` through our own runner | 70 cases, 70 passed (the fixture `intoto-with-custom-trust-root` has a negative time-stamp serial number; the core parser accepts it) |
-| Constant time | `age X25519 identity` and `age mlkem768x25519 identity`, see [timing.md](timing.md#age-recipients-indicative) | see there |
-| Large files | 1 GiB age encrypt and decrypt, peak resident memory | see [files.md](files.md) |
+| Constant time | `age X25519 identity` and `X-Wing (age mlkem768x25519)`, see [timing.md](timing.md#age-recipients-indicative) | X25519 unwrap max abs t 1.85, X-Wing decapsulation valid vs near-miss 1.75 (100,000 per class, x64, indicative) |
+| Large files | 1 GiB age encrypt and decrypt, peak resident memory | 1 GiB: peak RSS 41 to 44 MiB for encrypt and decrypt, X25519 and hybrid (x64, indicative) |

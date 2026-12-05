@@ -322,7 +322,8 @@ public static class SigstoreVerifier
                     return false;
             }
         }
-        catch (CryptographicException)
+        // A key the platform cannot import (an unknown curve in a received certificate) is a signature that does not verify.
+        catch (Exception e) when (e is CryptographicException or AlgorithmNotSupportedException or ArgumentException)
         {
             return false;
         }
@@ -333,7 +334,8 @@ public static class SigstoreVerifier
     private static (string? Identity, string? Issuer) Identity(Certificate leaf)
     {
         string? id = null;
-        if (leaf.SubjectAlternativeName is { } san)
+        // A malformed extension in a received certificate is no identity, never an exception.
+        if (leaf.TryGetExtension(out SubjectAlternativeName? san) && san is not null)
         {
             foreach (GeneralName n in san.Names)
             {
@@ -345,16 +347,16 @@ public static class SigstoreVerifier
 
                 if (n.Kind == GeneralNameKind.OtherName && n.OtherNameValue is { IsEmpty: false } v && v.Span[0] == 0x0c)
                 {
-                    id = Encoding.UTF8.GetString(v.Span[(v.Span[1] < 0x80 ? 2 : 2 + (v.Span[1] & 0x7f))..]);
+                    id = DerUtf8String(v.Span);
                     break;
                 }
             }
         }
 
         string? issuer = null;
-        if (leaf.Extensions.Find(OidIssuerV2) is { } e2 && e2.Value.Length > 2 && e2.Value.Span[0] == 0x0c)
+        if (leaf.Extensions.Find(OidIssuerV2) is { } e2)
         {
-            issuer = Encoding.UTF8.GetString(e2.Value.Span[(e2.Value.Span[1] < 0x80 ? 2 : 2 + (e2.Value.Span[1] & 0x7f))..]);
+            issuer = DerUtf8String(e2.Value.Span);
         }
         else if (leaf.Extensions.Find(OidIssuerV1) is { } e1)
         {
@@ -364,20 +366,68 @@ public static class SigstoreVerifier
         return (id, issuer);
     }
 
+    // A DER UTF8String (tag 0x0c) whose length covers the rest of the value exactly; null for anything else.
+    private static string? DerUtf8String(ReadOnlySpan<byte> der)
+    {
+        if (der.Length < 2 || der[0] != 0x0c)
+        {
+            return null;
+        }
+
+        int offset = 2;
+        int length = der[1];
+        if (length >= 0x80)
+        {
+            int n = length & 0x7f;
+            if (n is 0 or > 3 || der.Length < 2 + n)
+            {
+                return null;
+            }
+
+            length = 0;
+            for (int i = 0; i < n; i++)
+            {
+                length = (length << 8) | der[2 + i];
+            }
+
+            offset = 2 + n;
+        }
+
+        if (der.Length - offset != length)
+        {
+            return null;
+        }
+
+        try
+        {
+            return new UTF8Encoding(false, true).GetString(der[offset..]);
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
+    }
+
     private static (bool Ok, string Why, IReadOnlyList<Certificate> Path) BuildPath(Certificate leaf, SigstoreBundle bundle, SigstoreTrustedRoot root, List<DateTimeOffset> times)
     {
         // The leaf is the only bundle certificate that may be used as-is; intermediates must come from the trusted root (client spec §4.6).
-        if (leaf.BasicConstraints is { IsCA: true })
+        // An extension that is present but malformed fails the certificate: it is received data and must not throw out of verification.
+        if (!leaf.TryGetExtension(out BasicConstraints? bc) || !leaf.TryGetExtension(out KeyUsageExtension? ku) || !leaf.TryGetExtension(out ExtendedKeyUsage? eku))
+        {
+            return (false, "an extension of the leaf certificate is malformed", []);
+        }
+
+        if (bc is { IsCA: true })
         {
             return (false, "the leaf certificate is a CA certificate", []);
         }
 
-        if (leaf.KeyUsage is { } ku && !ku.Usages.HasFlag(KeyUsages.DigitalSignature))
+        if (ku is not null && !ku.Usages.HasFlag(KeyUsages.DigitalSignature))
         {
             return (false, "the leaf certificate's key usage does not allow digital signatures", []);
         }
 
-        if (leaf.ExtendedKeyUsage is not { } eku || !eku.Purposes.Contains(OidCodeSigning))
+        if (eku is null || !eku.Purposes.Contains(OidCodeSigning))
         {
             return (false, "the leaf certificate does not have the code-signing extended key usage", []);
         }
@@ -405,7 +455,7 @@ public static class SigstoreVerifier
                     break;
                 }
 
-                if (issuer.BasicConstraints is not { IsCA: true } || issuer.KeyUsage is { } iku && !iku.Usages.HasFlag(KeyUsages.KeyCertSign))
+                if (!issuer.TryGetExtension(out BasicConstraints? ibc) || !issuer.TryGetExtension(out KeyUsageExtension? iku) || ibc is not { IsCA: true } || iku is not null && !iku.Usages.HasFlag(KeyUsages.KeyCertSign))
                 {
                     lastWhy = "an issuing certificate is not a CA certificate allowed to sign certificates";
                     break;
@@ -515,7 +565,7 @@ public static class SigstoreVerifier
 
             return (false, "no embedded SCT verifies against a trusted certificate transparency log");
         }
-        catch (Exception e) when (e is ArgumentException or IndexOutOfRangeException or CryptographicException or FormatException)
+        catch (Exception e) when (e is ArgumentException or IndexOutOfRangeException or CryptographicException or AlgorithmNotSupportedException or FormatException)
         {
             return (false, "the embedded SCT list is malformed");
         }
@@ -651,7 +701,7 @@ public static class SigstoreVerifier
                 }
             }
         }
-        catch (Exception e) when (e is FormatException or CryptographicException or ArgumentException)
+        catch (Exception e) when (e is FormatException or CryptographicException or AlgorithmNotSupportedException or ArgumentException)
         {
             return null;
         }
@@ -756,7 +806,7 @@ public static class SigstoreVerifier
                     return false;
             }
         }
-        catch (CryptographicException)
+        catch (Exception e) when (e is CryptographicException or AlgorithmNotSupportedException)
         {
             return false;
         }

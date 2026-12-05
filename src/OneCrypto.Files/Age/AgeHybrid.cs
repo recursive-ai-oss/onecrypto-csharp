@@ -99,16 +99,29 @@ internal static class XWing
         }
 
         Expand(sk, out MlKemDecapsulationKey m, out byte[] skX, out byte[] pkX);
-        byte[] ssM = new byte[32];
-        byte[] ssX = new byte[32];
         try
         {
             using (m)
             {
-                if (!m.TryDecapsulate(ct[..1088], ssM))
-                {
-                    return false;
-                }
+                return TryDecapsulateExpanded(m, skX, pkX, ct, ss);
+            }
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(skX);
+        }
+    }
+
+    /// <summary>§5.5 with the key already expanded: ML-KEM decapsulation (implicit rejection), X25519, then the combiner.</summary>
+    internal static bool TryDecapsulateExpanded(MlKemDecapsulationKey m, ReadOnlySpan<byte> skX, ReadOnlySpan<byte> pkX, ReadOnlySpan<byte> ct, Span<byte> ss)
+    {
+        byte[] ssM = new byte[32];
+        byte[] ssX = new byte[32];
+        try
+        {
+            if (!m.TryDecapsulate(ct[..1088], ssM))
+            {
+                return false;
             }
 
             if (!X25519.TryDeriveSharedSecret(skX, ct[1088..], ssX))
@@ -121,7 +134,6 @@ internal static class XWing
         }
         finally
         {
-            CryptographicOperations.ZeroMemory(skX);
             CryptographicOperations.ZeroMemory(ssM);
             CryptographicOperations.ZeroMemory(ssX);
         }

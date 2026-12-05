@@ -11,12 +11,13 @@ cli="$work/cli/onecrypto-files"
 head -c 1073741824 /dev/urandom >"$work/in"
 sha_in=$(sha256sum <"$work/in" | cut -d' ' -f1)
 for kind in classical pq; do
-  if [ "$kind" = pq ]; then "$cli" age-keygen pq >"$work/id"; else "$cli" age-keygen >"$work/id"; fi
-  recipient=$(tail -1 "$work/id")
+  if [ "$kind" = pq ]; then "$cli" age-keygen pq >"$work/keys"; else "$cli" age-keygen >"$work/keys"; fi
+  head -1 "$work/keys" >"$work/id"
+  recipient=$(tail -1 "$work/keys")
   /usr/bin/time -f "$kind encrypt: %e s, peak RSS %M KiB" "$cli" age-encrypt -r "$recipient" "$work/in" "$work/enc"
   /usr/bin/time -f "$kind decrypt: %e s, peak RSS %M KiB" "$cli" age-decrypt -i "$work/id" "$work/enc" "$work/out"
   sha_out=$(sha256sum <"$work/out" | cut -d' ' -f1)
   [ "$sha_in" = "$sha_out" ] && echo "$kind: round trip identical" || { echo "$kind: MISMATCH"; exit 1; }
   echo "$kind: encrypted size $(stat -c %s "$work/enc")"
 done
-rm -f "$work/in" "$work/enc" "$work/out" "$work/id"
+rm -f "$work/in" "$work/enc" "$work/out" "$work/id" "$work/keys"

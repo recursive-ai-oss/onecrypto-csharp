@@ -169,4 +169,20 @@ public class FilesBehaviorTests
     {
         Assert.Equal("DSSEv1 4 text 5 hello", Encoding.ASCII.GetString(SigstoreVerifier.Pae("text", "hello"u8)));
     }
+
+    // Found by fuzzing: a leaf certificate with a malformed subject alternative name, and a public key on a curve the platform cannot import, made
+    // verification throw instead of failing the identity and signature rules.
+    [Theory]
+    [InlineData("sigstore-malformed-san.json")]
+    [InlineData("sigstore-unknown-curve-key.json")]
+    public void AMalformedCertificateFailsVerificationWithoutThrowing(string file)
+    {
+        string path = System.IO.Path.GetFullPath(System.IO.Path.Combine(ThisDirectory(), "..", "..", "testdata", "fuzz", file));
+        SigstoreBundle bundle = SigstoreBundle.Parse(System.IO.File.ReadAllText(path));
+        SigstoreTrustedRoot root = SigstoreTrustedRoot.Parse("{\"mediaType\":\"application/vnd.dev.sigstore.trustedroot+json;version=0.1\",\"tlogs\":[],\"certificateAuthorities\":[],\"ctlogs\":[],\"timestampAuthorities\":[]}");
+        SigstoreVerification r = SigstoreVerifier.Verify(bundle, SigstoreArtifact.FromBytes("x"u8), SigstorePolicy.ForIdentity("a@example.test", "https://issuer.example.test"), root);
+        Assert.False(r.IsValid);
+    }
+
+    private static string ThisDirectory([System.Runtime.CompilerServices.CallerFilePath] string path = "") => System.IO.Path.GetDirectoryName(path)!;
 }
