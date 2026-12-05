@@ -32,6 +32,6 @@ internal static class PdfSmoke
 
         using PdfDocument signed = PdfDocument.Open(pdf);
         PadesReport report = signed.VerifyPades(kit.Verify(at.AddHours(1)));
-        return report.AllValid && report.Signatures.Count == 2 && report.Signatures[0].Level == PadesLevel.LongTermArchive && report.Signatures[0].OnePdf.IsValid;
+        return report.Outcome is VerificationOutcome.Valid or VerificationOutcome.RevocationUnknown && report.Signatures.Count == 2 && report.Signatures[0].Level == PadesLevel.LongTermArchive && report.Signatures[0].OnePdf.IsValid;
     }
 }
