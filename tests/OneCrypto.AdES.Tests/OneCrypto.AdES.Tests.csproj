@@ -19,6 +19,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../../src/OneCrypto.AdES/OneCrypto.AdES.csproj" />
+    <ProjectReference Include="../../src/OneCrypto.Pdf/OneCrypto.Pdf.csproj" />
   </ItemGroup>
 
 </Project>
