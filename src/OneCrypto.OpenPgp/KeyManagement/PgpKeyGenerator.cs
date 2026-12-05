@@ -46,6 +46,21 @@ public enum PgpKeyProfile
 
     /// <summary>Version 6 ML-DSA-87 + Ed448 primary key and ML-KEM-1024 + X448 subkey (RFC 9980). Needs a platform with ML-DSA and ML-KEM.</summary>
     Rfc9980PqcHigh,
+
+    /// <summary>Version 6 SLH-DSA-SHAKE-128s primary key (small signatures, slow signing) and ML-KEM-768 + X25519 subkey (RFC 9980).</summary>
+    Rfc9980SlhDsa128s,
+
+    /// <summary>Version 6 SLH-DSA-SHAKE-128f primary key (fast signing, large signatures) and ML-KEM-768 + X25519 subkey (RFC 9980).</summary>
+    Rfc9980SlhDsa128f,
+
+    /// <summary>Version 6 SLH-DSA-SHAKE-256s primary key and ML-KEM-1024 + X448 subkey (RFC 9980).</summary>
+    Rfc9980SlhDsa256s,
+
+    /// <summary>
+    /// Version 4 Ed25519 (legacy EdDSA) primary key with two encryption subkeys: Curve25519 ECDH and ML-KEM-768 + X25519 (RFC 9980 section 4). Signatures stay
+    /// classical, so every reader that handles the plain version 4 profile can still use the certificate; readers that know ML-KEM encrypt to the post-quantum subkey.
+    /// </summary>
+    Rfc4880Curve25519PqSubkey,
 }
 
 /// <summary>Settings for <see cref="PgpKeyGenerator.Generate"/>.</summary>
@@ -58,7 +73,7 @@ public sealed class PgpKeyGenerationOptions
     public IReadOnlyList<string> UserIds { get; init; } = [];
 
     /// <summary>Which algorithms and key version. Default <see cref="PgpKeyProfile.Rfc4880Curve25519"/>, as for <see cref="Pgp.GenerateKey(string, string?, TimeProvider?)"/>: a version 4 key that every OpenPGP implementation reads. Ask for <see cref="PgpKeyProfile.Rfc9580"/> for version 6.</summary>
-    public PgpKeyProfile Profile { get; init; } = PgpKeyProfile.Rfc4880Curve25519;
+    public PgpKeyProfile Profile { get; init; } = PgpKeyGenerator.StandardProfile;
 
     /// <summary>True to leave out the encryption subkey, so the key can certify and sign but not decrypt. Default false.</summary>
     public bool SigningOnly { get; init; }
@@ -140,15 +155,60 @@ public static class PgpKeyGenerator
             CryptographicOperations.ZeroMemory(sub.Secret);
         }
 
+        if (!options.SigningOnly && options.Profile == PgpKeyProfile.Rfc4880Curve25519PqSubkey)
+        {
+            // A second encryption subkey. Readers that do not know ML-KEM skip it and use the Curve25519 one; ours prefer it whatever the creation times.
+            NewKey pq = NewKey.Create(KeyKind.MlKem768X25519, version, created, subkey: true);
+            packets.Add(SecretKeyWriter.Build(pq.Public, pq.Secret, [], protect: false));
+            var pqHashed = new List<SignatureSubpacket> { Subpackets.KeyFlags(PgpKeyUsage.EncryptCommunications | PgpKeyUsage.EncryptStorage) };
+            if (expiry is { } pe)
+            {
+                pqHashed.Add(Subpackets.KeyExpiration(pe));
+            }
+
+            packets.Add(KeySignatures.Make(ps, SignatureType.SubkeyBinding, pqHashed, options.Now, policy, pkInput, SignatureEngine.KeyInput(pq.Public)));
+            CryptographicOperations.ZeroMemory(pq.Secret);
+        }
+
         CryptographicOperations.ZeroMemory(primary.Secret);
         PgpCertificate cert = PgpCertificate.FromTransferable(TransferableKey.Parse(packets));
         return options.Password is { } pw ? PgpKeyEditor.SetPassword(cert, [], pw, policy) : cert;
     }
 
+    /// <summary>
+    /// The profile for new keys under the standard policies and when no profile is named: a plain version 4 Curve25519 key. A key with a post-quantum
+    /// encryption subkey (<see cref="PgpKeyProfile.Rfc4880Curve25519PqSubkey"/>) is refused whole by RNP 0.17.0 (and so by Thunderbird versions built on it)
+    /// and cannot be decrypted to by GnuPG 2.4 and 2.5, GopenPGP 3.0 or OpenPGP.js 6.3; switch this to that profile when those tools import such
+    /// certificates. Changing this one constant changes the default everywhere.
+    /// </summary>
+    public const PgpKeyProfile StandardProfile = PgpKeyProfile.Rfc4880Curve25519;
+
+    /// <summary>
+    /// The key profile a policy asks for when a caller names none. <see cref="PostQuantumMode.Off"/> gives the classical <see cref="PgpKeyProfile.Rfc4880Curve25519"/>;
+    /// <see cref="PostQuantumMode.Hybrid"/> follows <see cref="CryptoPolicy.NewSignatureSuite"/> (<see cref="StandardProfile"/> for the composite default, so Standard and Strict make classical keys, ML-DSA-87 + Ed448 for the high suite, classical for none);
+    /// <see cref="PostQuantumMode.PostQuantumOnly"/> gives ML-DSA-87 + Ed448 with ML-KEM-1024 + X448. RFC 9980 defines no standalone ML-DSA or ML-KEM for
+    /// OpenPGP, so the traditional component stays in every post-quantum profile.
+    /// </summary>
+    public static PgpKeyProfile ProfileFor(CryptoPolicy policy)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        return policy.PostQuantum switch
+        {
+            PostQuantumMode.Off => PgpKeyProfile.Rfc4880Curve25519,
+            PostQuantumMode.PostQuantumOnly => PgpKeyProfile.Rfc9980PqcHigh,
+            _ => policy.NewSignatureSuite switch
+            {
+                PostQuantumSignatureSuite.Classical => PgpKeyProfile.Rfc4880Curve25519,
+                PostQuantumSignatureSuite.MlDsa87 => PgpKeyProfile.Rfc9980PqcHigh,
+                _ => StandardProfile,
+            },
+        };
+    }
+
     internal enum KeyKind
     {
         Ed25519, X25519, Ed448, X448, EdDsaLegacy, EcdhCurve25519, Rsa3072, EcdsaP256, EcdsaP384, EcdsaP521, EcdhP256, EcdhP384, EcdhP521,
-        MlDsa65Ed25519, MlDsa87Ed448, MlKem768X25519, MlKem1024X448,
+        MlDsa65Ed25519, MlDsa87Ed448, MlKem768X25519, MlKem1024X448, SlhDsaShake128s, SlhDsaShake128f, SlhDsaShake256s,
     }
 
     private static (KeyKind Primary, KeyKind? Sub, byte Version) Plan(PgpKeyProfile profile) => profile switch
@@ -157,13 +217,16 @@ public static class PgpKeyGenerator
         PgpKeyProfile.Rfc9580V4 => (KeyKind.Ed25519, KeyKind.X25519, 4),
         PgpKeyProfile.Rfc9580Ed448 => (KeyKind.Ed448, KeyKind.X448, 6),
         PgpKeyProfile.Rfc9580Rsa => (KeyKind.Rsa3072, KeyKind.Rsa3072, 6),
-        PgpKeyProfile.Rfc4880Curve25519 => (KeyKind.EdDsaLegacy, KeyKind.EcdhCurve25519, 4),
+        PgpKeyProfile.Rfc4880Curve25519 or PgpKeyProfile.Rfc4880Curve25519PqSubkey => (KeyKind.EdDsaLegacy, KeyKind.EcdhCurve25519, 4),
         PgpKeyProfile.Rfc4880Rsa => (KeyKind.Rsa3072, KeyKind.Rsa3072, 4),
         PgpKeyProfile.NistP256 => (KeyKind.EcdsaP256, KeyKind.EcdhP256, 4),
         PgpKeyProfile.NistP384 => (KeyKind.EcdsaP384, KeyKind.EcdhP384, 4),
         PgpKeyProfile.NistP521 => (KeyKind.EcdsaP521, KeyKind.EcdhP521, 4),
         PgpKeyProfile.Rfc9980Pqc => (KeyKind.MlDsa65Ed25519, KeyKind.MlKem768X25519, 6),
         PgpKeyProfile.Rfc9980PqcHigh => (KeyKind.MlDsa87Ed448, KeyKind.MlKem1024X448, 6),
+        PgpKeyProfile.Rfc9980SlhDsa128s => (KeyKind.SlhDsaShake128s, KeyKind.MlKem768X25519, 6),
+        PgpKeyProfile.Rfc9980SlhDsa128f => (KeyKind.SlhDsaShake128f, KeyKind.MlKem768X25519, 6),
+        PgpKeyProfile.Rfc9980SlhDsa256s => (KeyKind.SlhDsaShake256s, KeyKind.MlKem1024X448, 6),
         _ => throw new ArgumentOutOfRangeException(nameof(profile)),
     };
 
@@ -173,7 +236,7 @@ public static class PgpKeyGenerator
     /// </summary>
     internal static List<SignatureSubpacket> Preferences(PgpKeyProfile profile)
     {
-        bool modern = profile is not (PgpKeyProfile.Rfc4880Curve25519 or PgpKeyProfile.Rfc4880Rsa or PgpKeyProfile.NistP256 or PgpKeyProfile.NistP384 or PgpKeyProfile.NistP521);
+        bool modern = profile is not (PgpKeyProfile.Rfc4880Curve25519 or PgpKeyProfile.Rfc4880Curve25519PqSubkey or PgpKeyProfile.Rfc4880Rsa or PgpKeyProfile.NistP256 or PgpKeyProfile.NistP384 or PgpKeyProfile.NistP521);
         return Preferences(modern);
     }
 
@@ -292,7 +355,6 @@ public static class PgpKeyGenerator
                 case KeyKind.MlDsa65Ed25519:
                 case KeyKind.MlDsa87Ed448:
                     {
-                        RecursiveAI.OneCrypto.Internal.Platform.RequireMlDsa();
                         bool small = kind == KeyKind.MlDsa65Ed25519;
                         byte[] seed = RandomNumberGenerator.GetBytes(small ? 32 : 57);
                         byte[] edPub = new byte[small ? 32 : 57];
@@ -305,15 +367,26 @@ public static class PgpKeyGenerator
                             Ed448.DerivePublicKey(seed, edPub);
                         }
 
-                        using MLDsa ml = MLDsa.GenerateKey(small ? MLDsaAlgorithm.MLDsa65 : MLDsaAlgorithm.MLDsa87);
-                        byte[] mlSeed = ml.ExportMLDsaPrivateSeed();
-                        return (small ? PublicKeyAlgorithm.MlDsa65Ed25519 : PublicKeyAlgorithm.MlDsa87Ed448, [.. edPub, .. ml.ExportMLDsaPublicKey()], [.. seed, .. mlSeed]);
+                        using MlDsaPrivateKey ml = MlDsaPrivateKey.Generate(small ? MlDsaParameterSet.MlDsa65 : MlDsaParameterSet.MlDsa87);
+                        byte[] mlSeed = new byte[MlDsaScheme.SeedSize];
+                        ml.ExportSeed(mlSeed);
+                        return (small ? PublicKeyAlgorithm.MlDsa65Ed25519 : PublicKeyAlgorithm.MlDsa87Ed448, [.. edPub, .. ml.PublicKey.ToArray()], [.. seed, .. mlSeed]);
+                    }
+
+                case KeyKind.SlhDsaShake128s:
+                case KeyKind.SlhDsaShake128f:
+                case KeyKind.SlhDsaShake256s:
+                    {
+                        PublicKeyAlgorithm alg = kind == KeyKind.SlhDsaShake128s ? PublicKeyAlgorithm.SlhDsaShake128s : kind == KeyKind.SlhDsaShake128f ? PublicKeyAlgorithm.SlhDsaShake128f : PublicKeyAlgorithm.SlhDsaShake256s;
+                        using SlhDsaPrivateKey slh = SlhDsaPrivateKey.Generate(PgpAlgorithms.SlhDsaSet(alg));
+                        byte[] priv = new byte[SlhDsaScheme.GetPrivateKeySize(slh.ParameterSet)];
+                        slh.ExportPrivateKey(priv);
+                        return (alg, slh.PublicKey.ToArray(), priv);
                     }
 
                 case KeyKind.MlKem768X25519:
                 case KeyKind.MlKem1024X448:
                     {
-                        RecursiveAI.OneCrypto.Internal.Platform.RequireMlKem();
                         bool small = kind == KeyKind.MlKem768X25519;
                         byte[] sk = RandomNumberGenerator.GetBytes(small ? 32 : 56);
                         byte[] ecPub = new byte[small ? 32 : 56];
@@ -326,8 +399,10 @@ public static class PgpKeyGenerator
                             X448.DerivePublicKey(sk, ecPub);
                         }
 
-                        using MLKem kem = MLKem.GenerateKey(small ? MLKemAlgorithm.MLKem768 : MLKemAlgorithm.MLKem1024);
-                        return (small ? PublicKeyAlgorithm.MlKem768X25519 : PublicKeyAlgorithm.MlKem1024X448, [.. ecPub, .. kem.ExportEncapsulationKey()], [.. sk, .. kem.ExportPrivateSeed()]);
+                        using MlKemDecapsulationKey kem = MlKemDecapsulationKey.Generate(small ? MlKemSet.MlKem768 : MlKemSet.MlKem1024);
+                        byte[] kemSeed = new byte[MlKemFips203.SeedSize];
+                        kem.ExportSeed(kemSeed);
+                        return (small ? PublicKeyAlgorithm.MlKem768X25519 : PublicKeyAlgorithm.MlKem1024X448, [.. ecPub, .. kem.EncapsulationKey.ToArray()], [.. sk, .. kemSeed]);
                     }
 
                 default:

@@ -6,6 +6,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- OpenPGP keys with an added ML-KEM-768 + X25519 encryption subkey: `PgpKeyProfile.Rfc4880Curve25519PqSubkey` (sop profile `pq-subkey`) and `PgpSubkeyKind.PostQuantumEncryption`. Messages to a certificate that has such a subkey use it; `PgpWriteOptions.ClassicalOnlyRecipients` opts a recipient out. New keys stay classical by default because RNP 0.17.0 refuses certificates with the subkey; see `docs/openpgp.md`.
+- `PgpKeyGenerator.ProfileFor(CryptoPolicy)`, `PgpSubkeyKind.PostQuantumEncryption`, and a valid signature from a classical key carries a `key.quantum-vulnerable` note under the hybrid policies.
+- OpenPGP post-quantum on the library's own ML-KEM: the RFC 9980 ML-KEM+X25519 / ML-KEM+X448 encryption and LibrePGP Kyber read and write-for-recipient no longer depend on the platform. Standalone SLH-DSA-SHAKE-128s/128f/256s signatures and keys (RFC 9980 section 6) with the `Rfc9980SlhDsa128s`, `Rfc9980SlhDsa128f` and `Rfc9980SlhDsa256s` key profiles and the `pqc-slh-*` `sop` profiles; RFC 9980 appendix A.5 to A.7 vectors.
 - ML-KEM-512, ML-KEM-768 and ML-KEM-1024 (FIPS 203) in `RecursiveAI.OneCrypto.Primitives`: key generation from a seed or at random, encapsulation, decapsulation with implicit rejection, seed and expanded private keys. Runs on every platform, the browser included, without the platform's ML-KEM.
 - SLH-DSA (FIPS 205), all twelve parameter sets: pure and pre-hash signing and verification, context strings, hedged and deterministic signing.
 - LMS/HSS (RFC 8554) and XMSS/XMSS^MT (RFC 8391) with the NIST SP 800-208 parameter sets: verification, key generation and signing through a signature state store that reserves each one-time key before a signature is released, so a crash can lose leaves but never reuse one.

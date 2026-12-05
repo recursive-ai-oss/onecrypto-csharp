@@ -492,6 +492,12 @@ if (!OneCrypto.Smoke.OpenPgpSmoke.RunMessages())
     return 1;
 }
 
+if (!OneCrypto.Smoke.OpenPgpSmoke.RunPostQuantum())
+{
+    Console.Error.WriteLine("the post-quantum OpenPGP round trips failed");
+    return 1;
+}
+
 if (!OneCrypto.Smoke.OpenPgpSmoke.RunKeyManagement())
 {
     Console.Error.WriteLine("key generation, certification, revocation or two-phase signing failed");

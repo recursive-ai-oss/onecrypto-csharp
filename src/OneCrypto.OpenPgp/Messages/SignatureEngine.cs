@@ -162,7 +162,8 @@ internal static class SignatureEngine
         // RFC 9580 §5.2.3: each algorithm has a fixed number of signature fields; a signature with fewer cannot verify (and its fields must not be indexed).
         int fields = sig.Algorithm switch
         {
-            PublicKeyAlgorithm.Rsa or PublicKeyAlgorithm.RsaSignOnly or PublicKeyAlgorithm.Ed25519 or PublicKeyAlgorithm.Ed448 => 1,
+            PublicKeyAlgorithm.Rsa or PublicKeyAlgorithm.RsaSignOnly or PublicKeyAlgorithm.Ed25519 or PublicKeyAlgorithm.Ed448
+                or PublicKeyAlgorithm.SlhDsaShake128s or PublicKeyAlgorithm.SlhDsaShake128f or PublicKeyAlgorithm.SlhDsaShake256s => 1,
             PublicKeyAlgorithm.Ecdsa or PublicKeyAlgorithm.EdDsaLegacy or PublicKeyAlgorithm.Dsa or PublicKeyAlgorithm.MlDsa65Ed25519 or PublicKeyAlgorithm.MlDsa87Ed448 => 2,
             _ => 0,
         };
@@ -245,10 +246,23 @@ internal static class SignatureEngine
 
                     bool is25519 = sig.Algorithm == PublicKeyAlgorithm.MlDsa65Ed25519;
                     bool edOk = is25519 ? Ed25519.Verify(pub.Values[0].Span, digest, sv[0].Span) : Ed448.Verify(pub.Values[0].Span, digest, default, sv[0].Span);
-                    RecursiveAI.OneCrypto.Internal.Platform.RequireMlDsa();
-                    using MLDsa ml = MLDsa.ImportMLDsaPublicKey(is25519 ? MLDsaAlgorithm.MLDsa65 : MLDsaAlgorithm.MLDsa87, pub.Values[1].Span);
-                    bool mlOk = ml.VerifyData(digest, sv[1].Span);
+                    // RFC 9980 §5.2.3: pure ML-DSA with an empty context over the digest.
+                    bool mlOk = MlDsaPublicKey.TryFromBytes(is25519 ? MlDsaParameterSet.MlDsa65 : MlDsaParameterSet.MlDsa87, pub.Values[1].Span, out MlDsaPublicKey? ml)
+                        && ml is not null && ml.Verify(digest, default, sv[1].Span);
                     return edOk & mlOk;
+                }
+
+            case PublicKeyAlgorithm.SlhDsaShake128s:
+            case PublicKeyAlgorithm.SlhDsaShake128f:
+            case PublicKeyAlgorithm.SlhDsaShake256s:
+                {
+                    // RFC 9980 §6.2.1: version 6 only, digest of at least 256 bits; the digest is the message, the context is empty (§6.1.3).
+                    if (sig.Version != 6 || PgpAlgorithms.HashSize(sig.Hash) < 32)
+                    {
+                        return false;
+                    }
+
+                    return SlhDsaPublicKey.TryFromBytes(PgpAlgorithms.SlhDsaSet(sig.Algorithm), pub.Values[0].Span, out SlhDsaPublicKey? slh) && slh is not null && slh.Verify(digest, sv[0].Span);
                 }
 
             case PublicKeyAlgorithm.Dsa:

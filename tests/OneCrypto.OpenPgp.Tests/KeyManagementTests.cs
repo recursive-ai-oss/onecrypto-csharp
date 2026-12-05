@@ -15,8 +15,6 @@ public class KeyManagementTests
 
     private static byte[] Pw(string s) => Encoding.UTF8.GetBytes(s);
 
-    private static bool Supported(PgpKeyProfile p) =>
-        p is not (PgpKeyProfile.Rfc9980Pqc or PgpKeyProfile.Rfc9980PqcHigh) || (MLDsa.IsSupported && MLKem.IsSupported);
 
     private static PgpCertificate Generate(PgpKeyProfile profile, string? password = null, params string[] uids) =>
         PgpKeyGenerator.Generate(new PgpKeyGenerationOptions { Now = T0, Profile = profile, UserIds = uids.Length == 0 ? ["Alice <alice@example.org>"] : uids, Password = password is null ? null : Pw(password) });
@@ -77,10 +75,6 @@ public class KeyManagementTests
     [MemberData(nameof(Profiles))]
     public void GeneratedKeysSignEncryptAndDecrypt(PgpKeyProfile profile, bool protectedKey)
     {
-        if (!Supported(profile))
-        {
-            return;
-        }
 
         PgpCertificate key = Generate(profile, protectedKey ? "correct horse" : null);
         Assert.True(key.HasSecretKeyMaterial);
@@ -89,9 +83,9 @@ public class KeyManagementTests
         PgpCertificate pub = PgpCertificate.Parse(key.ExportPublic(armor: true));
         Assert.False(pub.HasSecretKeyMaterial);
         Assert.True(pub.Primary.StateAt(T1).IsValid);
-        Assert.Equal(2, pub.Keys.Count);
+        Assert.Equal(profile == PgpKeyProfile.Rfc4880Curve25519PqSubkey ? 3 : 2, pub.Keys.Count);
         Assert.Equal(PgpKeyUsage.Certify | PgpKeyUsage.Sign, pub.Primary.StateAt(T1).Usage);
-        byte expectedVersion = profile is PgpKeyProfile.Rfc9580 or PgpKeyProfile.Rfc9580Ed448 or PgpKeyProfile.Rfc9580Rsa or PgpKeyProfile.Rfc9980Pqc or PgpKeyProfile.Rfc9980PqcHigh ? (byte)6 : (byte)4;
+        byte expectedVersion = profile is PgpKeyProfile.Rfc9580 or PgpKeyProfile.Rfc9580Ed448 or PgpKeyProfile.Rfc9580Rsa or PgpKeyProfile.Rfc9980Pqc or PgpKeyProfile.Rfc9980PqcHigh or PgpKeyProfile.Rfc9980SlhDsa128s or PgpKeyProfile.Rfc9980SlhDsa128f or PgpKeyProfile.Rfc9980SlhDsa256s ? (byte)6 : (byte)4;
         Assert.All(pub.Keys, k => Assert.Equal(expectedVersion, k.Packet.Version));
 
         byte[] password = protectedKey ? Pw("correct horse") : [];

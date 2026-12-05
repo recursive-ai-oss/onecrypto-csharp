@@ -15,7 +15,7 @@
 | Subcommand | State |
 |---|---|
 | `version` (`--backend`, `--extended`, `--sop-spec`, `--sopv`) | implemented; `--sopv` answers `1.2` |
-| `list-profiles generate-key`, `list-profiles encrypt` | `encrypt` answers `rfc9580` and `rfc4880`; `generate-key` lists `default` (version 4 EdDSA/ECDH Curve25519, the same as `draft-koch-eddsa-for-openpgp-00`), `rfc9580`, `rfc9580-v4`, `rfc9580-ed448`, `rfc9580-rsa`, `rfc4880` (alias `compatibility`), `draft-koch-eddsa-for-openpgp-00`, `nist-p256`, `nist-p384`, `nist-p521`, `security`, `performance`, `pqc` (alias `rfc9980`) and `pqc-high` |
+| `list-profiles generate-key`, `list-profiles encrypt` | `encrypt` answers `rfc9580` and `rfc4880`; `generate-key` lists `default` (version 4 EdDSA/ECDH Curve25519, the same as `draft-koch-eddsa-for-openpgp-00`), `rfc9580`, `rfc9580-v4`, `rfc9580-ed448`, `rfc9580-rsa`, `rfc4880` (alias `compatibility`), `draft-koch-eddsa-for-openpgp-00`, `nist-p256`, `nist-p384`, `nist-p521`, `security`, `performance`, `pqc` (alias `rfc9980`), `pqc-high`, `pqc-slh-128s`, `pqc-slh-128f` and `pqc-slh-256s` |
 | `armor`, `dearmor` | implemented; labels are detected from the packets, input is read strictly, the operations are idempotent |
 | `extract-cert` | implemented: a secret key becomes its certificate (RFC 9580 Appendix A.4 gives A.3 byte for byte) |
 | `inline-detach` | implemented for binary and cleartext-signed messages |
@@ -65,7 +65,7 @@ Run on the release tree, twice: on a platform with ML-KEM and ML-DSA (OpenSSL 3.
 | gosop 1.1.0 | without | 100 | 554 | 1165 | 0 |
 | onecrypto | without | 119 | 554 | 1137 | 9 |
 
-On the platform with ML-KEM and ML-DSA our driver generates the post-quantum profiles, so `sqop` and `gosop` each fail 36 more cells there, in which our post-quantum keys and messages are consumed by them (`sqop`'s nettle build has no ML-KEM or ML-DSA at all; the `gosop` failures were not investigated). Our own 9 extra failures on the platform without ML-KEM and ML-DSA are the post-quantum message and signature cells, which exit 13 there.
+On the platform with ML-KEM and ML-DSA our driver generates the post-quantum profiles, so `sqop` and `gosop` each fail 36 more cells there, in which our post-quantum keys and messages are consumed by them (`sqop`'s nettle build has no ML-KEM or ML-DSA at all, and `gosop` 1.1.0 (GopenPGP 3.0.0) refuses any certificate whose primary key is a post-quantum algorithm: "first packet was not a public/private key"). Our own 9 extra failures on the platform without ML-KEM and ML-DSA are the post-quantum message and signature cells, which exit 13 there.
 
 **Cells where Sequoia succeeds and we do not: 59 on both platforms, none unexplained.** The platform without ML-KEM/ML-DSA adds no cell to this list.
 

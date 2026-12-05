@@ -347,7 +347,6 @@ public class MessageTests
     [InlineData("A_4", "A_4_msg.asc")]
     public void Rfc9980MessagesDecryptAndVerify(string key, string message)
     {
-        Assert.SkipUnless(System.Security.Cryptography.MLKem.IsSupported && System.Security.Cryptography.MLDsa.IsSupported, "ML-KEM/ML-DSA are not available on this platform");
         PgpCertificate secret = PgpCertificate.Parse(Pqc(key + "_sec.asc"));
         PgpCertificate pub = PgpCertificate.Parse(Pqc(key + "_pub.asc"));
         using var output = new MemoryStream();
@@ -361,7 +360,6 @@ public class MessageTests
     [InlineData("A_4", "A_4_sig.asc")]
     public void Rfc9980DetachedSignaturesVerify(string key, string sig)
     {
-        Assert.SkipUnless(System.Security.Cryptography.MLKem.IsSupported && System.Security.Cryptography.MLDsa.IsSupported, "ML-KEM/ML-DSA are not available on this platform");
         PgpCertificate pub = PgpCertificate.Parse(Pqc(key + "_pub.asc"));
         PgpReadResult r = PgpMessageReader.VerifyDetached(new MemoryStream("Testing\n"u8.ToArray()), new MemoryStream(Pqc(sig)), new PgpReadOptions { Now = Now, Certificates = [pub] });
         Assert.True(r.Signatures.Single().IsValid, string.Join("; ", r.Signatures[0].Reasons));
@@ -369,22 +367,27 @@ public class MessageTests
     }
 
     [Fact]
-    public void APlatformWithoutMlDsaGivesATypedFailureNotACrash()
+    public void Rfc9980SlhDsaMessageDecryptsAndVerifies()
     {
-        // Found by the interoperability suite on a platform whose OpenSSL has no ML-DSA: the platform exception escaped through the certificate checks.
-        Assert.SkipWhen(System.Security.Cryptography.MLDsa.IsSupported, "ML-DSA is available on this platform");
-        PgpCertificate pub = PgpCertificate.Parse(Pqc("A_3_pub.asc"));
-        // Depending on where the platform's gap surfaces, the reader either raises a typed Unsupported failure or reports the signature
-        // as not valid (macOS: the self-signatures cannot be checked, so no key is bound). Either is fail-closed; a platform exception or a valid verdict is not.
-        try
-        {
-            PgpReadResult r = PgpMessageReader.VerifyDetached(new MemoryStream("Testing\n"u8.ToArray()), new MemoryStream(Pqc("A_3_sig.asc")), new PgpReadOptions { Now = Now, Certificates = [pub] });
-            Assert.All(r.Signatures, x => Assert.False(x.IsValid));
-        }
-        catch (PgpException e)
-        {
-            Assert.Equal(PgpFailure.Unsupported, e.Failure);
-        }
+        // RFC 9980 Appendix A.5: SLH-DSA-SHAKE-128s signature, ML-KEM-768 + X25519 encryption.
+        PgpCertificate secret = PgpCertificate.Parse(Pqc("A_5_sec.asc"));
+        PgpCertificate pub = PgpCertificate.Parse(Pqc("A_5_pub.asc"));
+        using var output = new MemoryStream();
+        PgpReadResult r = PgpMessageReader.Read(new MemoryStream(Pqc("A_5_msg.asc")), output, new PgpReadOptions { Now = Now, SecretKeys = [secret], Certificates = [pub] });
+        Assert.Equal("Testing\n", Encoding.UTF8.GetString(output.ToArray()));
+        Assert.True(r.Signatures.Single().IsValid, string.Join("; ", r.Signatures[0].Reasons));
+    }
+
+    [Theory]
+    [InlineData("A_5")]
+    [InlineData("A_6")]
+    [InlineData("A_7")]
+    public void Rfc9980SlhDsaDetachedSignaturesVerify(string key)
+    {
+        PgpCertificate pub = PgpCertificate.Parse(Pqc(key + "_pub.asc"));
+        PgpReadResult r = PgpMessageReader.VerifyDetached(new MemoryStream("Testing\n"u8.ToArray()), new MemoryStream(Pqc(key + "_sig.asc")), new PgpReadOptions { Now = Now, Certificates = [pub] });
+        Assert.True(r.Signatures.Single().IsValid, string.Join("; ", r.Signatures[0].Reasons));
+        Assert.False(PgpMessageReader.VerifyDetached(new MemoryStream("Testing!\n"u8.ToArray()), new MemoryStream(Pqc(key + "_sig.asc")), new PgpReadOptions { Now = Now, Certificates = [pub] }).Signatures.Single().IsValid);
     }
 
     [Theory]
@@ -393,7 +396,6 @@ public class MessageTests
     [InlineData("A_4")]
     public void PostQuantumSignEncryptRoundTrip(string key)
     {
-        Assert.SkipUnless(System.Security.Cryptography.MLKem.IsSupported && System.Security.Cryptography.MLDsa.IsSupported, "ML-KEM/ML-DSA are not available on this platform");
         PgpCertificate secret = PgpCertificate.Parse(Pqc(key + "_sec.asc"));
         PgpCertificate pub = PgpCertificate.Parse(Pqc(key + "_pub.asc"));
         using PgpSecretKey signer = PgpSecretKey.Unlock(secret.Primary);

@@ -11,7 +11,7 @@ internal static class PqcSessionKeys
     private static readonly byte[] DomSep = "OpenPGPCompositeKDFv1"u8.ToArray();
 
     /// <summary>RFC 9980 §4.2.1: KEK = SHA3-256(mlkemShare || ecdhShare || ecdhCiphertext || ecdhPublicKey || algId || domSep || len(domSep)).</summary>
-    private static byte[] Combine(byte[] mlkemShare, byte[] ecdhShare, byte[] ecdhCiphertext, byte[] ecdhPublic, PublicKeyAlgorithm algorithm)
+    internal static byte[] Combine(byte[] mlkemShare, byte[] ecdhShare, byte[] ecdhCiphertext, byte[] ecdhPublic, PublicKeyAlgorithm algorithm)
     {
         byte[] input = [.. mlkemShare, .. ecdhShare, .. ecdhCiphertext, .. ecdhPublic, (byte)algorithm, .. DomSep, (byte)DomSep.Length];
         byte[] kek = new byte[32];
@@ -20,17 +20,16 @@ internal static class PqcSessionKeys
         return kek;
     }
 
-    private static (MLKemAlgorithm Kem, int EcdhSize) Params(PublicKeyAlgorithm algorithm) => algorithm == PublicKeyAlgorithm.MlKem768X25519
-        ? (MLKemAlgorithm.MLKem768, 32)
-        : (MLKemAlgorithm.MLKem1024, 56);
+    private static (MlKemSet Kem, int EcdhSize) Params(PublicKeyAlgorithm algorithm) => algorithm == PublicKeyAlgorithm.MlKem768X25519
+        ? (MlKemSet.MlKem768, 32)
+        : (MlKemSet.MlKem1024, 56);
 
     private static bool EcdhShare(int size, byte[] secret, byte[] peer, byte[] shared) => size == 32 ? X25519.TryDeriveSharedSecret(secret, peer, shared) : X448.TryDeriveSharedSecret(secret, peer, shared);
 
     /// <summary>RFC 9980 §4.2.4. Null on any failure, as for the other algorithms.</summary>
     internal static SessionKeys.Recovered? Decrypt(PgpSecretKey key, PublicKeyEncryptedSessionKeyPacket p)
     {
-        Platform.RequireMlKem();
-        (MLKemAlgorithm kemAlg, int size) = Params(p.Algorithm);
+        (MlKemSet kemAlg, int size) = Params(p.Algorithm);
         List<byte[]> sec = key.SecretParts();
         byte[] ecdhCt = p.Values[0].ToArray();
         byte[] mlCt = p.Values[1].ToArray();
@@ -41,9 +40,12 @@ internal static class PqcSessionKeys
             return null;
         }
 
-        using MLKem kem = MLKem.ImportPrivateSeed(kemAlg, sec[1]);
+        using MlKemDecapsulationKey kem = MlKemDecapsulationKey.FromSeed(kemAlg, sec[1]);
         byte[] mlShare = new byte[32];
-        kem.Decapsulate(mlCt, mlShare);
+        if (!kem.TryDecapsulate(mlCt, mlShare))
+        {
+            return null;
+        }
         byte[] kek = Combine(mlShare, shared, ecdhCt, ecdhPub, p.Algorithm);
         CryptographicOperations.ZeroMemory(mlShare);
         CryptographicOperations.ZeroMemory(shared);
@@ -75,8 +77,7 @@ internal static class PqcSessionKeys
     /// <summary>RFC 9980 §4.2.3: the algorithm-specific part of the PKESK.</summary>
     internal static byte[] Encrypt(PublicKeyAlgorithm algorithm, PublicKeyMaterial pm, byte[] sessionKey, SymmetricAlgorithm cipher, bool v3)
     {
-        Platform.RequireMlKem();
-        (MLKemAlgorithm kemAlg, int size) = Params(algorithm);
+        (MlKemSet kemAlg, int size) = Params(algorithm);
         byte[] ecdhPub = pm.Values[0].ToArray();
         byte[] eSec = RandomNumberGenerator.GetBytes(size);
         byte[] ecdhCt = new byte[size];
@@ -97,10 +98,14 @@ internal static class PqcSessionKeys
             throw new PgpException(PgpFailure.KeyCannotPerform, "The recipient's key is a low-order point.");
         }
 
-        using MLKem kem = MLKem.ImportEncapsulationKey(kemAlg, pm.Values[1].Span);
-        byte[] mlCt = new byte[kem.Algorithm.CiphertextSizeInBytes];
+        if (!MlKemEncapsulationKey.TryFromBytes(kemAlg, pm.Values[1].Span, out MlKemEncapsulationKey? kem) || kem is null)
+        {
+            throw new PgpException(PgpFailure.KeyCannotPerform, "The recipient's ML-KEM public key is malformed.");
+        }
+
+        byte[] mlCt = new byte[MlKemFips203.CiphertextSize(kemAlg)];
         byte[] mlShare = new byte[32];
-        kem.Encapsulate(mlCt, mlShare);
+        kem.TryEncapsulate(mlCt, mlShare);
         byte[] kek = Combine(mlShare, shared, ecdhCt, ecdhPub, algorithm);
         CryptographicOperations.ZeroMemory(mlShare);
         CryptographicOperations.ZeroMemory(shared);

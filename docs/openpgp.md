@@ -117,7 +117,8 @@ Namespace `RecursiveAI.OneCrypto.OpenPgp`: `PgpKeyGenerator`, `PgpKeyEditor`, `P
 | `Rfc9580Rsa`, `Rfc4880Rsa` | 6, 4 | RSA-3072 both |
 | `Rfc4880Curve25519` (default of `PgpKeyGenerationOptions`, `Pgp.GenerateKey` and `sop generate-key`) | 4 | EdDSA legacy / ECDH Curve25519 |
 | `NistP256`, `NistP384`, `NistP521` | 4 | ECDSA / ECDH |
-| `Rfc9980Pqc`, `Rfc9980PqcHigh` | 6 | ML-DSA-65+Ed25519 / ML-KEM-768+X25519, ML-DSA-87+Ed448 / ML-KEM-1024+X448; `AlgorithmNotSupportedException` where the platform lacks ML-DSA or ML-KEM |
+| `Rfc9980Pqc`, `Rfc9980PqcHigh` | 6 | ML-DSA-65+Ed25519 / ML-KEM-768+X25519, ML-DSA-87+Ed448 / ML-KEM-1024+X448 |
+| `Rfc9980SlhDsa128s`, `Rfc9980SlhDsa128f`, `Rfc9980SlhDsa256s` | 6 | SLH-DSA-SHAKE-128s / 128f with ML-KEM-768+X25519, SLH-DSA-SHAKE-256s with ML-KEM-1024+X448. Signing is hedged and slow (128s takes seconds); two-phase signing is not offered for them |
 
 **Which profile is the default.** `PgpKeyGenerationOptions.Profile`, `Pgp.GenerateKey(userId, password)` and `sop generate-key` make version 4 EdDSA/ECDH Curve25519 keys (`Rfc4880Curve25519`, sop name `draft-koch-eddsa-for-openpgp-00`, alias `default`, the name and default Sequoia's `sqop` also uses), because every implementation we test reads them; ask for `Pgp.GenerateKey(userId, PgpKeyProfile.Rfc9580)` (`--profile=rfc9580`) for a version 6 key. Evidence, `tools/oracles/profile-interop.sh` (a certificate and a detached signature of ours imported or verified, a message encrypted to it and decrypted by us):
 
@@ -174,3 +175,34 @@ Differences that are the oracle's, not ours:
 - **Never accepted:** certificates with secret key material; more than `MaxCertificates` (32) per response; a stream that stops parsing at a malformed packet (the rest of that chunk is lost, since the packet layer cannot resynchronise). Trust packets are dropped.
 
 **Autocrypt Level 1** is in [autocrypt.md](autocrypt.md).
+
+## Post-quantum (RFC 9980) and LibrePGP Kyber
+
+All post-quantum algorithms run on the library's own ML-KEM, ML-DSA and SLH-DSA, so they work on every platform, the browser included, and the result does not depend on the platform's OpenSSL.
+
+- **Encryption.** ML-KEM-768+X25519 (algorithm 35) and ML-KEM-1024+X448 (36). The key combiner is RFC 9980 section 4.2.1: SHA3-256 over the ML-KEM share, the ECDH share, the ephemeral point, the recipient's point, the algorithm identifier and the domain separator, then AES key wrap (RFC 3394). The ML-KEM secret is stored as the 64-octet seed. A version 4 Ed25519 key may carry an ML-KEM subkey (RFC 9980 appendix A.2); a PKESK v3 then carries the cipher octet in the clear, a PKESK v6 does not.
+- **Signatures.** ML-DSA-65+Ed25519 (30) and ML-DSA-87+Ed448 (31) need both signatures to verify; SLH-DSA-SHAKE-128s, 128f and 256s (32 to 34) are standalone, hedged and pure with an empty context, signing the message digest. All of them are version 6 only and refuse digests under 256 bits (sections 5.3.1 and 6.2.1).
+- **LibrePGP Kyber** (draft-koch-librepgp, GnuPG 2.5): read in full (ky768/Curve25519, ky1024/Curve448, with GnuPG's expanded decapsulation key); written only when a recipient's key is a version 5 Kyber key, never generated.
+- **Verified against**: RFC 9980 appendix A.1 to A.7 (keys, messages and detached signatures), GnuPG 2.5.24 Kyber messages, and our own round trips for every profile. Nothing in this path says preview.
+
+### Post-quantum subkeys and who can read them
+
+A key made with no profile (`Pgp.GenerateKey`, `PgpKeyGenerationOptions.Profile`, `sop generate-key` with the `default` profile) is a plain version 4 Ed25519 key with a Curve25519 encryption subkey, under `CryptoPolicy.Standard` and `Strict` alike. That is the default because the tools in the table below cannot take a certificate with an ML-KEM subkey, or cannot decrypt to it. The one place to change it is `PgpKeyGenerator.StandardProfile`; switch it when RNP, and the Thunderbird versions built on it, import such certificates.
+
+Other ways to get post-quantum keys: `PgpKeyProfile.Rfc4880Curve25519PqSubkey` (sop profile `pq-subkey`) makes a v4 key with an added ML-KEM-768 + X25519 subkey; `PgpKeyEditor.AddSubkey` with `PgpSubkeyKind.PostQuantumEncryption` adds one to an existing v4 or v6 key; `CryptoPolicy.Cnsa2` asks for `Rfc9980PqcHigh` (`PgpKeyGenerator.ProfileFor`); `PostQuantumMode.Off` for the plain profile. The `classical` sop profile is an alias of `default`.
+
+When a message is written to a certificate that has a post-quantum encryption subkey, that subkey is used and the classical one is not, whatever their creation times; a message is never encrypted to both. `PgpWriteOptions.ClassicalOnlyRecipients` names recipients that get their classical subkey instead. Under `PostQuantumMode.PostQuantumOnly` a recipient without a post-quantum key is refused.
+
+What other tools do with such a key and with a message encrypted to its ML-KEM subkey (each run black-box on our keys; `tools/oracles/pqc-interop.sh`):
+
+| Tool, as it reports itself | Reads the certificate | Opens a message encrypted to the ML-KEM subkey |
+|---|---|---|
+| GnuPG 2.4.8 | yes, the subkey is listed as `unknown_35` (a version 6 certificate is not read) | no |
+| GnuPG 2.5.24 | yes, the subkey is listed as `mlk768` (a version 6 certificate is not imported) | no: "No secret key" after importing the secret key. Its algorithm list names Kyber, which is LibrePGP's own, not RFC 9980's ML-KEM |
+| gosop 1.1.0 (GopenPGP 3.0.0) | yes, the subkey is ignored | no |
+| OpenPGP.js 6.3.2 | yes, the subkey is ignored | no |
+| RNP 0.17.0-3 | **no**: "unknown key algorithm: 35 ... failed to import key(s)"; the whole certificate is refused (a version 6 certificate is refused too) | no |
+| sq 1.5.0 (sequoia-openpgp 2.4.1, RustCrypto backend) | yes | yes; also verifies our ML-DSA-65 + Ed25519 and SLH-DSA-SHAKE-128f signatures and encrypts messages we open |
+| sqop 0.38.0 (nettle build) | has no ML-KEM or ML-DSA | no |
+
+With a certificate that has only the post-quantum primary key of an RFC 9980 profile (`pqc`, `pqc-high`, `pqc-slh-*`), gosop, OpenPGP.js, RNP and both GnuPG versions refuse the certificate. Senders using those tools can still encrypt to the classical subkey of a key that has both; the owner can open such a message with this library.
