@@ -66,7 +66,7 @@ internal static class Program
                 return SelfCheckRun(options, outFile);
 
             case "run" when name is not null:
-                var chosen = Targets.All.Where(t => (t.Primitive == name || $"{t.Primitive}/{t.Operation}" == name) && (only is null || t.Operation.Contains(only, StringComparison.Ordinal))).ToList();
+                var chosen = Targets.All.Where(t => (t.Primitive == name || $"{t.Primitive}/{t.Operation}" == name) && !(t.Operation.EndsWith("public-variation", StringComparison.Ordinal) && t.Primitive == name) && (only is null || t.Operation.Contains(only, StringComparison.Ordinal))).ToList();
                 if (chosen.Count == 0)
                 {
                     Console.Error.WriteLine("no such target; try 'list'");

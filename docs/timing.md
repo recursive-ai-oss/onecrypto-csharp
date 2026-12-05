@@ -540,7 +540,7 @@ Targets run by `tools/timing-pq.sh <group> <outdir>` with full-opt JIT (`DOTNET_
 | ML-DSA-65 two-phase sign-mu-fixed-vs-random-mu | 30,000 | 1.98 | 30,000 | 1.51 |
 | SLH-DSA-SHAKE-128f sign-sk-seed | not run |  | 1,500 | 1.82 |
 | SLH-DSA-SHAKE-128f sign-sk-seed-control | not run |  | 1,500 | 1.80 |
-| SLH-DSA-SHAKE-128f sign-sk-seed-pair | not run |  | 1,500 | 3.73 |
+| SLH-DSA-SHAKE-128f sign-sk-seed-pair (informational, public variation) | not run |  | 1,500 | 3.73 |
 | SLH-DSA-SHAKE-128f sign-sk-prf | not run |  | 1,500 | 1.00 |
 | SLH-DSA-SHAKE-128f keygen-sk-seed | not run |  | 1,500 | 2.17 |
 
