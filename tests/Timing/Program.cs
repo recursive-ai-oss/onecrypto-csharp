@@ -16,6 +16,12 @@ internal static class Program
 
     private static int Main(string[] args)
     {
+        // ONECRYPTO_KECCAK4=scalar forces the single-state permutation in the four-way users (to compare before and after a vector path).
+        if (Environment.GetEnvironmentVariable("ONECRYPTO_KECCAK4") == "scalar")
+        {
+            RecursiveAI.OneCrypto.Primitives.Fallback.Keccak4.UseVectors = false;
+        }
+
         if (args.Length == 0)
         {
             Console.Error.WriteLine(Usage);

@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace RecursiveAI.OneCrypto.Primitives.Fallback;
 
@@ -116,9 +117,18 @@ internal struct KeccakXof
             {
                 int lanes = Math.Min((_rate - _pos) >> 3, output.Length >> 3);
                 int lane = _pos >> 3;
-                for (int i = 0; i < lanes; i++)
+                if (BitConverter.IsLittleEndian)
                 {
-                    BinaryPrimitives.WriteUInt64LittleEndian(output[(8 * i)..], st[lane + i]);
+                    // Bulk copy of whole lanes: bounded by the slices (lanes * 8 bytes from lane, both inside their spans), and the
+                    // byte order of a little-endian lane in memory is the stream order, so this is a plain copy.
+                    MemoryMarshal.AsBytes(st.Slice(lane, lanes)).CopyTo(output);
+                }
+                else
+                {
+                    for (int i = 0; i < lanes; i++)
+                    {
+                        BinaryPrimitives.WriteUInt64LittleEndian(output[(8 * i)..], st[lane + i]);
+                    }
                 }
 
                 _pos += 8 * lanes;

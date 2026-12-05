@@ -53,7 +53,7 @@ All of FIPS 203's algorithms for ML-KEM-512, ML-KEM-768 and ML-KEM-1024:
 
 ### Keccak
 
-All hashing inside ML-KEM (SHA3-256, SHA3-512, SHAKE128, SHAKE256) uses the library's own Keccak (`Primitives/Fallback`) on every platform. `KeccakXof` is an incremental sponge (absorb in pieces, squeeze repeatedly). `Keccak4` runs four independent permutations at once: with AVX2 on 256-bit vectors, otherwise one after the other on the scalar permutation, with identical results; ML-KEM uses it to sample the matrix four entries at a time.
+All hashing inside ML-KEM (SHA3-256, SHA3-512, SHAKE128, SHAKE256) uses the library's own Keccak (`Primitives/Fallback`) on every platform. `KeccakXof` is an incremental sponge (absorb in pieces, squeeze repeatedly). `Keccak4` runs four independent permutations at once: with AVX2 on 256-bit vectors; on arm64 with `AdvSimd` as two passes of a two-way (128-bit) permutation; otherwise one after the other on the scalar permutation, with identical results; ML-KEM uses it to sample the matrix four entries at a time. The scalar permutation does two rounds per loop pass (state `a` to `e` and back) and finishes chi one row at a time, which keeps fewer lanes live and spills fewer registers; squeezing copies whole lanes with one block copy on little-endian machines. The two-way arm64 permutation runs a four-state call in about 205 ns per state against about 250 ns for one scalar permutation, but on ML-KEM it moves no row outside the noise (matrix sampling is a small part of the call), so the scalar and the vector paths are both kept and tested against each other.
 
 ### Vectors and checks
 
@@ -172,7 +172,7 @@ the 108.7 ms it takes on x64 is within about 1.5% of the calls alone, and the co
 - **SHA-2 sets** (section 11.2): the platform's SHA-256, SHA-512 and HMAC. The category 1 sets (n = 16) use SHA-256 everywhere;
   the category 3 and 5 sets use SHA-256 for F and PRF and SHA-512 for H, T_l, PRF_msg (HMAC) and H_msg (MGF1). The platform has
   no way to resume a hash from a stored state, so each tweakable hash hashes the 64 or 128-byte padded seed block again.
-- **SHAKE sets** (section 10): SHAKE256 from OneCrypto's own Keccak.
+- **SHAKE sets** (section 11.1): SHAKE256 from OneCrypto's own Keccak.
 - **Signing is hedged by default**: each signature takes n fresh bytes from `RandomNumberGenerator`. `deterministic: true` uses
   PK.seed instead, which section 10.2.1 allows; `SlhDsaScheme.TrySignWithRandomizer` takes the n bytes from the caller for
   reproducible tests. Verification does not care which was used.

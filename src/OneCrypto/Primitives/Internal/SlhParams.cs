@@ -41,7 +41,7 @@ internal sealed class SlhParams
 
     public string Name { get; }
 
-    /// <summary>True for the SHAKE256 instantiation (section 10), false for SHA-2 (section 11).</summary>
+    /// <summary>True for the SHAKE256 instantiation (section 11.1), false for SHA-2 (section 11.2).</summary>
     public bool Shake { get; }
 
     public int N { get; }
@@ -83,7 +83,7 @@ internal sealed class SlhParams
     /// <summary>SK.seed || SK.prf || PK.seed, the input of key generation (Algorithm 21).</summary>
     public int SeedSize => 3 * N;
 
-    /// <summary>The SHA-2 instantiation uses SHA-512 for H and T_l when the security category is 3 or 5 (n above 16), section 11.2.</summary>
+    /// <summary>The SHA-2 instantiation uses SHA-512 for H and T_l when the security category is 3 or 5 (n above 16), section 11.2.2.</summary>
     public bool Sha512ForHAndT => N > 16;
 
     private static readonly SlhParams[] Table =
