@@ -4,6 +4,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [0.5.0-preview.1] - 2026-12-04
+
 ### Added
 
 - ML-DSA in X.509, CMS, PKCS#8 (seed, expanded and both forms), `Crypto.Load` and the key interfaces on the library's own implementation, with two-phase signing through an external mu (`PreparedSignature.PrepareMu`, `IMuSigningKey`); composite ML-DSA (all 18 algorithms of draft-ietf-lamps-pq-composite-sigs-19) in certificates, requests, PKCS#8, CMS and the key interfaces; `CryptoPolicy.GenerateSigningKey` and `GenerateDecryptionKey`.
@@ -35,6 +37,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Known limitations
 
+- OpenPGP keys with an ML-KEM subkey: RNP 0.17.0 (bundled by Thunderbird) refuses to import such certificates, and GnuPG 2.4 and 2.5 import them but cannot decrypt to the subkey. New keys therefore stay classical by default; `pq-subkey` and `onecrypto fix` add the subkey where the recipients can use it.
+- Composite ML-DSA has no independent implementation to compare with (OpenSSL 3.5 and 3.6 lack it); it is checked against the vectors of draft-ietf-lamps-pq-composite-sigs-19 and by round trips. XMSS^MT likewise has no external oracle.
+- OnePDF 1.17 cannot verify ML-DSA PAdES signatures on its own; use `RecursiveAI.OneCrypto.Pdf` until OnePDF builds on OneCrypto.
 - SLH-DSA with the SHA2 parameter sets takes about 1.3 to 1.45 times as long as BouncyCastle in our measurements. OneCrypto takes SHA-2 from the platform, whose one-shot hash cannot resume from a stored state, so each internal hash costs two compression calls instead of one. The SHAKE parameter sets are faster than BouncyCastle.
 
 ## [0.4.0-preview.2] - 2026-11-05
@@ -214,7 +219,8 @@ First preview of `RecursiveAI.OneCrypto`, the core package. The API is not stabl
 - Platform gaps in AES-GCM, AES-CCM, named curves (for example Brainpool on macOS) and ML-KEM/ML-DSA keys now surface as `AlgorithmNotSupportedException` naming the algorithm and platform, never the platform's own `PlatformNotSupportedException`; the availability table lists AES-GCM and AES-CCM (macOS has no AES-CCM; AuthEnvelopedData defaults to AES-256-GCM and writes CCM only when asked).
 - Package metadata, package validation, NativeAOT and browser-wasm smoke apps, fuzz targets for every parser, and benchmarks against the managed libraries this one replaces.
 
-[Unreleased]: https://github.com/recursive-ai-oss/onecrypto-csharp/compare/v0.4.0-preview.2...HEAD
+[Unreleased]: https://github.com/recursive-ai-oss/onecrypto-csharp/compare/v0.5.0-preview.1...HEAD
+[0.5.0-preview.1]: https://github.com/recursive-ai-oss/onecrypto-csharp/compare/v0.4.0-preview.2...v0.5.0-preview.1
 [0.4.0-preview.2]: https://github.com/recursive-ai-oss/onecrypto-csharp/compare/v0.4.0-preview.1...v0.4.0-preview.2
 [0.4.0-preview.1]: https://github.com/recursive-ai-oss/onecrypto-csharp/compare/v0.3.0-preview.2...v0.4.0-preview.1
 [0.3.0-preview.2]: https://github.com/recursive-ai-oss/onecrypto-csharp/compare/v0.3.0-preview.1...v0.3.0-preview.2
