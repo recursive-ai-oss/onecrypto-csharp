@@ -68,6 +68,11 @@ while [ $SECONDS -lt $deadline ]; do
   grep -qs '^SMOKE-RESULT' "$container/Documents/smoke.log" && break
   sleep 5
 done
+if ! grep -qs '^SMOKE-RESULT' "$container/Documents/smoke.log"; then
+  # Still running after the timeout: record whether it is busy and where.
+  pid="$(pgrep -f "$app/OneCrypto.IosSmoke" | head -1 || true)"
+  if [ -n "$pid" ]; then ps -o %cpu,etime -p "$pid" >&2; sample "$pid" 3 -file "$work/sample.txt" >/dev/null 2>&1 || true; fi
+fi
 kill "$launch_pid" 2>/dev/null || true
 cp "$container/Documents/smoke.log" "$log" 2>/dev/null || : > "$log"
 grep -E '^(STEP|PLATFORM|SMOKE-RESULT)' "$log" || true
