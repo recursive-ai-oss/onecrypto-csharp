@@ -62,6 +62,39 @@ public class PdfTests
     }
 
     [Fact]
+    public async Task RevocationDataIssuedBeforeTheSignatureTimeStampDoesNotReachLongTerm()
+    {
+        // A CRL issued one second before the signature time-stamp cannot show the certificate was not revoked at that time (the past-time model), so the
+        // signature stays at B-T. A sample that made its CRL and then signed in the next second hit this about once in ten runs.
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        var early = new FixedTime(now.AddMinutes(-1));
+        var time = new FixedTime(now);
+        CryptoPolicy policy = CryptoPolicy.Permissive;
+        using PkiIdentity ca = Pki.CreateCa("Test CA", policy, early);
+        using PkiIdentity signer = Pki.IssueSigner(ca, "signer@example.org", policy, early);
+        using PkiIdentity tsaId = Pki.IssueTimeStamping(ca, "Test TSA", policy, early);
+        var transport = new LocalTsaTransport(Kit.Authority(ca, tsaId, policy), time);
+        var tsa = new TsaClient(new Fetcher(transport, new FetchOptions { Cache = null }), new Uri("https://tsa.example.test/"));
+        var validation = new PadesValidationData
+        {
+            TrustAnchors = [TrustAnchor.FromCertificate(ca.Certificate)],
+            Revocation = new RevocationData { Crls = [Pki.Revoke(ca, [], policy: policy, time: new FixedTime(now.AddSeconds(-1)))] },
+            ReferenceTime = now.AddMinutes(2),
+            Policy = policy,
+        };
+
+        using var output = new MemoryStream();
+        using (PdfDocument doc = PdfDocument.Open(Kit.OnePagePdf(), new PdfOpenOptions { AllowEditing = true }))
+        {
+            await doc.SignLtaAsync(output, signer, tsa.GetTimestampAsync, validation, policy, time);
+        }
+
+        using PdfDocument signed = PdfDocument.Open(output.ToArray());
+        PadesReport report = signed.Validate([ca.Certificate], policy, new FixedTime(now.AddMinutes(2)));
+        Assert.DoesNotContain(report.Signatures, static s => s.Level >= PadesLevel.LongTerm);
+    }
+
+    [Fact]
     public void TheSynchronousTwinAgreesWithThePadesCallItForwardsTo()
     {
         DateTimeOffset now = DateTimeOffset.UtcNow;

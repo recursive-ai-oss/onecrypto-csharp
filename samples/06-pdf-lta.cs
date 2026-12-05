@@ -35,7 +35,10 @@ var tsa = new TsaClient(new Fetcher(new LocalTsa(authority), new FetchOptions { 
 var validation = new PadesValidationData
 {
     TrustAnchors = [TrustAnchor.FromCertificate(ca.Certificate)],
-    Revocation = new RevocationData { Crls = [Pki.Revoke(ca, [], policy: policy)] },
+    // The CRL has to be issued after the signature time-stamp (older revocation data cannot show the certificate was not revoked then) and before the document
+    // time-stamp (which must cover it). Time-stamps and CRL carry whole seconds, so the local authority's clock steps: first stamp now, second stamp two seconds
+    // on, and the CRL is dated one second on. Real authorities and responders are separated by real time instead.
+    Revocation = new RevocationData { Crls = [Pki.Revoke(ca, [], policy: policy, time: new FutureClock(TimeSpan.FromSeconds(1)))] },
     ReferenceTime = DateTimeOffset.UtcNow.AddMinutes(2),
     Policy = policy,
 };
@@ -98,9 +101,11 @@ static byte[] OnePagePdf(string text)
 
 sealed class LocalTsa(TimeStampAuthority authority) : ITransport
 {
+    private int _calls;
+
     public ValueTask<TransportResponse> SendAsync(TransportRequest request, CancellationToken cancellationToken)
     {
-        byte[] reply = authority.Handle(request.Body, DateTimeOffset.UtcNow).Encoded.ToArray();
+        byte[] reply = authority.Handle(request.Body, DateTimeOffset.UtcNow.AddSeconds(2 * _calls++)).Encoded.ToArray();
         return ValueTask.FromResult(new TransportResponse(200, [new("Content-Type", "application/timestamp-reply")], new MemoryStream(reply)));
     }
 }
