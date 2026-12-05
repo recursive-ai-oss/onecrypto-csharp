@@ -9,11 +9,18 @@ namespace RecursiveAI.OneCrypto.Files;
 /// <summary>HKDF-SHA-256 helpers used by every age recipient type (C2SP age: the hash used with HKDF is always SHA-256).</summary>
 internal static class AgeKdf
 {
+    /// <summary>
+    /// HKDF-SHA-256 (RFC 5869) of at most 32 output bytes, built on HMAC so that an empty input keying material works on every platform
+    /// (the platform's HKDF rejects it on some).
+    /// </summary>
     public static byte[] Derive(ReadOnlySpan<byte> ikm, ReadOnlySpan<byte> salt, ReadOnlySpan<byte> info, int length = 32)
     {
-        byte[] okm = new byte[length];
-        HKDF.DeriveKey(HashAlgorithmName.SHA256, ikm, okm, salt, info);
-        return okm;
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(length, 32);
+        ReadOnlySpan<byte> key = salt.IsEmpty ? new byte[32] : salt;
+        byte[] prk = HMACSHA256.HashData(key, ikm);
+        byte[] t = HMACSHA256.HashData(prk, (ReadOnlySpan<byte>)[.. info, (byte)1]);
+        CryptographicOperations.ZeroMemory(prk);
+        return length == 32 ? t : t.AsSpan(0, length).ToArray();
     }
 
     private static readonly byte[] ZeroNonce = new byte[12];

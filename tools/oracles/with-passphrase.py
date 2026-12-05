@@ -4,7 +4,7 @@ import pty,os,sys
 def run(argv, pw):
     pid, fd = pty.fork()
     if pid == 0:
-        os.execv(argv[0], argv)
+        os.execvp(argv[0], argv)
     out=b''
     while True:
         try:
