@@ -1,0 +1,162 @@
+{
+  "Description": "Azure Key Vault: open an RSA and an EC key, sign, decrypt, and open a missing key. Recorded from a real vault; credentials and account identifiers scrubbed.",
+  "Inputs": {
+    "plain": "PhWJaQ/vnQuLGyOl4qRdiwKt1X2wKvJxQQlVFwoB8K0=",
+    "oaep256": "rCBMkpdJtqmoEE43yg3DJpwucFI3n00o/mPlL+cfYYAUvdxwTBH9ZBwVh5z4ixQpSQ1MRG3VyCoKNzjHrU/gxNR5WFzsgo9k/p7GwgmWoraCmU5PUr+U/YD0fiEnD/p1ld7kyr+Cwr/9b3M0EpQcO55fptQ1pjZbmBKPUz+sWX1NYynmZ8ZXW9rqPFGN3tT2IACTtHvjEJsgMfMYpw4x9k+hYeGg3tHKrPQZrOTisToVJsg/w91yGNNz/5aVdGEI0EL07v0l5TxnjVMz95cT43mWF9xxqWrh5tMR7Sry/xCUp4MU67TgAyThs0w32JYQls4qfFacjVutTDh0pPKgfA==",
+    "oaep1": "GsEG//c0TBhkpJx+QyXtuV60/6hGRXUjHUVBsNQD/DgOhVWUXaZr0L/g9BinkoArWC5qPyVCPIZwJxNo14CYNkbT3cqq5ddY8fosx2JUj8aDA/G4c3DYXh1vr9FZ4nVb359pKb3AnLIPSY05SB+54WDMnumorSe2Qo1o97KPQPBQ1V60+HVw0IpPvNU0viv6km6iCVd+kGnKjk1+C+HuA6wH0kpPPoqaK7LUo50rcUm8f25hODAehj2ZSdzbaljYN+pL3Sjg+9OjASL6DO7tBELd0934iLDfOzZVRgRqCoM6lG7c+CgiQbTefwMucvzDFECqehunp661MrqSEL/jKQ==",
+    "pkcs1": "X5ntEfPWnEg0M2tbAg+cyadl0UA2Rw1BiWuvHLmrrmrBmqyFLtCrXXoT/9AIaZqtTU39uno05VEa+1xL50rRefRkTJN4oamsYQtFQUFzSoFCLenRz+3i2jKM3XHVFi/f9actgs5eueAxZtUtkhtz+KDPDFphPQFlddmVSXAeDa99Adg0XuXCUgbYfnkrZiDXsXCoJDRdwXejmMET8NXitRpROt6yfWVHlLm3fyyqj8WcI3g7w7P2WLOWicukpFIsxzmVtsDaAjRZGDafolKQBM9wVFj8++oDfSkrrEf1kqsXs9/ZEYzu3VnBWXETOgfX4gTJ3u84MUTPzgN66x7kKQ=="
+  },
+  "Exchanges": [
+    {
+      "Method": "GET",
+      "Path": "/keys/sample-rsa-key/?api-version=2025-07-01",
+      "Request": null,
+      "Status": 401,
+      "Headers": {
+        "WWW-Authenticate": "Bearer authorization=\"https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000\", resource=\"https://vault.azure.net\"",
+        "Content-Type": "application/json; charset=utf-8"
+      },
+      "Body": "{\"error\":{\"code\":\"Unauthorized\",\"message\":\"AKV10000: Request is missing a Bearer, PoP, or MTLS_POP token.\"}}"
+    },
+    {
+      "Method": "GET",
+      "Path": "/keys/sample-rsa-key/?api-version=2025-07-01",
+      "Request": null,
+      "Status": 200,
+      "Headers": {
+        "Content-Type": "application/json; charset=utf-8"
+      },
+      "Body": "{\"key\":{\"kid\":\"https://example-vault.vault.azure.net/keys/sample-rsa-key/8c6546f9ce4d45589784fd3a006e0694\",\"kty\":\"RSA\",\"key_ops\":[\"encrypt\",\"decrypt\",\"sign\",\"verify\",\"wrapKey\",\"unwrapKey\"],\"n\":\"ttU5HSH_fG7xiTaDdv5cB1nkUXkSmfPFusjOQ7eQtGkHOfMOlOyzzv4EKKFEL0NE0j6INfE9nA6_PgduPfk6AxDlIrTioHDSqR1KMO4MdKR4D4r76YP9yiHbGD5XCLRi9CY1ySVYK1wxhIui2y01D2AdbbQfadzk3yLLfz3A28H1mXs7A7bRozLJ-bTR7whZpTE9mcrf19NPdQksS9SJx-GWba2F5YSopvGT4Jz_hK_qP8MO0yJ2Y6g5CzA7tsq-BV2Ujl-4YCto-sGh3scq9C-gzgl8q5ZC5GhIelywiF3NwR28FwYorVy4_La5i6EzoGPpw08QoYz_sVPj9LvkTQ\",\"e\":\"AQAB\"},\"attributes\":{\"enabled\":true,\"key_size\":2048,\"created\":1796156923,\"updated\":1796156923,\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90,\"exportable\":false,\"hsmPlatform\":\"0\"}}"
+    },
+    {
+      "Method": "GET",
+      "Path": "/keys/sample-ec-key/?api-version=2025-07-01",
+      "Request": null,
+      "Status": 200,
+      "Headers": {
+        "Content-Type": "application/json; charset=utf-8"
+      },
+      "Body": "{\"key\":{\"kid\":\"https://example-vault.vault.azure.net/keys/sample-ec-key/e226d7e1cda743f4abb348419ca76950\",\"kty\":\"EC\",\"key_ops\":[\"sign\",\"verify\"],\"crv\":\"P-256\",\"x\":\"h7zrKPOUU8i1Yv77FfbQygUmEVH2OLfLnBguc4QDd1E\",\"y\":\"U1xRyRX2HK5E2AOqhfwAF7VALuyC2IEtImOZL0DTel4\"},\"attributes\":{\"enabled\":true,\"created\":1796156924,\"updated\":1796156924,\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90,\"exportable\":false,\"hsmPlatform\":\"0\"}}"
+    },
+    {
+      "Method": "GET",
+      "Path": "/keys/sample-rsa-key/8c6546f9ce4d45589784fd3a006e0694?api-version=2025-07-01",
+      "Request": null,
+      "Status": 200,
+      "Headers": {
+        "Content-Type": "application/json; charset=utf-8"
+      },
+      "Body": "{\"key\":{\"kid\":\"https://example-vault.vault.azure.net/keys/sample-rsa-key/8c6546f9ce4d45589784fd3a006e0694\",\"kty\":\"RSA\",\"key_ops\":[\"encrypt\",\"decrypt\",\"sign\",\"verify\",\"wrapKey\",\"unwrapKey\"],\"n\":\"ttU5HSH_fG7xiTaDdv5cB1nkUXkSmfPFusjOQ7eQtGkHOfMOlOyzzv4EKKFEL0NE0j6INfE9nA6_PgduPfk6AxDlIrTioHDSqR1KMO4MdKR4D4r76YP9yiHbGD5XCLRi9CY1ySVYK1wxhIui2y01D2AdbbQfadzk3yLLfz3A28H1mXs7A7bRozLJ-bTR7whZpTE9mcrf19NPdQksS9SJx-GWba2F5YSopvGT4Jz_hK_qP8MO0yJ2Y6g5CzA7tsq-BV2Ujl-4YCto-sGh3scq9C-gzgl8q5ZC5GhIelywiF3NwR28FwYorVy4_La5i6EzoGPpw08QoYz_sVPj9LvkTQ\",\"e\":\"AQAB\"},\"attributes\":{\"enabled\":true,\"key_size\":2048,\"created\":1796156923,\"updated\":1796156923,\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90,\"exportable\":false,\"hsmPlatform\":\"0\"}}"
+    },
+    {
+      "Method": "POST",
+      "Path": "/keys/sample-rsa-key/8c6546f9ce4d45589784fd3a006e0694/sign?api-version=2025-07-01",
+      "Request": "{\"alg\":\"RS256\",\"value\":\"QHgBA95zPliqQkQsFYr7mQ3vU7BQahl-5RGPjynSQsc\"}",
+      "Status": 200,
+      "Headers": {
+        "Content-Type": "application/json; charset=utf-8"
+      },
+      "Body": "{\"kid\":\"https://example-vault.vault.azure.net/keys/sample-rsa-key/8c6546f9ce4d45589784fd3a006e0694\",\"value\":\"XiIDQQe2E68BuvOgPXfTOebg7duYwC1gzXi2thSW_gbmq7spNvU0o0B5_-RVl-HfF0TAzlE4BX4sPz61fLg6x2R_HrriGwKkQq9aeVe0xuX8pcsslJnGtqEp_MqW9HNtqtRxRtsXRxarZtxBszszycn685KdXI0mSEVRYz8LDiFr2V4EAZpaYWaoQJ087XtRxqaO4DwV-6AjLnDL6mLjVc4HYr1RVFvVBEAyfmYn1qbd1MnOC8Ad1vwodhE9ferXjKC5jWBe-0vTq1PKUqbrw0vfbP1QnsIge--TDfeOsylJSTPTrsKnbitHe2P3CCTeJR1geFl1wZw4pgrIcrWzjA\"}"
+    },
+    {
+      "Method": "POST",
+      "Path": "/keys/sample-rsa-key/8c6546f9ce4d45589784fd3a006e0694/sign?api-version=2025-07-01",
+      "Request": "{\"alg\":\"PS256\",\"value\":\"QHgBA95zPliqQkQsFYr7mQ3vU7BQahl-5RGPjynSQsc\"}",
+      "Status": 200,
+      "Headers": {
+        "Content-Type": "application/json; charset=utf-8"
+      },
+      "Body": "{\"kid\":\"https://example-vault.vault.azure.net/keys/sample-rsa-key/8c6546f9ce4d45589784fd3a006e0694\",\"value\":\"l9iRVS33eUSlFmgCGXA5aSq1m-7gCjVcvkpd_wpGznZsFKF3pvYBHdK6UbQxVspnzvsNBnxTN-AhgSSo7txLonFmPhOQL_a23uuDza8WPdR3jK6ffk5eYVUxZ_UBVBMoBx7GDs6OXQSWyMDNhx83CADApgQ7nlihedTc_h3fOtzLg2HUNO0GW0BxAqXAtFfx_AvokvOUmJYSZZH2vi_rdxYj9_v2G_Tg1AzCwve_VZ--yQ4T_GmqGU-GIwWWlmj0l-Lq3ADKCYsCgkA_uhiwaQMu7L8dHbIU8-OdgVoxuphuOxC-_75BAj_EF4eCrcv9EfggofYZ4HoNMcxkKAAlAA\"}"
+    },
+    {
+      "Method": "POST",
+      "Path": "/keys/sample-rsa-key/8c6546f9ce4d45589784fd3a006e0694/sign?api-version=2025-07-01",
+      "Request": "{\"alg\":\"PS512\",\"value\":\"S2nOVigZj10e5B9Piws2g8hz4Ai-22DngXWLcCB43GeIlZFj2lcuIj0jC2Zqdv7SdtCxbAje4aqmsIt3kfTEkg\"}",
+      "Status": 200,
+      "Headers": {
+        "Content-Type": "application/json; charset=utf-8"
+      },
+      "Body": "{\"kid\":\"https://example-vault.vault.azure.net/keys/sample-rsa-key/8c6546f9ce4d45589784fd3a006e0694\",\"value\":\"e5RRUEgnX_CCJCb8HkokYRZ9GMJRtyGeaJtgnecLgiHyl54G-sjjff5sUB4oKZhZ6J695wnuvQBMe2IIYcslviK1-n4ndRv6HIb1x-FQ3mg18elWIzqLextM1u_P0UPO7KT8qMKunvZDO2sqrL21szp1JNp249c48h4rfifzpcnNR2kkfFSRDac96LQ-QOBvLnA8dUv8eqeT9ae2TgUr_BSQ_V3emlzMloIm-oKOJYLoGdWvc1pyYEtAGnSMyEDQiVY0vQKDJVe93UTYpFCXAkB6Jyu4jRhPlLU2lJpa36MfuvB0MB-_EPTnxnwmLJ2wraCukHSfOI_ED7kskPyxAQ\"}"
+    },
+    {
+      "Method": "GET",
+      "Path": "/keys/sample-ec-key/e226d7e1cda743f4abb348419ca76950?api-version=2025-07-01",
+      "Request": null,
+      "Status": 200,
+      "Headers": {
+        "Content-Type": "application/json; charset=utf-8"
+      },
+      "Body": "{\"key\":{\"kid\":\"https://example-vault.vault.azure.net/keys/sample-ec-key/e226d7e1cda743f4abb348419ca76950\",\"kty\":\"EC\",\"key_ops\":[\"sign\",\"verify\"],\"crv\":\"P-256\",\"x\":\"h7zrKPOUU8i1Yv77FfbQygUmEVH2OLfLnBguc4QDd1E\",\"y\":\"U1xRyRX2HK5E2AOqhfwAF7VALuyC2IEtImOZL0DTel4\"},\"attributes\":{\"enabled\":true,\"created\":1796156924,\"updated\":1796156924,\"recoveryLevel\":\"Recoverable+Purgeable\",\"recoverableDays\":90,\"exportable\":false,\"hsmPlatform\":\"0\"}}"
+    },
+    {
+      "Method": "POST",
+      "Path": "/keys/sample-ec-key/e226d7e1cda743f4abb348419ca76950/sign?api-version=2025-07-01",
+      "Request": "{\"alg\":\"ES256\",\"value\":\"QHgBA95zPliqQkQsFYr7mQ3vU7BQahl-5RGPjynSQsc\"}",
+      "Status": 200,
+      "Headers": {
+        "Content-Type": "application/json; charset=utf-8"
+      },
+      "Body": "{\"kid\":\"https://example-vault.vault.azure.net/keys/sample-ec-key/e226d7e1cda743f4abb348419ca76950\",\"value\":\"kQrArfGNoO-Q9LAPPkUlIk6KQjAdbCSTFMxnsb4vwN989xtt98BuE-jtsKF4muzWdiWoyhWM-nb5TAMFGrg80A\"}"
+    },
+    {
+      "Method": "POST",
+      "Path": "/keys/sample-ec-key/e226d7e1cda743f4abb348419ca76950/sign?api-version=2025-07-01",
+      "Request": "{\"alg\":\"ES256\",\"value\":\"7_fxctT-nEusFlLNsM3IAur6sGtCVxQWCZxD_phYoqo\"}",
+      "Status": 200,
+      "Headers": {
+        "Content-Type": "application/json; charset=utf-8"
+      },
+      "Body": "{\"kid\":\"https://example-vault.vault.azure.net/keys/sample-ec-key/e226d7e1cda743f4abb348419ca76950\",\"value\":\"nFrJ7zJ-gUzhjR85RWKwwIzi0oZNk93pjxE1YZO5kOKThG6bL7IpOK81p5baCGn7b2PLOLOUXMTPOgvwkpU7BA\"}"
+    },
+    {
+      "Method": "POST",
+      "Path": "/keys/sample-ec-key/e226d7e1cda743f4abb348419ca76950/sign?api-version=2025-07-01",
+      "Request": "{\"alg\":\"ES256\",\"value\":\"S2nOVigZj10e5B9Piws2g8hz4Ai-22DngXWLcCB43Gc\"}",
+      "Status": 200,
+      "Headers": {
+        "Content-Type": "application/json; charset=utf-8"
+      },
+      "Body": "{\"kid\":\"https://example-vault.vault.azure.net/keys/sample-ec-key/e226d7e1cda743f4abb348419ca76950\",\"value\":\"LsjZEDnxgu4BV_jlyTvdNPhbriGFH1Ay3g6_Gsb040Oxd3QA_VKZ6DH1ij3avUvvcq-sM22j-e_3JcrTuOZKKA\"}"
+    },
+    {
+      "Method": "POST",
+      "Path": "/keys/sample-rsa-key/8c6546f9ce4d45589784fd3a006e0694/decrypt?api-version=2025-07-01",
+      "Request": "{\"alg\":\"RSA-OAEP-256\",\"value\":\"rCBMkpdJtqmoEE43yg3DJpwucFI3n00o_mPlL-cfYYAUvdxwTBH9ZBwVh5z4ixQpSQ1MRG3VyCoKNzjHrU_gxNR5WFzsgo9k_p7GwgmWoraCmU5PUr-U_YD0fiEnD_p1ld7kyr-Cwr_9b3M0EpQcO55fptQ1pjZbmBKPUz-sWX1NYynmZ8ZXW9rqPFGN3tT2IACTtHvjEJsgMfMYpw4x9k-hYeGg3tHKrPQZrOTisToVJsg_w91yGNNz_5aVdGEI0EL07v0l5TxnjVMz95cT43mWF9xxqWrh5tMR7Sry_xCUp4MU67TgAyThs0w32JYQls4qfFacjVutTDh0pPKgfA\"}",
+      "Status": 200,
+      "Headers": {
+        "Content-Type": "application/json; charset=utf-8"
+      },
+      "Body": "{\"kid\":\"https://example-vault.vault.azure.net/keys/sample-rsa-key/8c6546f9ce4d45589784fd3a006e0694\",\"value\":\"PhWJaQ_vnQuLGyOl4qRdiwKt1X2wKvJxQQlVFwoB8K0\"}"
+    },
+    {
+      "Method": "POST",
+      "Path": "/keys/sample-rsa-key/8c6546f9ce4d45589784fd3a006e0694/decrypt?api-version=2025-07-01",
+      "Request": "{\"alg\":\"RSA-OAEP\",\"value\":\"GsEG__c0TBhkpJx-QyXtuV60_6hGRXUjHUVBsNQD_DgOhVWUXaZr0L_g9BinkoArWC5qPyVCPIZwJxNo14CYNkbT3cqq5ddY8fosx2JUj8aDA_G4c3DYXh1vr9FZ4nVb359pKb3AnLIPSY05SB-54WDMnumorSe2Qo1o97KPQPBQ1V60-HVw0IpPvNU0viv6km6iCVd-kGnKjk1-C-HuA6wH0kpPPoqaK7LUo50rcUm8f25hODAehj2ZSdzbaljYN-pL3Sjg-9OjASL6DO7tBELd0934iLDfOzZVRgRqCoM6lG7c-CgiQbTefwMucvzDFECqehunp661MrqSEL_jKQ\"}",
+      "Status": 200,
+      "Headers": {
+        "Content-Type": "application/json; charset=utf-8"
+      },
+      "Body": "{\"kid\":\"https://example-vault.vault.azure.net/keys/sample-rsa-key/8c6546f9ce4d45589784fd3a006e0694\",\"value\":\"PhWJaQ_vnQuLGyOl4qRdiwKt1X2wKvJxQQlVFwoB8K0\"}"
+    },
+    {
+      "Method": "POST",
+      "Path": "/keys/sample-rsa-key/8c6546f9ce4d45589784fd3a006e0694/decrypt?api-version=2025-07-01",
+      "Request": "{\"alg\":\"RSA1_5\",\"value\":\"X5ntEfPWnEg0M2tbAg-cyadl0UA2Rw1BiWuvHLmrrmrBmqyFLtCrXXoT_9AIaZqtTU39uno05VEa-1xL50rRefRkTJN4oamsYQtFQUFzSoFCLenRz-3i2jKM3XHVFi_f9actgs5eueAxZtUtkhtz-KDPDFphPQFlddmVSXAeDa99Adg0XuXCUgbYfnkrZiDXsXCoJDRdwXejmMET8NXitRpROt6yfWVHlLm3fyyqj8WcI3g7w7P2WLOWicukpFIsxzmVtsDaAjRZGDafolKQBM9wVFj8--oDfSkrrEf1kqsXs9_ZEYzu3VnBWXETOgfX4gTJ3u84MUTPzgN66x7kKQ\"}",
+      "Status": 200,
+      "Headers": {
+        "Content-Type": "application/json; charset=utf-8"
+      },
+      "Body": "{\"kid\":\"https://example-vault.vault.azure.net/keys/sample-rsa-key/8c6546f9ce4d45589784fd3a006e0694\",\"value\":\"PhWJaQ_vnQuLGyOl4qRdiwKt1X2wKvJxQQlVFwoB8K0\"}"
+    },
+    {
+      "Method": "GET",
+      "Path": "/keys/no-such-key/?api-version=2025-07-01",
+      "Request": null,
+      "Status": 404,
+      "Headers": {
+        "Content-Type": "application/json; charset=utf-8"
+      },
+      "Body": "{\"error\":{\"code\":\"KeyNotFound\",\"message\":\"A key with (name/id) no-such-key was not found in this key vault. If you recently deleted this key you may be able to recover it using the correct recovery command. For help resolving this issue, please see https://go.microsoft.com/fwlink/?linkid=2125182\"}}"
+    }
+  ]
+}
