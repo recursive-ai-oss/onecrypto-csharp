@@ -16,8 +16,9 @@ work=$ORACLES/src/gnupg-build-$VER
 mkdir -p "$work" && cd "$work"
 build() { # name version dir url-dir extra-configure...
   local name=$1 ver=$2; shift 2
+  [ -f "$work/.done-$name-$ver" ] && return 0
   fetch_pinned "$base/$name/$name-$ver.tar.bz2" "${SHA[$name-$ver]:-}" "$work/$name-$ver.tar.bz2"
-  rm -rf "$name-$ver" && tar xjf "$name-$ver.tar.bz2" && (cd "$name-$ver" && ./configure --prefix="$prefix" "$@" >/dev/null && make -j4 >/dev/null && make install >/dev/null)
+  rm -rf "$name-$ver" && tar xjf "$name-$ver.tar.bz2" && (cd "$name-$ver" && ./configure --prefix="$prefix" "$@" >/dev/null && make -j8 >/dev/null && make install >/dev/null) && touch "$work/.done-$name-$ver"
 }
 export PATH=$prefix/bin:$PATH LD_LIBRARY_PATH=$prefix/lib PKG_CONFIG_PATH=$prefix/lib/pkgconfig
 build libgpg-error $GPGERROR --disable-doc --disable-tests
@@ -30,5 +31,5 @@ rm -rf "gnupg-$VER" && tar xjf "gnupg-$VER.tar.bz2"
 (cd "gnupg-$VER" && ./configure --prefix="$prefix" --with-libgpg-error-prefix="$prefix" --with-libgcrypt-prefix="$prefix" \
   --with-libksba-prefix="$prefix" --with-libassuan-prefix="$prefix" --with-npth-prefix="$prefix" \
   --disable-doc --disable-tests --disable-ldap --disable-sqlite --disable-gnutls --disable-tpm2d --disable-ntbtls --disable-wks-tools \
-  --disable-bzip2 --without-readline >/dev/null && make -j4 >/dev/null && make install >/dev/null)
+  --without-readline >/dev/null && make -j8 >/dev/null && make install >/dev/null)
 "$prefix/bin/gpg" --version | head -3
