@@ -1,0 +1,111 @@
+#:project ../src/OneCrypto.Pdf/OneCrypto.Pdf.csproj
+#:project ../src/OneCrypto.Online/OneCrypto.Online.csproj
+
+// Task 6: sign a PDF at PAdES B-LTA (signature, time-stamp, validation data, document time-stamp) and validate it.
+// Usage: dotnet run samples/06-pdf-lta.cs -- [--pq | --cnsa2]
+// The default keys are classical, because no PDF reader reads post-quantum signatures yet. --pq (hybrid) and --cnsa2 (ML-DSA-87) sign the same way; OnePDF's own
+// check does not know those algorithms in the version this library builds on, so it is the one rule that reports failed there, and the exit code allows for it.
+// It makes a one-page PDF, a dev CA, a signer and a local time-stamp authority, so it needs no network. With a real signer and authority, pass them to SignLta the same way.
+using System.Linq;
+using System.Text;
+using OnePdf;
+using RecursiveAI.OneCrypto;
+using RecursiveAI.OneCrypto.Online;
+using RecursiveAI.OneCrypto.Pdf;
+using RecursiveAI.OneCrypto.Policy;
+using RecursiveAI.OneCrypto.Tsp;
+using RecursiveAI.OneCrypto.X509;
+using RecursiveAI.OneCrypto.Validation;
+
+CryptoPolicy policy = args.Contains("--cnsa2") ? CryptoPolicy.Cnsa2 : args.Contains("--pq") ? CryptoPolicy.Standard : CryptoPolicy.Permissive;
+
+// Demo scaffolding: a PDF, a CA, a signer, a time-stamp authority and a CRL that says nothing is revoked.
+using PkiIdentity ca = Pki.CreateCa("Sample CA", policy);
+using PkiIdentity signer = Pki.IssueSigner(ca, "signer@example.org", policy);
+using PkiIdentity tsaIdentity = Pki.IssueTimeStamping(ca, "Sample Time-Stamp Authority", policy);
+var authority = new TimeStampAuthority(new TimeStampAuthorityOptions
+{
+    Certificate = tsaIdentity.Certificate,
+    Signer = X509Signer.FromKey(tsaIdentity.SigningKey!),
+    DefaultPolicy = "1.2.3.4.5",
+    ChainCertificates = [ca.Certificate],
+    Policy = policy,
+}, new CounterTimeStampSerialSource(1));
+var tsa = new TsaClient(new Fetcher(new LocalTsa(authority), new FetchOptions { Cache = null }), new Uri("https://tsa.example.test/"));
+var validation = new PadesValidationData
+{
+    TrustAnchors = [TrustAnchor.FromCertificate(ca.Certificate)],
+    Revocation = new RevocationData { Crls = [Pki.Revoke(ca, [], policy: policy)] },
+    ReferenceTime = DateTimeOffset.UtcNow.AddMinutes(2),
+    Policy = policy,
+};
+byte[] pdf = OnePagePdf("Agreement, signed.");
+
+// The two lines.
+using var output = new MemoryStream();
+using (PdfDocument doc = PdfDocument.Open(pdf, new PdfOpenOptions { AllowEditing = true }))
+{
+    doc.SignLta(output, signer, tsa.GetTimestampAsync, validation, policy);
+}
+
+using PdfDocument signed = PdfDocument.Open(output.ToArray());
+PadesReport report = signed.Validate([ca.Certificate], policy, new FutureClock(TimeSpan.FromMinutes(2)));
+
+foreach (PadesSignatureReport s in report.Signatures)
+{
+    Console.WriteLine(s);
+}
+
+string[] failedRules = [.. report.Signatures.SelectMany(s => s.Checks).Where(c => c.Status is CmsCheckStatus.Failed or CmsCheckStatus.Unsupported).Select(c => c.Rule)];
+Console.WriteLine($"{report.Summary} Qualified status is not decided here: it needs the EU Trusted Lists (the AdES package).");
+if (failedRules.Length > 0)
+{
+    Console.WriteLine($"rules that failed: {string.Join(", ", failedRules.Distinct())}");
+}
+
+bool classical = policy == CryptoPolicy.Permissive;
+return classical ? (report.AllValid && report.Signatures.Any(s => s.Level == PadesLevel.LongTermArchive) ? 0 : 1) : (failedRules.All(r => r == "onepdf") ? 0 : 1);
+
+static byte[] OnePagePdf(string text)
+{
+    string stream = $"BT /F1 18 Tf 40 700 Td ({text}) Tj ET";
+    string[] objects =
+    [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+        $"<< /Length {stream.Length} >>\nstream\n{stream}\nendstream",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ];
+    var sb = new StringBuilder("%PDF-1.7\n");
+    var offsets = new List<int>();
+    for (int i = 0; i < objects.Length; i++)
+    {
+        offsets.Add(sb.Length);
+        sb.Append(i + 1).Append(" 0 obj\n").Append(objects[i]).Append("\nendobj\n");
+    }
+
+    int xref = sb.Length;
+    sb.Append("xref\n0 ").Append(objects.Length + 1).Append("\n0000000000 65535 f \n");
+    foreach (int o in offsets)
+    {
+        sb.Append(o.ToString("D10", System.Globalization.CultureInfo.InvariantCulture)).Append(" 00000 n \n");
+    }
+
+    sb.Append("trailer\n<< /Size ").Append(objects.Length + 1).Append(" /Root 1 0 R >>\nstartxref\n").Append(xref).Append("\n%%EOF\n");
+    return Encoding.Latin1.GetBytes(sb.ToString());
+}
+
+sealed class LocalTsa(TimeStampAuthority authority) : ITransport
+{
+    public ValueTask<TransportResponse> SendAsync(TransportRequest request, CancellationToken cancellationToken)
+    {
+        byte[] reply = authority.Handle(request.Body, DateTimeOffset.UtcNow).Encoded.ToArray();
+        return ValueTask.FromResult(new TransportResponse(200, [new("Content-Type", "application/timestamp-reply")], new MemoryStream(reply)));
+    }
+}
+
+sealed class FutureClock(TimeSpan ahead) : TimeProvider
+{
+    public override DateTimeOffset GetUtcNow() => base.GetUtcNow() + ahead;
+}

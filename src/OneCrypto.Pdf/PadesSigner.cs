@@ -29,6 +29,25 @@ public static class PadesSigner
     /// <summary>Room reserved for the signature when the caller does not say (12 KiB): enough to add a time-stamp to a B-B signature later.</summary>
     internal const int DefaultReserve = 12 << 10;
 
+    /// <summary>
+    /// The room for the signature when the caller names none. The classical default fits an RSA or ECDSA signature with its chain and time-stamp tokens; post-quantum
+    /// signatures and certificates are several kilobytes each (ML-DSA-87 signs in 4.6 KB, SLH-DSA in 8 to 50 KB), and a time-stamped signature carries the authority's
+    /// signature and certificates too. A policy that asks for post-quantum algorithms gets the larger room whenever a time-stamp will be embedded.
+    /// </summary>
+    internal static int ReserveFor(Certificate certificate, PadesSignOptions options)
+    {
+        int forKey = certificate.PublicKey.KeyAlgorithm switch
+        {
+            KeyAlgorithm.SlhDsa or KeyAlgorithm.HssLms or KeyAlgorithm.Xmss or KeyAlgorithm.XmssMt => 192 << 10,
+            KeyAlgorithm.MlDsa or KeyAlgorithm.CompositeMlDsa => 48 << 10,
+            _ => DefaultReserve,
+        };
+        return Math.Max(forKey, ReserveForTimestamp(options.Policy, options.Level >= PadesLevel.Timestamped));
+    }
+
+    /// <summary>The room for a time-stamp token: the classical default, or the larger room when the policy may meet a post-quantum authority.</summary>
+    internal static int ReserveForTimestamp(CryptoPolicy? policy, bool stamped) => stamped && (policy ?? CryptoPolicy.Standard).PostQuantum != PostQuantumMode.Off ? 48 << 10 : DefaultReserve;
+
     /// <summary>Signs <paramref name="document"/> and writes the result (the original bytes, then the updates) to <paramref name="output"/>.</summary>
     /// <param name="document">The document, opened with <see cref="PdfOpenOptions.AllowEditing"/>.</param>
     /// <param name="output">A writable stream; nothing is written unless every step succeeds.</param>
@@ -156,7 +175,7 @@ public static class PadesSigner
         // OnePDF writes the field, the byte range and an empty /Contents hole; core builds the SignerInfo over the bytes outside the hole
         // (EN 319 142-1 §6.3: CAdES signed attributes with ESS signing-certificate-v2, no signing time) and the key signs it.
         using var ms = new MemoryStream();
-        PdfSignaturePlaceholder hole = document.AddSignaturePlaceholder(ms, PlaceholderOptions(options), options.Pdf?.ContentsReserve ?? DefaultReserve, ct);
+        PdfSignaturePlaceholder hole = document.AddSignaturePlaceholder(ms, PlaceholderOptions(options), options.Pdf?.ContentsReserve ?? ReserveFor(certificate, options), ct);
         ct.ThrowIfCancellationRequested();
         byte[] digest = HashOutsideHole(ms, hole.HoleStart, hole.HoleEnd, digestOid);
         SignedData cms = SignedData.CreateDetachedFromDigest(digest, digestOid, [spec], cmsOptions);
@@ -430,7 +449,7 @@ public static class PadesAugmenter
         return await Task.Run(() =>
         {
             using var ms = new MemoryStream();
-            doc.AddDocumentTimestamp(ms, callback, new PdfTimestampOptions { Hash = options.TimestampHash }, ct);
+            doc.AddDocumentTimestamp(ms, callback, new PdfTimestampOptions { Hash = options.TimestampHash, ContentsReserve = PadesSigner.ReserveForTimestamp(options.ValidationData?.Policy, true) }, ct);
             return ms.ToArray();
         }, ct).ConfigureAwait(false);
     }

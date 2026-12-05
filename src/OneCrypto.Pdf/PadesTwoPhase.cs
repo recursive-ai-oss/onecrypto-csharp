@@ -158,7 +158,7 @@ public static class PadesTwoPhase
         CmsSignerSpec spec = PadesSigner.BuildSpec(null, certificate, options);
         string digestOid = SignedData.DigestAlgorithmFor(spec, options.Policy);
         using var ms = new MemoryStream();
-        PdfSignaturePlaceholder hole = document.AddSignaturePlaceholder(ms, PadesSigner.PlaceholderOptions(options), options.Pdf?.ContentsReserve ?? PadesSigner.DefaultReserve, cancellationToken);
+        PdfSignaturePlaceholder hole = document.AddSignaturePlaceholder(ms, PadesSigner.PlaceholderOptions(options), options.Pdf?.ContentsReserve ?? PadesSigner.ReserveFor(certificate, options), cancellationToken);
         byte[] digest = PadesSigner.HashOutsideHole(ms, hole.HoleStart, hole.HoleEnd, digestOid);
         PreparedSignedData state = SignedData.PrepareDetachedFromDigest(digest, digestOid, [spec], at, new SignedDataOptions { Certificates = [.. chain ?? []], Policy = options.Policy });
         ms.Position = 0;

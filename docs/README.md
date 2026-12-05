@@ -2,6 +2,8 @@
 
 Normative, language-neutral notes on behaviour: verification semantics, policy presets, resource limits and the methods behind the tests and benchmarks.
 
+- [happy-path.md](happy-path.md): the one-call entry points (`Cms`, `Pki`, `Tsa`, `Pgp`, `Crypto.Load`, the PDF extensions): what each does, the two rules they follow, and what they leave to the layers.
+- [migrate/](migrate/): task-by-task maps from BouncyCastle, PgpCore and `System.Security.Cryptography.Pkcs`.
 - [conformance.md](conformance.md): what is tested, against what, documented deviations, speed against the bar, constant-time evidence.
 - [browser.md](browser.md): what runs in the browser engine, how the suite is run and compared, what the browser cannot do.
 - [cms.md](cms.md): CMS content types, verification rules, limits, failing closed, streaming and the openssl matrix.

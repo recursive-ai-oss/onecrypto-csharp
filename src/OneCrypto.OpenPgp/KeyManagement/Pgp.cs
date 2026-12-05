@@ -1,5 +1,6 @@
 using System.Text;
 using RecursiveAI.OneCrypto.OpenPgp;
+using RecursiveAI.OneCrypto.Policy;
 
 namespace RecursiveAI.OneCrypto;
 
@@ -38,6 +39,21 @@ public static partial class Pgp
             Profile = profile,
             Password = password is null ? null : Encoding.UTF8.GetBytes(password),
         });
+
+    /// <summary>
+    /// Generates a key for one User ID with the profile the policy names (<see cref="PgpKeyGenerator.ProfileFor(CryptoPolicy)"/>): the classical
+    /// default under <c>Standard</c>, and under <c>Cnsa2</c> the post-quantum high profile (ML-DSA-87 with Ed448, ML-KEM-1024 with X448).
+    /// </summary>
+    /// <param name="userId">The User ID, for example <c>Alice &lt;alice@example.org&gt;</c>.</param>
+    /// <param name="policy">The policy that names the profile.</param>
+    /// <param name="password">The password, or null to leave the key unprotected.</param>
+    /// <param name="time">The clock for the creation time. <see cref="TimeProvider.System"/> when null.</param>
+    /// <returns>The certificate with its secret key material.</returns>
+    public static PgpCertificate GenerateKey(string userId, CryptoPolicy policy, string? password = null, TimeProvider? time = null)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        return GenerateKey(userId, PgpKeyGenerator.ProfileFor(policy), password, time);
+    }
 
     /// <summary>Changes the password of every secret key in <paramref name="key"/>; a null <paramref name="newPassword"/> removes the protection.</summary>
     /// <exception cref="PgpException">The old password does not open the key (<see cref="PgpFailure.KeyIsProtected"/>).</exception>

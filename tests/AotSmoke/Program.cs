@@ -540,5 +540,11 @@ if (!OneCrypto.Smoke.ScanSmoke.Run())
     return 1;
 }
 
+if (!await OneCrypto.Smoke.HappyPathSmoke.Run())
+{
+    Console.Error.WriteLine("the happy-path entry points failed");
+    return 1;
+}
+
 Console.WriteLine("OneCrypto AOT smoke: ok");
 return 0;
