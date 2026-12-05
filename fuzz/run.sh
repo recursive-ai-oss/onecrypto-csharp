@@ -4,7 +4,7 @@
 #   fuzz/run.sh <target> <seconds> [corpus dir] [extra libFuzzer flags...]
 #   fuzz/run.sh replay <target> <file>...      # run saved inputs once, without libFuzzer (reproduce a finding)
 #
-# Targets: cms, cmsenv, asn1, pem, x509, ocsp, verify, keys, pkcs8, pkcs12, ssh, validate, load, tsa, ocspresp, online, pades, placeholder, phc, sigstate, hashsig, pgppacket, pgpmessage, gnupghome, bzip2, pgpkey, trust, autocrypt, hkpindex, csc, agents, pkcs11attrs, scan, fixfrom (see fuzz/README.md)
+# Targets: cms, cmsenv, asn1, pem, x509, ocsp, verify, keys, pkcs8, pkcs12, ssh, validate, load, tsa, ocspresp, online, pades, xades, placeholder, phc, sigstate, hashsig, pgppacket, pgpmessage, gnupghome, bzip2, pgpkey, trust, autocrypt, hkpindex, csc, agents, pkcs11attrs, scan, fixfrom (see fuzz/README.md)
 #
 # Environment (nothing is baked into the script):
 #   ONECRYPTO_FUZZ_WORK    required: where builds, corpora and findings go. Keep it outside the checkout.
@@ -54,6 +54,7 @@ case "$target" in
   fixfrom) maxlen=16384 ;;
   hashsig) maxlen=8192 ;;
   pades) maxlen=131072 ;;
+  xades) maxlen=131072 ;;
   placeholder) maxlen=65536 ;;
   tsa|ocspresp) maxlen=4096 ;;
   online) maxlen=16384 ;;
@@ -73,7 +74,7 @@ esac
 
 proj=OneCrypto.Fuzz
 # Only the library assembly is instrumented; the harness itself needs no coverage.
-libs=(RecursiveAI.OneCrypto.dll OnePdf.dll RecursiveAI.OneCrypto.Pdf.dll RecursiveAI.OneCrypto.Online.dll RecursiveAI.OneCrypto.OpenPgp.dll RecursiveAI.OneCrypto.Keys.dll)
+libs=(RecursiveAI.OneCrypto.dll OnePdf.dll RecursiveAI.OneCrypto.Pdf.dll RecursiveAI.OneCrypto.AdES.dll RecursiveAI.OneCrypto.Online.dll RecursiveAI.OneCrypto.OpenPgp.dll RecursiveAI.OneCrypto.Keys.dll)
 
 bin="$work/bin"
 rm -rf "$bin"

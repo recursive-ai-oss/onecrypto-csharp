@@ -25,3 +25,5 @@ Normative, language-neutral notes on behaviour: verification semantics, policy p
 - [fix.md](fix.md): `onecrypto fix`: reissue, re-sign, re-encrypt and rotate, what each keeps and changes, and the limits.
 - [scan.md](scan.md): `onecrypto scan`: the inventory, its classification and fix list, the CycloneDX CBOM mapping, the TLS probe and the limits.
 - [sop.md](sop.md): the `onecrypto sop` command, the interoperability scoreboard and how to run it.
+- [xmldsig.md](xmldsig.md): the hardened XML-DSig layer: parser limits, Canonical XML 1.0/1.1 and Exclusive, references and transforms, the wrapping defence, signing.
+- [xades.md](xades.md): XAdES B-B to B-LTA: signing, augmentation, verification, and the EU DSS 6.5.1 black-box comparison.
