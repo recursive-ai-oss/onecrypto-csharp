@@ -58,6 +58,7 @@ internal static class BrowserSuite
             ("ssh", SshKeys),
             ("cms", CmsVerify),
             ("timestamp", TimestampVerify),
+            ("post-quantum", PostQuantum),
             ("validate-limbo", () => ValidateLimbo(root)),
             ("unsupported", Unsupported),
         ];
@@ -641,6 +642,97 @@ internal static class BrowserSuite
             UnknownRevocationIsFatal = crls.Count > 0,
             WebPki = new WebPkiProfile { ServerName = name, RequireServerAuth = server && webpki, EnforceBaselineRequirements = webpki, RequireCommonNameInSan = id.StartsWith("webpki::cn::", StringComparison.Ordinal) },
         };
+    }
+
+    // --- post-quantum: the library's own ML-DSA, SLH-DSA, ML-KEM, composite and hash-based algorithms run the same everywhere ----------
+
+    private static readonly DateTimeOffset PqTime = new(2027, 6, 1, 0, 0, 0, TimeSpan.Zero);
+
+    private static void PostQuantum()
+    {
+        foreach (string name in new[] { "pq-mldsa65.pem", "pq-slhdsa.pem" })
+        {
+            Guard("post-quantum", name, () =>
+            {
+                Certificate c = Certificate.FromPem(Encoding.ASCII.GetString(Fixtures[name]));
+                bool ok = c.VerifySignature(c.PublicKey).IsValid;
+                return (ok, Describe(c), "self-signature " + (ok ? "verifies" : "does not verify"));
+            });
+        }
+
+        Guard("post-quantum", "pq-mlkem768.pem", () =>
+        {
+            Certificate ca = Certificate.FromPem(Encoding.ASCII.GetString(Fixtures["pq-mldsa65.pem"]));
+            Certificate c = Certificate.FromPem(Encoding.ASCII.GetString(Fixtures["pq-mlkem768.pem"]));
+            bool ok = c.VerifySignature(ca.PublicKey).IsValid && c.PublicKey.KeyAlgorithm == KeyAlgorithm.MlKem;
+            return (ok, Describe(c), "issued by the ML-DSA authority");
+        });
+
+        foreach (string name in new[] { "pqcms-mldsa65.der", "pqcms-slhdsa.der" })
+        {
+            Guard("post-quantum", name, () =>
+            {
+                SignedData sd = SignedData.Parse(Fixtures[name]);
+                Certificate signer = sd.Certificates[0];
+                SignedDataReport report = sd.Verify(new SignedDataVerifyOptions
+                {
+                    ReferenceTime = PqTime,
+                    Chain = new ValidationOptions { TrustAnchors = [TrustAnchor.FromCertificate(signer)], ReferenceTime = PqTime },
+                });
+                bool contentOk = sd.EncapsulatedContent.Span.SequenceEqual(Fixtures["content.txt"]);
+                return (report.IsValid && contentOk, report.IsValid ? "valid" : "invalid", sd.Signers[0].SignatureAlgorithm.Oid);
+            });
+            Guard("post-quantum", name + " (tampered content)", () =>
+            {
+                byte[] bytes = (byte[])Fixtures[name].Clone();
+                bytes[bytes.AsSpan().IndexOf(Fixtures["content.txt"])] ^= 1;
+                return (!SignedData.Parse(bytes).Verify(new SignedDataVerifyOptions { ReferenceTime = PqTime }).IsValid, "rejected", "");
+            });
+        }
+
+        // OpenSSL's KEMRecipientInfo message to an ML-KEM-768 key. The KEM step runs everywhere; the content cipher needs AES, which the browser lacks.
+        Guard("post-quantum", "pqcms-kemri-mlkem768.der", () =>
+        {
+            Certificate cert = Certificate.FromPem(Encoding.ASCII.GetString(Fixtures["pq-mlkem768.pem"]));
+            using PrivateKeyInfo info = PrivateKeyInfo.FromPem(Encoding.ASCII.GetString(Fixtures["pk8-mlkem768.pem"]));
+            using MlKemDecapsulationKey kem = info.ToMlKemDecapsulationKey();
+            using CmsDecryptionKey key = CmsDecryptionKey.FromMlKemDecapsulationKey(kem, cert);
+            byte[] plain = EnvelopedData.Parse(Fixtures["pqcms-kemri-mlkem768.der"]).Decrypt(key);
+            return (plain.AsSpan().SequenceEqual(Fixtures["content.txt"]), "decrypted", "");
+        }, unsupportedInBrowser: true);
+
+        // Keys made here: certificates and signatures round trip on the library's own implementations.
+        Guard("post-quantum", "generated certificates", () =>
+        {
+            using MlDsaPrivateKey ml = MlDsaPrivateKey.Generate(MlDsaParameterSet.MlDsa44);
+            using CompositeMlDsaPrivateKey comp = CompositeMlDsaPrivateKey.Generate(CompositeMlDsaSet.MlDsa65Ed25519);
+            using SlhDsaPrivateKey slh = SlhDsaPrivateKey.Generate(SlhDsaVariant.Shake128f);
+            using HssPrivateKey hss = HssPrivateKey.Generate([new LmsParameters(LmsType.Sha256M32H5, LmotsType.Sha256N32W4)], new InMemorySignatureStateStore());
+            using XmssPrivateKey xmss = XmssPrivateKey.Generate(XmssType.Sha2H10N256, new InMemorySignatureStateStore());
+            ISigningKey[] keys =
+            [
+                PrivateKey.FromMlDsaPrivateKey(ml), PrivateKey.FromCompositeMlDsa(comp), PrivateKey.FromSlhDsa(slh), PrivateKey.FromHss(hss), PrivateKey.FromXmss(xmss),
+            ];
+            var results = new List<string>();
+            bool all = true;
+            foreach (ISigningKey k in keys)
+            {
+                Certificate c = CertificateBuilder.CreateSelfSigned(
+                    new CertificateOptions
+                    {
+                        Subject = DistinguishedName.Create((KnownOids.CommonName, "pq " + k.PublicKey.Algorithm.Name)),
+                        NotBefore = PqTime,
+                        NotAfter = PqTime.AddYears(1),
+                        Extensions = [Extension.Create(new BasicConstraints(false, null), critical: true)],
+                    },
+                    X509Signer.FromKey(k));
+                bool ok = c.VerifySignature(c.PublicKey).IsValid;
+                all &= ok;
+                results.Add(c.PublicKey.KeyAlgorithm + "=" + ok);
+            }
+
+            return (all, string.Join(",", results), "");
+        });
     }
 
     // --- where the browser has no primitive -------------------------------------------------------------------------------

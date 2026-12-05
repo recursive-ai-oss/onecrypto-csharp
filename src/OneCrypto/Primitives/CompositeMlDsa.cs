@@ -557,9 +557,11 @@ public sealed class CompositeMlDsaPrivateKey : IDisposable
         byte[] mPrime = CompositeMlDsa.MessageRepresentative(spec, message, context);
         byte[] label = System.Text.Encoding.ASCII.GetBytes(spec.Label);
         byte[] mlSig = new byte[MlDsaScheme.GetSignatureSize(spec.MlDsa)];
-        Span<byte> rnd = stackalloc byte[MlDsaScheme.RandomnessSize];
+        Span<byte> rnd = stackalloc byte[MlDsaScheme.RandomnessSize]; // fixed size, 32 bytes
         RandomNumberGenerator.Fill(rnd);
-        if (!_ml.TrySign(mPrime, label, rnd, mlSig, out int written) || written != mlSig.Length)
+        bool signed = _ml.TrySign(mPrime, label, rnd, mlSig, out int written);
+            CryptographicOperations.ZeroMemory(rnd);
+            if (!signed || written != mlSig.Length)
         {
             throw new CryptographicException("ML-DSA signing failed.");
         }

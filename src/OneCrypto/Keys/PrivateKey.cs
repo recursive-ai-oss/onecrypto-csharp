@@ -477,9 +477,11 @@ public static class PrivateKey
 
             // FIPS 204 Algorithm 2: the hedged variant draws 32 fresh random bytes for every signature.
             var sig = new byte[MlDsaScheme.GetSignatureSize(Key.Parameters)];
-            Span<byte> rnd = stackalloc byte[MlDsaScheme.RandomnessSize];
+            Span<byte> rnd = stackalloc byte[MlDsaScheme.RandomnessSize]; // fixed size, 32 bytes
             RandomNumberGenerator.Fill(rnd);
-            if (!Key.TrySign(data, spec.Context, rnd, sig, out int written) || written != sig.Length)
+            bool signed = Key.TrySign(data, spec.Context, rnd, sig, out int written);
+            CryptographicOperations.ZeroMemory(rnd);
+            if (!signed || written != sig.Length)
             {
                 throw new CryptographicException("ML-DSA signing failed.");
             }
@@ -497,9 +499,11 @@ public static class PrivateKey
 
             // FIPS 204 Algorithm 7 with an externally computed mu (the message representative): the signer never sees the message.
             var sig = new byte[MlDsaScheme.GetSignatureSize(Key.Parameters)];
-            Span<byte> rnd = stackalloc byte[MlDsaScheme.RandomnessSize];
+            Span<byte> rnd = stackalloc byte[MlDsaScheme.RandomnessSize]; // fixed size, 32 bytes
             RandomNumberGenerator.Fill(rnd);
-            if (!Key.TrySignMu(mu, rnd, sig, out int written) || written != sig.Length)
+            bool signed = Key.TrySignMu(mu, rnd, sig, out int written);
+            CryptographicOperations.ZeroMemory(rnd);
+            if (!signed || written != sig.Length)
             {
                 throw new CryptographicException("ML-DSA signing failed.");
             }

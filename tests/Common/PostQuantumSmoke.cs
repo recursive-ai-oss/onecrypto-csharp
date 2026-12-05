@@ -60,6 +60,23 @@ internal static class PostQuantumSmoke
             return false;
         }
 
+        // ML-DSA and composite ML-DSA (with Ed25519, which runs everywhere): certificates, and a two-phase signature through an external mu.
+        using MlDsaPrivateKey mldsa = MlDsaPrivateKey.Generate(MlDsaParameterSet.MlDsa65);
+        ISigningKey mlKey = PrivateKey.FromMlDsaPrivateKey(mldsa);
+        Certificate mlCert = SelfSigned("mldsa", mlKey);
+        using CompositeMlDsaPrivateKey comp = CompositeMlDsaPrivateKey.Generate(CompositeMlDsaSet.MlDsa65Ed25519);
+        Certificate compCert = SelfSigned("composite", PrivateKey.FromCompositeMlDsa(comp));
+        if (!mlCert.VerifySignature(mlCert.PublicKey).IsValid || !compCert.VerifySignature(compCert.PublicKey).IsValid)
+        {
+            return false;
+        }
+
+        PreparedSignature prepared = PreparedSignature.PrepareMu(mlKey.PublicKey, SignatureSpec.MlDsa(), "mu"u8, RecursiveAI.OneCrypto.Policy.CryptoPolicy.Permissive, when);
+        if (prepared.SignWith(mlKey).Length != MlDsaScheme.GetSignatureSize(MlDsaParameterSet.MlDsa65))
+        {
+            return false;
+        }
+
         byte[] tampered = hssCert.Encoded.ToArray();
         tampered[^3] ^= 1;
         if (Certificate.TryParse(tampered, out Certificate? bad) && bad!.VerifySignature(hssCert.PublicKey).IsValid)
