@@ -48,6 +48,6 @@ sop generate-key 'Signer <s@example.org>' > sgn.sec 2>/dev/null; sop extract-cer
 sop encrypt --sign-with=sgn.sec old.pub < msg.txt > m6.asc
 check "re-encrypt a signed and encrypted message" ours fix re-encrypt m6.asc --key old.sec --recipient new.pub --apply
 check "our verifier checks the inner signature after the fix" sh -c "dotnet '$DLL' sop decrypt --verify-with=sgn.pub --verify-out=v6.txt new.sec < m6.pq.asc | cmp - msg.txt && test -s v6.txt"
-check "sq opens it and verifies the inner signature" sh -c "'$SQ' --home $W/h_new decrypt --signer-file sgn.pub m6.pq.asc --output o6.txt 2>sq6.err && cmp o6.txt msg.txt && grep -qi 'good signature' sq6.err"
+check "sq opens it and verifies the inner signature" sh -c "'$SQ' --home $W/h_new decrypt --signer-file sgn.pub m6.pq.asc --output o6.txt 2>sq6.err && cmp o6.txt msg.txt && grep -q 'Authenticated signature' sq6.err"
 echo "$pass passed, $fail failed"
 exit $((fail > 0))
