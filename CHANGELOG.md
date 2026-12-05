@@ -44,6 +44,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - OpenPGP keys with an ML-KEM subkey: RNP 0.17.0 (bundled by Thunderbird) refuses to import such certificates, and GnuPG 2.4 and 2.5 import them but cannot decrypt to the subkey. New keys therefore stay classical by default; `pq-subkey` and `onecrypto fix` add the subkey where the recipients can use it.
 - Composite ML-DSA has no independent implementation to compare with (OpenSSL 3.5 and 3.6 lack it); it is checked against the vectors of draft-ietf-lamps-pq-composite-sigs-19 and by round trips. XMSS^MT likewise has no external oracle.
 - OnePDF 1.17 cannot verify ML-DSA PAdES signatures on its own; use `RecursiveAI.OneCrypto.Pdf` until OnePDF builds on OneCrypto.
+- LMS with SHA-256 takes about 1.5 to 1.7 times as long as BouncyCastle for key generation, signing and verification on x64 (signing is 0.35 times on arm64), for the same reason as the SLH-DSA SHA2 sets: the platform one-shot SHA-256 has a per-call cost that matters for LMS's short fixed-layout messages and cannot start from a stored state.
 - SLH-DSA with the SHA2 parameter sets takes about 1.3 to 1.45 times as long as BouncyCastle in our measurements. OneCrypto takes SHA-2 from the platform, whose one-shot hash cannot resume from a stored state, so each internal hash costs two compression calls instead of one. The SHAKE parameter sets are faster than BouncyCastle.
 
 ## [0.4.0-preview.2] - 2026-11-05
