@@ -46,7 +46,7 @@ internal sealed class CoreFixHandler : IFixHandler
             {
                 Certificate old = items.Certificates[0];
                 FixTarget target = r.Target is { Kind: not FixTargetKind.Same } t ? t : DefaultFor(old, r.Preset);
-                using AuthorityScope? scope = LoadAuthority(r);
+                using FixInputs.AuthorityScope? scope = FixInputs.LoadAuthority(r);
                 FixResult res = CertificateFix.Reissue(old, target, new ReissueOptions { Authority = scope?.Authority, Now = now, Policy = r.Policy });
                 if (items.Certificates.Count > 1)
                 {
@@ -94,44 +94,6 @@ internal sealed class CoreFixHandler : IFixHandler
         return preset == FixPreset.Cnsa2 ? (encryption ? FixTarget.MlKem1024 : FixTarget.MlDsa87) : encryption ? FixTarget.X25519MlKem768 : FixTarget.MlDsa65;
     }
 
-    private sealed class AuthorityScope(CertificateAuthority authority, LoadedItems keys) : IDisposable
-    {
-        public CertificateAuthority Authority { get; } = authority;
-
-        public void Dispose() => keys.Dispose();
-    }
-
-    // The CA's signer uses the loaded key, so the key stays alive until the scope is disposed.
-    private static AuthorityScope? LoadAuthority(FixRequest r)
-    {
-        if (r.CaCertificate is null && r.CaKey is null)
-        {
-            return null;
-        }
-
-        if (r.CaCertificate is null || r.CaKey is null)
-        {
-            throw new FixException(FixFailure.MissingInput, "Issuing needs both --ca (the CA certificate) and --ca-key (its private key).");
-        }
-
-        Certificate cert = LoadCertificate(r.CaCertificate, r);
-        LoadedItems keyItems = Crypto.Load(r.CaKey, r.Password);
-        ISigningKey? signing = keyItems.PrivateKeys.FirstOrDefault(static p => p.Signing is not null)?.Signing;
-        if (signing is null)
-        {
-            keyItems.Dispose();
-            throw new FixException(FixFailure.MissingInput, $"'{r.CaKey}' holds no signing key.");
-        }
-
-        return new AuthorityScope(new CertificateAuthority(cert, X509Signer.FromKey(signing), new CertificateAuthorityOptions { Policy = r.Policy ?? CryptoPolicy.Standard }), keyItems);
-    }
-
-    private static Certificate LoadCertificate(string path, FixRequest r)
-    {
-        using LoadedItems items = Crypto.Load(path, r.Password);
-        return items.Certificates.Count > 0 ? items.Certificates[0] : throw new FixException(FixFailure.MissingInput, $"'{path}' holds no certificate.");
-    }
-
     // ---- CMS ----
 
     private static bool IsPem(ReadOnlySpan<byte> head)
@@ -174,81 +136,33 @@ internal sealed class CoreFixHandler : IFixHandler
         }
 
         FixTarget target = r.Target is { IsSignature: true } t ? t : SignatureDefault(r);
-        var notes = new FixResult("re-sign");
-        Certificate? signerCert;
-        FixKey? generated = null;
-        ISigningKey? key;
-        LoadedItems? keyItems = null;
-        try
+        Certificate? prior = old.Certificates.FirstOrDefault(static c => c.BasicConstraints?.IsCA != true);
+        using FixSignerIdentity identity = FixSignerIdentity.Resolve(r, target, prior);
+        ReadOnlyMemory<byte> detached = default;
+        if (!old.HasEncapsulatedContent)
         {
-            if (r.SignerCertificate is not null && r.SignerKey is not null)
-            {
-                signerCert = LoadCertificate(r.SignerCertificate, r);
-                keyItems = Crypto.Load(r.SignerKey, r.Password);
-                key = keyItems.PrivateKeys.FirstOrDefault(static p => p.Signing is not null)?.Signing
-                    ?? throw new FixException(FixFailure.MissingInput, $"'{r.SignerKey}' holds no signing key.");
-            }
-            else if (r.SignerCertificate is null && r.SignerKey is null)
-            {
-                // No signer given: make a new key and certificate for the old signer's subject (issued by the CA when one is supplied), so the signature can move in one command.
-                Certificate prior = old.Certificates.FirstOrDefault(static c => c.BasicConstraints?.IsCA != true)
-                    ?? throw new FixException(FixFailure.MissingInput, "The message carries no signer certificate to take the subject from; give --signer-cert and --signer-key.");
-                generated = FixKeys.Generate(target);
-                using AuthorityScope? scope = LoadAuthority(r);
-                CertificateAuthority? ca = scope?.Authority;
-                FixResult issued = CertificateFix.Reissue(prior, target, new ReissueOptions { Authority = ca, Now = r.Now, Policy = r.Policy, Key = generated });
-                signerCert = Certificate.FromPem(Encoding.ASCII.GetString(issued.Files["certificate"]));
-                key = generated.Signing!;
-                notes.AddFile("signer-private-key", issued.Files["private-key"], $"The new {target.Name} signing key.");
-                notes.AddFile("signer-certificate", issued.Files["certificate"], ca is null
-                    ? "Its certificate, self-signed: whoever verifies the new signature has to trust it directly or be given a CA-issued one."
-                    : $"Its certificate, issued by '{ca.Certificate.Subject}'.");
-            }
-            else
-            {
-                throw new FixException(FixFailure.MissingInput, "Give both --signer-cert and --signer-key, or neither.");
-            }
-
-            ReadOnlyMemory<byte> detached = default;
-            if (!old.HasEncapsulatedContent)
-            {
-                detached = r.DetachedContent is null
-                    ? throw new FixException(FixFailure.MissingInput, "The signature is detached; give the signed content with --content.")
-                    : File.ReadAllBytes(r.DetachedContent);
-            }
-
-            FixResult res = CmsFix.ReSign(der, signerCert, key, new ReSignOptions
-            {
-                Now = r.Now,
-                DetachedContent = detached,
-                Replace = r.Replace,
-                Force = r.Force,
-                ForceReason = r.ForceReason,
-                Policy = r.Policy,
-                SignatureTimestamp = r.SignatureTimestamp,
-            });
-            foreach (FixItem i in notes.Items)
-            {
-                res.Add(i.Action, i.Artefact, i.Description);
-            }
-
-            foreach ((string role, byte[] file) in notes.Files)
-            {
-                res.AddFile2(role, file);
-            }
-
-            if (label is not null)
-            {
-                res.ReplaceFile("message", Encoding.ASCII.GetBytes(PemCodec.Write(label, res.Files["message"])));
-            }
-
-            return res;
+            detached = r.DetachedContent is null
+                ? throw new FixException(FixFailure.MissingInput, "The signature is detached; give the signed content with --content.")
+                : File.ReadAllBytes(r.DetachedContent);
         }
-        finally
+
+        FixResult res = CmsFix.ReSign(der, identity.Certificate, identity.Key, new ReSignOptions
         {
-            generated?.Dispose();
-            keyItems?.Dispose();
+            Now = r.Now,
+            DetachedContent = detached,
+            Replace = r.Replace,
+            Force = r.Force,
+            ForceReason = r.ForceReason,
+            Policy = r.Policy,
+            SignatureTimestamp = r.SignatureTimestamp,
+        });
+        identity.AddTo(res);
+        if (label is not null)
+        {
+            res.ReplaceFile("message", Encoding.ASCII.GetBytes(PemCodec.Write(label, res.Files["message"])));
         }
+
+        return res;
     }
 
     private static FixResult? ReEncrypt(FixRequest r)
@@ -268,8 +182,8 @@ internal sealed class CoreFixHandler : IFixHandler
             throw new FixException(FixFailure.MissingInput, "Re-encrypting needs the new recipients' certificates: --recipient (once for each).");
         }
 
-        var recipients = r.Recipients.Select(p => LoadCertificate(p, r)).ToList();
-        Certificate? decCert = r.DecryptionCertificate is null ? null : LoadCertificate(r.DecryptionCertificate, r);
+        var recipients = r.Recipients.Select(p => FixInputs.LoadCertificate(p, r)).ToList();
+        Certificate? decCert = r.DecryptionCertificate is null ? null : FixInputs.LoadCertificate(r.DecryptionCertificate, r);
         using LoadedItems keyItems = Crypto.Load(r.DecryptionKey, r.Password);
         IKey? ik = keyItems.PrivateKeys.Select(static p => (IKey?)p.Decryption ?? p.Agreement).FirstOrDefault(static k => k is not null);
         if (ik is null)

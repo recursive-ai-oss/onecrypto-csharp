@@ -60,6 +60,9 @@ public sealed class FixRequest
     /// <summary>The content of a detached signature (re-sign).</summary>
     public string? DetachedContent { get; init; }
 
+    /// <summary>Certificates the original signature is checked against before it is re-signed (OpenPGP: the old signer's certificate).</summary>
+    public IReadOnlyList<string> VerifyCertificates { get; init; } = [];
+
     /// <summary>The private key that opens the old message (re-encrypt).</summary>
     public string? DecryptionKey { get; init; }
 
@@ -210,6 +213,7 @@ public static class Fix
         DecryptionKey = t.DecryptionKey,
         DecryptionCertificate = t.DecryptionCertificate,
         Recipients = t.Recipients,
+        VerifyCertificates = t.VerifyCertificates,
         Replace = t.Replace,
         Force = t.Force,
         ForceReason = t.ForceReason,

@@ -180,7 +180,8 @@ public sealed class FixResult
     private readonly List<FixItem> _items = [];
     private readonly Dictionary<string, byte[]> _files = new(StringComparer.Ordinal);
 
-    internal FixResult(string verb)
+    /// <summary>Creates an empty result for a verb.</summary>
+    public FixResult(string verb)
     {
         Verb = verb;
     }
@@ -201,7 +202,8 @@ public sealed class FixResult
     /// <summary>True when something was written.</summary>
     public bool Changed => _items.Any(static i => i.Action == FixAction.Written);
 
-    internal FixResult Add(FixAction action, string artefact, string description)
+    /// <summary>Records a line of the report.</summary>
+    public FixResult Add(FixAction action, string artefact, string description)
     {
         _items.Add(new FixItem(action, artefact, description));
         return this;
@@ -211,7 +213,8 @@ public sealed class FixResult
 
     internal void ReplaceFile(string role, byte[] bytes) => _files[role] = bytes;
 
-    internal FixResult AddFile(string role, byte[] bytes, string description)
+    /// <summary>Adds a produced artefact under its role and records it as written.</summary>
+    public FixResult AddFile(string role, byte[] bytes, string description)
     {
         _files[role] = bytes;
         return Add(FixAction.Written, role, description);

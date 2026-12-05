@@ -3,6 +3,8 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using RecursiveAI.OneCrypto.Fixing;
 using RecursiveAI.OneCrypto.Online;
+using RecursiveAI.OneCrypto.OpenPgp;
+using RecursiveAI.OneCrypto.Pdf;
 using RecursiveAI.OneCrypto.Scanning;
 
 namespace RecursiveAI.OneCrypto.Cli.Fixes;
@@ -50,6 +52,8 @@ internal static class FixCommand
           --key-cert FILE    certificate of that key, if the message
                              names its recipient by issuer and serial
           --recipient FILE   new recipient certificate (repeat)
+          --verify-cert FILE OpenPGP: the old signer's certificate, to
+                             check the original before re-signing
           --replace          re-sign: remove the old signature
           --force REASON     re-sign although the original does not
                              verify; REASON is recorded in the report
@@ -68,6 +72,7 @@ internal static class FixCommand
         string? ca = null, caKey = null, signerCert = null, signerKey = null, content = null, key = null, keyCert = null;
         string? force = null, tsa = null, passwordFile = null, newPassFile = null;
         var recipients = new List<string>();
+        var verifyCerts = new List<string>();
         bool apply = false, replace = false;
 
         for (int i = 0; i < args.Length; i++)
@@ -95,6 +100,13 @@ internal static class FixCommand
                 case "--tsa": tsa = Next(); break;
                 case "--password-file": passwordFile = Next(); break;
                 case "--new-passphrase-file": newPassFile = Next(); break;
+                case "--verify-cert":
+                    if (Next() is { } vc)
+                    {
+                        verifyCerts.Add(vc);
+                    }
+
+                    break;
                 case "--recipient":
                     if (Next() is { } rcp)
                     {
@@ -151,6 +163,7 @@ internal static class FixCommand
 
         string? password = ReadFirstLine(passwordFile) ?? Environment.GetEnvironmentVariable("ONECRYPTO_FIX_PASSWORD");
         Func<byte[], byte[]>? stamp = null;
+        PadesTimestampFunction? padesStamp = null;
         if (tsa is not null)
         {
             if (!Uri.TryCreate(tsa, UriKind.Absolute, out Uri? tsaUri) || tsaUri.Scheme is not ("http" or "https"))
@@ -158,6 +171,7 @@ internal static class FixCommand
                 return Usage(stderr, "--tsa needs an http or https URL");
             }
 
+            padesStamp = (request, cancellationToken) => new TsaClient(new Fetcher(), tsaUri).GetTimestampAsync(request, cancellationToken);
             stamp = signature =>
             {
                 var client = new TsaClient(new Fetcher());
@@ -183,6 +197,7 @@ internal static class FixCommand
             DecryptionKey = key,
             DecryptionCertificate = keyCert,
             Recipients = recipients,
+            VerifyCertificates = verifyCerts,
             Replace = replace,
             Force = force is not null,
             ForceReason = force,
@@ -192,7 +207,7 @@ internal static class FixCommand
         };
 
         var outcomes = new List<FixOutcome>();
-        IFixHandler[] handlers = [];
+        IFixHandler[] handlers = [new PgpFixHandler(), new PdfFixHandler(padesStamp)];
         if (from is not null)
         {
             if (verbText is not null || file is not null)
