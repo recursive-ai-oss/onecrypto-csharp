@@ -159,6 +159,13 @@ internal static class FixList
     private static string Target(CryptoAsset a, FixVerb verb, Candidate c)
     {
         AlgorithmUse? u = c.Algorithm;
+
+        // OpenSSH has no post-quantum key type, so the only move for an SSH key is Ed25519 (what 'onecrypto fix rotate' accepts).
+        if (a.Format.StartsWith("ssh", StringComparison.Ordinal) && verb == FixVerb.Rotate)
+        {
+            return "ed25519";
+        }
+
         if (c.Reason == FindingReason.Expiry)
         {
             return "same";

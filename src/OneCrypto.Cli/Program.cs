@@ -31,6 +31,11 @@ internal static class Program
             return Scan.ScanCommand.Run(args[1..], Console.Out, Console.Error);
         }
 
+        if (args.Length > 0 && args[0] == "fix")
+        {
+            return Fixes.FixCommand.Run(args[1..], Console.Out, Console.Error);
+        }
+
         Console.Error.WriteLine(args.Length == 0
             ? "onecrypto: no command given. Run 'onecrypto --help' for the commands."
             : $"onecrypto: unknown command '{args[0]}'. Run 'onecrypto --help' for the commands.");

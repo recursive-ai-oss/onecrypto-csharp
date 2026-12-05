@@ -126,6 +126,7 @@ internal static class SopHelp
         + Wrap("  sop <subcommand>       the Stateless OpenPGP command line: sign, verify, encrypt, decrypt, generate-key and the rest", 25) + "\n"
         + Wrap("  sopv <subcommand>      the verification-only subset of sop (version, verify, inline-verify, validate-userid)", 25) + "\n"
         + Wrap("  pgp authenticate       judge how well a User ID is authenticated by the web of trust", 25) + "\n"
-        + Wrap("  scan <path>...         inventory cryptographic assets, classify them for post-quantum readiness, write a CBOM and a fix list", 25) + "\n\n"
+        + Wrap("  scan <path>...         inventory cryptographic assets, classify them for post-quantum readiness, write a CBOM and a fix list", 25) + "\n"
+        + Wrap("  fix <verb> <file>      move an asset, or a whole scan result, to post-quantum cryptography: reissue, re-sign, re-encrypt, rotate", 25) + "\n\n"
         + "`onecrypto sop --help` lists the sop subcommands.\n";
 }

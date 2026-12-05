@@ -171,6 +171,16 @@ The per-platform availability of each algorithm (linux-x64 with OpenSSL 3.0 and 
 
 `onecrypto scan` (docs/scan.md) is checked against its committed corpus (`tests/OneCrypto.Scan.Tests`: the expected algorithm and verdict per file, hostile archives stopped by the limits with typed issues), its CBOM against the CycloneDX 1.6 JSON schema, and its TLS probe against a local OpenSSL `s_server` that does and does not offer `X25519MLKEM768`, and against public endpoints that do.
 
+## Fix commands
+
+`onecrypto fix` (docs/fix.md) is checked three ways.
+
+- **Tests** (`tests/OneCrypto.Fix.Tests`): each verb on its own files; scan, fix, scan again over the committed scan corpus (the asset is post-quantum afterwards and its finding is gone); a CMS message re-encrypted to an ML-KEM certificate and opened again with the new key (EnvelopedData, AuthEnvelopedData, PEM input); `--from scan.json` through the command line (a dry run writes nothing, `--apply` writes into `--out`, an existing result is never overwritten, a damaged scan result is a usage error).
+- **Other tools, black box** (`tools/fix/interop.sh`, `tools/fix/pgp-sq.sh`, `tools/fix/stream.sh`): OpenSSL reads, verifies and (3.6) decrypts what the fixes write; `ssh-keygen` reads the rotated key; poppler `pdfsig` reads the PDF (it lists the ML-DSA signature as invalid because it cannot verify ML-DSA CMS; our verifier accepts it); Sequoia `sq` 1.5.0 opens an OpenPGP message re-encrypted to an RFC 9980 certificate (ours and its own), exchanges messages with a key rotated to carry an ML-KEM subkey in both directions, and verifies a re-signed detached signature (11 of 11).
+- **Memory:** re-encrypting a 1 GiB CMS EnvelopedData message peaks at about 51 MiB resident and a 1 GiB OpenPGP message at about 111 MiB, and OpenSSL 3.6.2 decrypts the CMS result to the same bytes.
+
+The reader behind `--from` has a fuzz target (`fixfrom`).
+
 ## Constant time
 
 Secret-handling code is written without secret-dependent branches, memory indices or early exits, and each secret-handling primitive has a dudect-style timing test (fixed-vs-random classes, Welch's t-test; [timing.md](timing.md)).

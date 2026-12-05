@@ -40,7 +40,7 @@ For each asset that needs action there is one finding with a severity (`Info` to
 | `rotate` | SSH and OpenPGP keys | `onecrypto fix rotate <location> --to ed25519` |
 | `reconfigure` | TLS endpoints | change the server's key-exchange groups |
 
-SSH keys that are quantum-vulnerable are reported at `Info` because OpenSSH has no post-quantum host or user key type to rotate to yet. The fix commands are produced by the scan; executing them is not part of it.
+SSH keys that are quantum-vulnerable are reported at `Info` because OpenSSH has no post-quantum host or user key type to rotate to yet. The scan only prints the commands. `onecrypto fix` runs them (see [fix.md](fix.md)); `onecrypto fix --from scan.json` applies a whole fix list from `scan --json`.
 
 A location is `path!member!member` (an archive member, a mail message part, a certificate in a signature), with `:line` for line-oriented files.
 
