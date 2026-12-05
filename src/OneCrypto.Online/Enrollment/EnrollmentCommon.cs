@@ -189,6 +189,10 @@ internal static class JsonIn
         return Uri.TryCreate(s, UriKind.Absolute, out Uri? u) && u.Scheme is "http" or "https" ? u : throw Bad($"\"{name}\" is not an http(s) URL");
     }
 
+    /// <summary>An absolute URI of any scheme, or null when absent or not a URI. For fields that are shown to people and never fetched.</summary>
+    internal static Uri? AnyUri(JsonElement o, string name) =>
+        o.TryGetProperty(name, out JsonElement v) && v.ValueKind == JsonValueKind.String && Uri.TryCreate(v.GetString(), UriKind.Absolute, out Uri? u) ? u : null;
+
     /// <summary>A bounded array of strings, or empty when the member is absent.</summary>
     internal static List<string> Strings(JsonElement o, string name, int max = 100)
     {

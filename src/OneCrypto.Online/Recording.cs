@@ -84,14 +84,17 @@ public sealed class RecordingTransport : ITransport
 {
     private readonly ITransport _inner;
     private readonly object _gate = new();
+    private readonly bool _keepRepeats;
 
     /// <summary>Creates a recorder.</summary>
     /// <param name="inner">The transport that does the real work.</param>
     /// <param name="time">The clock for <see cref="RecordedExchange.RecordedAt"/>.</param>
-    public RecordingTransport(ITransport inner, TimeProvider? time = null)
+    /// <param name="keepRepeats">Keep every exchange in the order it happened. By default a repeat of the same method, URI and body replaces the earlier recording, which is right for a fixture of fixed documents and wrong for a session that polls the same URL (replay it with <see cref="ReplayOptions.Sequential"/>).</param>
+    public RecordingTransport(ITransport inner, TimeProvider? time = null, bool keepRepeats = false)
     {
         _inner = inner ?? throw new ArgumentNullException(nameof(inner));
         Time = time ?? TimeProvider.System;
+        _keepRepeats = keepRepeats;
     }
 
     /// <summary>What has been recorded so far.</summary>
@@ -121,7 +124,11 @@ public sealed class RecordingTransport : ITransport
             };
             lock (_gate)
             {
-                Log.Exchanges.RemoveAll(e => Same(e, rec));
+                if (!_keepRepeats)
+                {
+                    Log.Exchanges.RemoveAll(e => Same(e, rec));
+                }
+
                 Log.Exchanges.Add(rec);
             }
 

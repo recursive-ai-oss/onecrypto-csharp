@@ -64,8 +64,9 @@ public sealed class AcmeDirectory
         };
         if (r.TryGetProperty("meta", out JsonElement meta) && meta.ValueKind == JsonValueKind.Object)
         {
-            d.TermsOfService = JsonIn.Url(meta, "termsOfService");
-            d.Website = JsonIn.Url(meta, "website");
+            // Informational and never fetched, so any absolute URI is fine (Pebble sends a data: URI for its terms).
+            d.TermsOfService = JsonIn.AnyUri(meta, "termsOfService");
+            d.Website = JsonIn.AnyUri(meta, "website");
             d.ExternalAccountRequired = JsonIn.Bool(meta, "externalAccountRequired") ?? false;
             d.CaaIdentities = JsonIn.Strings(meta, "caaIdentities");
         }
