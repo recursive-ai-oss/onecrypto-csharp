@@ -72,7 +72,14 @@ public final class DssDriver {
         cv.setTrustedCertSources(trusted);
         if (a.containsKey("crl")) {
             // offline: only the CRLs the caller names, no fetching (validate --crl A.crl,B.crl)
-            eu.europa.esig.dss.spi.x509.revocation.crl.ExternalResourcesCRLSource crls = new eu.europa.esig.dss.spi.x509.revocation.crl.ExternalResourcesCRLSource(a.get("crl").split(","));
+            eu.europa.esig.dss.spi.x509.revocation.crl.ExternalResourcesCRLSource crls = new eu.europa.esig.dss.spi.x509.revocation.crl.ExternalResourcesCRLSource(
+                java.util.Arrays.stream(a.get("crl").split(",")).map(f -> {
+                    try {
+                        return (java.io.InputStream) new java.io.FileInputStream(f);
+                    } catch (java.io.IOException e) {
+                        throw new IllegalStateException(e);
+                    }
+                }).toArray(java.io.InputStream[]::new));
             cv.setCrlSource(crls);
         } else if (!a.containsKey("offline")) {
             cv.setCrlSource(new OnlineCRLSource());
