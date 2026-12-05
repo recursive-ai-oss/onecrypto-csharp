@@ -16,8 +16,8 @@ public class PostQuantumPolicyTests
     [Fact]
     public void TheProfileFollowsThePolicy()
     {
-        Assert.Equal(PgpKeyProfile.Rfc4880Curve25519PqSubkey, PgpKeyGenerator.ProfileFor(CryptoPolicy.Standard));
-        Assert.Equal(PgpKeyProfile.Rfc4880Curve25519PqSubkey, PgpKeyGenerator.ProfileFor(CryptoPolicy.Strict));
+        Assert.Equal(PgpKeyProfile.Rfc4880Curve25519, PgpKeyGenerator.ProfileFor(CryptoPolicy.Standard));
+        Assert.Equal(PgpKeyProfile.Rfc4880Curve25519, PgpKeyGenerator.ProfileFor(CryptoPolicy.Strict));
         Assert.Equal(PgpKeyProfile.Rfc9980PqcHigh, PgpKeyGenerator.ProfileFor(CryptoPolicy.Cnsa2));
         Assert.Equal(PgpKeyProfile.Rfc4880Curve25519, PgpKeyGenerator.ProfileFor(CryptoPolicy.Standard with { PostQuantum = PostQuantumMode.Off }));
     }
@@ -72,9 +72,10 @@ public class PostQuantumPolicyTests
     }
 
     [Fact]
-    public void TheDefaultKeyOffersAPostQuantumSubkeyThatIsUsedUnlessTheRecipientOptsOut()
+    public void APostQuantumSubkeyIsUsedUnlessTheRecipientOptsOut()
     {
-        PgpCertificate key = Pgp.GenerateKey("A <a@example.org>");
+        Assert.DoesNotContain(Pgp.GenerateKey("B <b@example.org>").Keys, k => k.Algorithm == PublicKeyAlgorithm.MlKem768X25519);
+        PgpCertificate key = Pgp.GenerateKey("A <a@example.org>", PgpKeyProfile.Rfc4880Curve25519PqSubkey);
         Assert.Contains(key.Keys, k => k.Algorithm == PublicKeyAlgorithm.MlKem768X25519);
         Assert.Contains(key.Keys, k => k.Algorithm == PublicKeyAlgorithm.Ecdh);
         foreach ((IReadOnlyList<PgpCertificate> classical, PublicKeyAlgorithm used) in new (IReadOnlyList<PgpCertificate>, PublicKeyAlgorithm)[] { ([], PublicKeyAlgorithm.MlKem768X25519), ([key], PublicKeyAlgorithm.Ecdh) })

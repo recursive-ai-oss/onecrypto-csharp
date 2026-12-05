@@ -185,9 +185,11 @@ All post-quantum algorithms run on the library's own ML-KEM, ML-DSA and SLH-DSA,
 - **LibrePGP Kyber** (draft-koch-librepgp, GnuPG 2.5): read in full (ky768/Curve25519, ky1024/Curve448, with GnuPG's expanded decapsulation key); written only when a recipient's key is a version 5 Kyber key, never generated.
 - **Verified against**: RFC 9980 appendix A.1 to A.7 (keys, messages and detached signatures), GnuPG 2.5.24 Kyber messages, and our own round trips for every profile. Nothing in this path says preview.
 
-### Default keys and who can read them
+### Post-quantum subkeys and who can read them
 
-A key made with no profile (`Pgp.GenerateKey`, `PgpKeyGenerationOptions.Profile`, `sop generate-key` with the `default` profile) is a version 4 Ed25519 key with a Curve25519 encryption subkey and an added ML-KEM-768 + X25519 encryption subkey (`PgpKeyProfile.Rfc4880Curve25519PqSubkey`, `PgpKeyGenerator.StandardProfile`). Its signatures are classical. `CryptoPolicy.Cnsa2` asks for `Rfc9980PqcHigh` instead, and `PostQuantumMode.Off` for the plain `Rfc4880Curve25519` profile (`PgpKeyGenerator.ProfileFor`). The `classical` sop profile makes the old default.
+A key made with no profile (`Pgp.GenerateKey`, `PgpKeyGenerationOptions.Profile`, `sop generate-key` with the `default` profile) is a plain version 4 Ed25519 key with a Curve25519 encryption subkey, under `CryptoPolicy.Standard` and `Strict` alike. That is the default because the tools in the table below cannot take a certificate with an ML-KEM subkey, or cannot decrypt to it. The one place to change it is `PgpKeyGenerator.StandardProfile`; switch it when RNP, and the Thunderbird versions built on it, import such certificates.
+
+Other ways to get post-quantum keys: `PgpKeyProfile.Rfc4880Curve25519PqSubkey` (sop profile `pq-subkey`) makes a v4 key with an added ML-KEM-768 + X25519 subkey; `PgpKeyEditor.AddSubkey` with `PgpSubkeyKind.PostQuantumEncryption` adds one to an existing v4 or v6 key; `CryptoPolicy.Cnsa2` asks for `Rfc9980PqcHigh` (`PgpKeyGenerator.ProfileFor`); `PostQuantumMode.Off` for the plain profile. The `classical` sop profile is an alias of `default`.
 
 When a message is written to a certificate that has a post-quantum encryption subkey, that subkey is used and the classical one is not, whatever their creation times; a message is never encrypted to both. `PgpWriteOptions.ClassicalOnlyRecipients` names recipients that get their classical subkey instead. Under `PostQuantumMode.PostQuantumOnly` a recipient without a post-quantum key is refused.
 
@@ -203,4 +205,4 @@ What other tools do with such a key and with a message encrypted to its ML-KEM s
 | sq 1.5.0 (sequoia-openpgp 2.4.1, RustCrypto backend) | yes | yes; also verifies our ML-DSA-65 + Ed25519 and SLH-DSA-SHAKE-128f signatures and encrypts messages we open |
 | sqop 0.38.0 (nettle build) | has no ML-KEM or ML-DSA | no |
 
-With a certificate that has only the post-quantum primary key of an RFC 9980 profile (`pqc`, `pqc-high`, `pqc-slh-*`), gosop, OpenPGP.js, RNP and both GnuPG versions refuse the certificate. Senders using those tools can still encrypt to a default key's classical subkey; the owner can open such a message with this library.
+With a certificate that has only the post-quantum primary key of an RFC 9980 profile (`pqc`, `pqc-high`, `pqc-slh-*`), gosop, OpenPGP.js, RNP and both GnuPG versions refuse the certificate. Senders using those tools can still encrypt to the classical subkey of a key that has both; the owner can open such a message with this library.

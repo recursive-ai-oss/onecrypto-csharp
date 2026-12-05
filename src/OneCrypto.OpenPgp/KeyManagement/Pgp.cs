@@ -11,7 +11,7 @@ public static partial class Pgp
 {
     /// <summary>
     /// Generates a key for one User ID with the default profile, <see cref="PgpKeyGenerator.StandardProfile"/>: a version 4 Ed25519 key that
-    /// certifies and signs, with a Curve25519 subkey and an ML-KEM-768 + X25519 subkey for encryption, protected by <paramref name="password"/> when it is given. GnuPG 2.4, RNP and
+    /// certifies and signs, with a Curve25519 subkey for encryption, protected by <paramref name="password"/> when it is given. GnuPG 2.4, RNP and
     /// OpenPGP.js all read this form; pass <see cref="PgpKeyProfile.Rfc9580"/> to <see cref="GenerateKey(string, PgpKeyProfile, string?, TimeProvider?)"/>
     /// for a version 6 key.
     /// </summary>

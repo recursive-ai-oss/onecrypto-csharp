@@ -176,15 +176,16 @@ public static class PgpKeyGenerator
     }
 
     /// <summary>
-    /// The profile for new keys under the hybrid policies and when no profile is named. A version 4 key with a post-quantum encryption subkey keeps the
-    /// certificate readable by every implementation that reads a plain version 4 key (checked against GnuPG 2.4 and 2.5, OpenPGP.js and GopenPGP,
-    /// which skip the unknown subkey), while senders that know ML-KEM encrypt to it. Changing this one constant changes the default everywhere.
+    /// The profile for new keys under the standard policies and when no profile is named: a plain version 4 Curve25519 key. A key with a post-quantum
+    /// encryption subkey (<see cref="PgpKeyProfile.Rfc4880Curve25519PqSubkey"/>) is refused whole by RNP 0.17.0 (and so by Thunderbird versions built on it)
+    /// and cannot be decrypted to by GnuPG 2.4 and 2.5, GopenPGP 3.0 or OpenPGP.js 6.3; switch this to that profile when those tools import such
+    /// certificates. Changing this one constant changes the default everywhere.
     /// </summary>
-    public const PgpKeyProfile StandardProfile = PgpKeyProfile.Rfc4880Curve25519PqSubkey;
+    public const PgpKeyProfile StandardProfile = PgpKeyProfile.Rfc4880Curve25519;
 
     /// <summary>
     /// The key profile a policy asks for when a caller names none. <see cref="PostQuantumMode.Off"/> gives the classical <see cref="PgpKeyProfile.Rfc4880Curve25519"/>;
-    /// <see cref="PostQuantumMode.Hybrid"/> follows <see cref="CryptoPolicy.NewSignatureSuite"/> (<see cref="StandardProfile"/> for the composite default, ML-DSA-87 + Ed448 for the high suite, classical for none);
+    /// <see cref="PostQuantumMode.Hybrid"/> follows <see cref="CryptoPolicy.NewSignatureSuite"/> (<see cref="StandardProfile"/> for the composite default, so Standard and Strict make classical keys, ML-DSA-87 + Ed448 for the high suite, classical for none);
     /// <see cref="PostQuantumMode.PostQuantumOnly"/> gives ML-DSA-87 + Ed448 with ML-KEM-1024 + X448. RFC 9980 defines no standalone ML-DSA or ML-KEM for
     /// OpenPGP, so the traditional component stays in every post-quantum profile.
     /// </summary>

@@ -112,7 +112,7 @@ public class KeyManagementTests
     [Fact]
     public void TheGeneratorAndTheHappyPathMakeTheSameKeyVersionByDefault()
     {
-        Assert.Equal(PgpKeyProfile.Rfc4880Curve25519PqSubkey, new PgpKeyGenerationOptions { Now = T0 }.Profile);
+        Assert.Equal(PgpKeyProfile.Rfc4880Curve25519, new PgpKeyGenerationOptions { Now = T0 }.Profile);
         PgpCertificate key = PgpKeyGenerator.Generate(new PgpKeyGenerationOptions { Now = T0, UserIds = ["A"] });
         Assert.Equal(4, key.Primary.Packet.Version);
         Assert.Equal(4, Pgp.GenerateKey("A").Primary.Packet.Version);
