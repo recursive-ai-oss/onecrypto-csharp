@@ -62,6 +62,37 @@ public sealed class PebbleInteropTests
     }
 
     [Fact]
+    public async Task TheAcmeEntryPointIssuesRenewsAndRevokesWithAClassicalKey()
+    {
+        using PebbleHarness h = PebbleHarness.Start(alwaysValid: true);
+        (AcmeOptions options, _, _) = Setup(h);
+        using AcmeIssuedCertificate issued = await Acme.GetCertificateAsync(h.Directory, ["entry.example.test", "www.entry.example.test"], AcmeScenarios.NoOp(), "ops@example.test", agreeToTerms: true, options.Fetcher);
+        Assert.Equal("ECDSA P-256", issued.KeyAlgorithm);
+        Assert.Null(issued.KeyFallbackReason);
+        Certificate leaf = issued.Chain.EndEntity;
+        Assert.Contains("entry.example.test", leaf.SubjectAlternativeName!.Names.Select(static n => n.Value));
+        using var key = ECDsa.Create();
+        key.ImportFromPem(issued.PrivateKeyPem);
+        Assert.Equal(leaf.PublicKey.Encoded.ToArray(), key.ExportSubjectPublicKeyInfo());
+
+        using AcmeIssuedCertificate renewed = await Acme.RenewAsync(h.Directory, issued.AccountKeyPem, issued.AccountUrl, leaf, AcmeScenarios.NoOp(), options.Fetcher);
+        Assert.NotEqual(leaf.SerialNumber.ToArray(), renewed.Chain.EndEntity.SerialNumber.ToArray());
+        await Acme.RevokeAsync(h.Directory, issued.AccountKeyPem, issued.AccountUrl, renewed.Chain.EndEntity, AcmeRevocationReason.Superseded, options.Fetcher);
+    }
+
+    [Fact]
+    public async Task APostQuantumPolicyAsksForThePostQuantumKeyAndFallsBackWhenTheCaRefuses()
+    {
+        using PebbleHarness h = PebbleHarness.Start(alwaysValid: true);
+        (AcmeOptions options, _, _) = Setup(h);
+        using AcmeIssuedCertificate issued = await Acme.GetCertificateAsync(h.Directory, ["pq.example.test"], AcmeScenarios.NoOp(), null, true, options.Fetcher, RecursiveAI.OneCrypto.Policy.CryptoPolicy.Standard);
+        // Pebble is written against a classical-only CSR parser; whichever way it answers, the caller gets a certificate and is told which key it holds.
+        Assert.NotEmpty(issued.CertificatePem);
+        Assert.True(issued.KeyAlgorithm == "ECDSA P-256" ? issued.KeyFallbackReason is { Length: > 0 } : issued.KeyFallbackReason is null);
+        Console.Error.WriteLine($"ACME-PQ-PEBBLE key={issued.KeyAlgorithm} reason={issued.KeyFallbackReason}");
+    }
+
+    [Fact]
     public async Task SurvivesPebblesRandomBadNonceAnswers()
     {
         using PebbleHarness h = PebbleHarness.Start(alwaysValid: true, nonceRejectPercent: 40);

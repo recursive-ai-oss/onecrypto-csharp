@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using RecursiveAI.OneCrypto.Fixing;
 using RecursiveAI.OneCrypto.Online;
+using RecursiveAI.OneCrypto.Online.Enrollment;
 using RecursiveAI.OneCrypto.OpenPgp;
 using RecursiveAI.OneCrypto.Pdf;
 using RecursiveAI.OneCrypto.Policy;
@@ -58,8 +59,19 @@ internal static class FixCommand
           --replace          re-sign: remove the old signature
           --force REASON     re-sign although the original does not
                              verify; REASON is recorded in the report
-          --tsa URL          time-stamp the new signature (RFC 3161);
-                             the only network access
+          --tsa URL          time-stamp the new signature (RFC 3161)
+          --acme URL         reissue a certificate from an ACME CA (its
+                             directory URL) instead of a CA you hold: the
+                             same DNS names and addresses, answered over
+                             http-01. The key follows --policy; a CA that
+                             refuses a post-quantum key gets ECDSA P-256
+                             and the report says so
+          --acme-webroot DIR the document root that serves
+                             /.well-known/acme-challenge/ (needed with
+                             --apply)
+          --acme-email ADDR  contact address for the CA
+          --agree-tos        you have read the CA's terms of service
+                             (--tsa and --acme are the network access)
           --password-file F  first line opens protected keys
           --new-passphrase-file F  passphrase for a rotated SSH key
           --help             this text
@@ -71,10 +83,10 @@ internal static class FixCommand
     {
         string? verbText = null, file = null, from = null, to = null, outp = null, policy = null, at = null;
         string? ca = null, caKey = null, signerCert = null, signerKey = null, content = null, key = null, keyCert = null;
-        string? force = null, tsa = null, passwordFile = null, newPassFile = null;
+        string? force = null, tsa = null, passwordFile = null, newPassFile = null, acme = null, acmeRoot = null, acmeEmail = null;
         var recipients = new List<string>();
         var verifyCerts = new List<string>();
-        bool apply = false, replace = false;
+        bool apply = false, replace = false, agreeTos = false;
 
         for (int i = 0; i < args.Length; i++)
         {
@@ -99,6 +111,10 @@ internal static class FixCommand
                 case "--key-cert": keyCert = Next(); break;
                 case "--force": force = Next(); break;
                 case "--tsa": tsa = Next(); break;
+                case "--acme": acme = Next(); break;
+                case "--acme-webroot": acmeRoot = Next(); break;
+                case "--acme-email": acmeEmail = Next(); break;
+                case "--agree-tos": agreeTos = true; break;
                 case "--password-file": passwordFile = Next(); break;
                 case "--new-passphrase-file": newPassFile = Next(); break;
                 case "--verify-cert":
@@ -181,6 +197,17 @@ internal static class FixCommand
             };
         }
 
+        Uri? acmeUri = null;
+        if (acme is not null && (!Uri.TryCreate(acme, UriKind.Absolute, out acmeUri) || acmeUri.Scheme is not ("http" or "https")))
+        {
+            return Usage(stderr, "--acme needs the CA's http or https directory URL");
+        }
+
+        if (acme is null && (acmeRoot is not null || acmeEmail is not null || agreeTos))
+        {
+            return Usage(stderr, "--acme-webroot, --acme-email and --agree-tos go with --acme");
+        }
+
         FixRequest Template(FixVerb verb, string path) => new()
         {
             Verb = verb,
@@ -208,7 +235,9 @@ internal static class FixCommand
         };
 
         var outcomes = new List<FixOutcome>();
-        IFixHandler[] handlers = [new PgpFixHandler(), new PdfFixHandler(padesStamp)];
+        IFixHandler[] handlers = acmeUri is null
+            ? [new PgpFixHandler(), new PdfFixHandler(padesStamp)]
+            : [new AcmeFixHandler(new AcmeFixOptions { Directory = acmeUri, WebRoot = acmeRoot, ContactEmail = acmeEmail, AgreeToTerms = agreeTos }), new PgpFixHandler(), new PdfFixHandler(padesStamp)];
         if (from is not null)
         {
             if (verbText is not null || file is not null)
