@@ -117,18 +117,18 @@ public enum PgpSubkeyKind
     /// <summary>Encrypts communications and storage.</summary>
     Encryption,
 
+    /// <summary>Signs. The subkey proves it agrees with the binding by signing the primary key (RFC 9580 §5.2.1.8).</summary>
+    Signing,
+
+    /// <summary>Authenticates (key flag 0x20).</summary>
+    Authentication,
+
     /// <summary>
     /// Encrypts communications and storage with an ML-KEM + X25519 / X448 composite (RFC 9980 section 4): ML-KEM-1024 + X448 under an Ed448 or NIST P-384/P-521 primary key,
     /// ML-KEM-768 + X25519 under any other. It can be added to a version 4 or a version 6 key, so an existing key can offer post-quantum encryption
     /// without a new identity (RFC 9980 appendix A.2).
     /// </summary>
     PostQuantumEncryption,
-
-    /// <summary>Signs. The subkey proves it agrees with the binding by signing the primary key (RFC 9580 §5.2.1.8).</summary>
-    Signing,
-
-    /// <summary>Authenticates (key flag 0x20).</summary>
-    Authentication,
 }
 
 /// <summary>How much a certifier vouches for a User ID (RFC 9580 §5.2.1.3).</summary>
