@@ -240,7 +240,10 @@ public static class AsicVerifier
         // XAdES signatures are judged by the validation process on views that already carry the container's findings.
         for (int i = 0; i < signatures.Count; i++)
         {
-            if ((signatures[i].Kind == AsicEvidenceKind.XadesSignatures || archived.Contains(i)) && signatures[i].Inputs.Count > 0)
+            // A CAdES signature whose manifest or data objects do not hold (a changed data file, a missing signature file) is judged by the process too, on views that carry
+            // those findings: the signature itself still verifies over the manifest, but the process must not report it passed for data it no longer covers (EN 319 102-1 §5.2.4).
+            bool brokenStructure = signatures[i].Kind == AsicEvidenceKind.CadesSignature && signatures[i].Findings.Any(static f => f.Fatal);
+            if ((signatures[i].Kind == AsicEvidenceKind.XadesSignatures || archived.Contains(i) || brokenStructure) && signatures[i].Inputs.Count > 0)
             {
                 signatures[i] = ValidateXades(signatures[i], options);
             }

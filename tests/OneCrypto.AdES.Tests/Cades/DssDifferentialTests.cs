@@ -323,6 +323,16 @@ public sealed partial class DssInteropTests
     }
 
     [Fact]
+    public async Task AsicExtendedCadesTamperedAgree()
+    {
+        Needs();
+        AsicContainer c = await AsicSigner.SignExtendedAsync([new("doc.txt", Content), new("two.txt", "second"u8.ToArray())], new CmsSignerSpec { Certificate = _cert, Key = _key }, CadesFor(CadesLevel.Timestamped, false));
+        AsicContainer bad = c.With(new AsicEntry("two.txt", "seconD"u8.ToArray()));
+        File.WriteAllBytes(P("diff-asice-cades-tampered.asice"), bad.Write());
+        Same("ASiC-E CAdES, tampered data file", "diff-asice-cades-tampered.asice", Results(await AsicVerifier.VerifyAsync(bad.Write(), AsicOurs())));
+    }
+
+    [Fact]
     public async Task AsicExtendedCadesWithArchiveManifestTamperedAgree()
     {
         Needs();
