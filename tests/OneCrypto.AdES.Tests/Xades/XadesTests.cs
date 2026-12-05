@@ -1,0 +1,192 @@
+using System.Text;
+using RecursiveAI.OneCrypto.AdES.Xades;
+using RecursiveAI.OneCrypto.Validation;
+using RecursiveAI.OneCrypto.Wire.Xml;
+using RecursiveAI.OneCrypto.X509;
+
+namespace RecursiveAI.OneCrypto.AdES.Tests.Xades;
+
+public class XadesTests
+{
+    private static readonly XadesKit s_kit = XadesKit.Shared;
+    private static readonly byte[] s_doc = Encoding.UTF8.GetBytes("<invoice xmlns=\"urn:example:invoice\"><total currency=\"EUR\">100.00</total></invoice>");
+
+    private static XadesSignOptions SignOptions(TestIdentity id) => new() { SigningTime = s_kit.Now, SignerCertificate = id.Certificate, Chain = s_kit.Chain };
+
+    private static XadesVerifyOptions VerifyOptions(DateTimeOffset? at = null, bool revocation = true) => new()
+    {
+        ReferenceTime = at ?? s_kit.Now.AddHours(2),
+        TrustAnchors = [s_kit.Anchor],
+        Certificates = s_kit.Chain,
+        Revocation = revocation ? s_kit.Crls(s_kit.Now.AddMinutes(10)) : null,
+    };
+
+    private static string Why(XadesReport r) =>
+        string.Join("; ", r.Checks.Concat(r.Signature.Checks).Where(c => c.Status == XmlCheckStatus.Failed).Select(c => c.Rule + ": " + c.Reason)) + " | status " + r.Status + " chain " + r.Chain?.Verdict + " " + r.Chain?.DecidingRule?.Reason;
+
+    private static byte[] SignEnveloped(TestIdentity id) => XadesSigner.Sign(XadesSignRequest.Enveloped(XmlTree.Parse(s_doc)), SignOptions(id), id.Key);
+
+    [Theory]
+    [InlineData("p256")]
+    [InlineData("rsa")]
+    [InlineData("ed25519")]
+    public void BasicEnvelopedSignatureVerifies(string kind)
+    {
+        using TestIdentity id = s_kit.Signer(kind);
+        XadesReport r = Assert.Single(XadesVerifier.VerifyAll(SignEnveloped(id), VerifyOptions()));
+        Assert.True(r.IsValid, Why(r));
+        Assert.Equal(XadesLevel.Basic, r.Level);
+        Assert.Equal(id.Certificate, r.SignerCertificate);
+        Assert.Equal(s_kit.Now, r.Properties!.SigningTime);
+        Assert.True(r.Properties.PolicyImplied);
+    }
+
+    [Fact]
+    public void WithoutRevocationDataTheStatusIsIndeterminateNeverValid()
+    {
+        using TestIdentity id = s_kit.Signer();
+        XadesReport r = Assert.Single(XadesVerifier.VerifyAll(SignEnveloped(id), VerifyOptions(revocation: false)));
+        Assert.Equal(XadesStatus.Indeterminate, r.Status);
+        Assert.False(r.IsValid);
+    }
+
+    [Fact]
+    public void WithoutAnchorsOnlyTheCryptographyIsChecked()
+    {
+        using TestIdentity id = s_kit.Signer();
+        XadesReport r = Assert.Single(XadesVerifier.VerifyAll(SignEnveloped(id), new XadesVerifyOptions { ReferenceTime = s_kit.Now }));
+        Assert.Equal(XadesStatus.Indeterminate, r.Status);
+        Assert.True(r.Signature.IsValid);
+    }
+
+    [Fact]
+    public void EnvelopingXmlBinaryAndDetachedFormsVerify()
+    {
+        using TestIdentity id = s_kit.Signer();
+        byte[] enveloping = XadesSigner.Sign(XadesSignRequest.EnvelopingXml("<order xmlns=\"urn:o\"><id>7</id></order>"), SignOptions(id), id.Key);
+        Assert.True(XadesVerifier.VerifyAll(enveloping, VerifyOptions()).Single().IsValid);
+
+        byte[] payload = Encoding.UTF8.GetBytes("binary \u0000\u0001 payload");
+        byte[] binary = XadesSigner.Sign(XadesSignRequest.Enveloping(payload, "application/octet-stream"), SignOptions(id), id.Key);
+        XadesReport rb = XadesVerifier.VerifyAll(binary, VerifyOptions()).Single();
+        Assert.True(rb.IsValid, Why(rb));
+        Assert.Equal("application/octet-stream", rb.Properties!.DataObjectFormats.Single().MimeType);
+
+        byte[] detached = XadesSigner.Sign(XadesSignRequest.Detached("invoice.pdf", payload, "application/pdf"), SignOptions(id), id.Key);
+        Assert.False(XadesVerifier.VerifyAll(detached, VerifyOptions()).Single().IsValid);
+        XadesVerifyOptions withResolver = new() { ReferenceTime = s_kit.Now.AddHours(2), TrustAnchors = [s_kit.Anchor], Certificates = s_kit.Chain, Revocation = s_kit.Crls(s_kit.Now.AddMinutes(10)), Resolver = u => u == "invoice.pdf" ? payload : null };
+        XadesReport rd = XadesVerifier.VerifyAll(detached, withResolver).Single();
+        Assert.True(rd.IsValid, Why(rd));
+    }
+
+    [Fact]
+    public void SignedPropertiesAreBoundBySignatureAndUnsignedOnesCannotStandIn()
+    {
+        using TestIdentity id = s_kit.Signer();
+        string signed = Encoding.UTF8.GetString(SignEnveloped(id));
+        string time = s_kit.Now.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Contains(time, signed, StringComparison.Ordinal);
+        XadesReport changed = XadesVerifier.VerifyAll(Encoding.UTF8.GetBytes(signed.Replace(time, "2020-01-01T00:00:00Z", StringComparison.Ordinal)), VerifyOptions()).Single();
+        Assert.False(changed.IsValid);
+        Assert.Contains(changed.Signature.Checks, c => c.Rule == "reference-digest" && c.Status == XmlCheckStatus.Failed);
+
+        // The signed-properties reference removed from the document altogether: the properties are then unsigned and count for nothing.
+        string noRef = signed.Replace("Type=\"http://uri.etsi.org/01903#SignedProperties\"", string.Empty, StringComparison.Ordinal);
+        XadesReport r = XadesVerifier.VerifyAll(Encoding.UTF8.GetBytes(noRef), VerifyOptions()).Single();
+        Assert.False(r.IsValid);
+    }
+
+    [Fact]
+    public void SigningCertificateSubstitutionIsRefused()
+    {
+        using TestIdentity id = s_kit.Signer();
+        using TestIdentity other = s_kit.Signer(name: "Someone else");
+        string signed = Encoding.UTF8.GetString(SignEnveloped(id));
+        string a = Convert.ToBase64String(id.Certificate.Encoded.Span);
+        string b = Convert.ToBase64String(other.Certificate.Encoded.Span);
+        XadesReport r = XadesVerifier.VerifyAll(Encoding.UTF8.GetBytes(signed.Replace(a, b, StringComparison.Ordinal)), VerifyOptions()).Single();
+        Assert.False(r.IsValid);
+        Assert.Equal(XmlCheckStatus.Failed, r.Find("signing-certificate")!.Status);
+    }
+
+    [Fact]
+    public void TwoPhaseSigningRoundTripsThroughItsSerialisedState()
+    {
+        using TestIdentity id = s_kit.Signer();
+        XmlPreparedSignature p = XadesSigner.Prepare(XadesSignRequest.Enveloped(XmlTree.Parse(s_doc)), SignOptions(id), id.PublicKey);
+        XmlPreparedSignature again = XmlPreparedSignature.Decode(p.Encode());
+        byte[] signed = again.Complete(again.Signature.SignWith(id.Key));
+        Assert.True(XadesVerifier.VerifyAll(signed, VerifyOptions()).Single().IsValid);
+    }
+
+    [Fact]
+    public async Task AugmentationReachesEachLevelAndEachStepIsChecked()
+    {
+        using TestIdentity id = s_kit.Signer();
+        byte[] bb = SignEnveloped(id);
+        XadesVerifyOptions verify = VerifyOptions();
+        XadesAugmentOptions aug = new()
+        {
+            Timestamp = s_kit.Tsa(s_kit.Now.AddMinutes(5)),
+            ValidationData = new XadesValidationData { TrustAnchors = [s_kit.Anchor], Intermediates = s_kit.Chain, Revocation = s_kit.Crls(s_kit.Now.AddMinutes(10)), ReferenceTime = s_kit.Now.AddHours(2) },
+        };
+
+        byte[] t = await XadesAugmenter.AugmentAsync(bb, XadesLevel.Timestamped, aug);
+        XadesReport rt = XadesVerifier.VerifyAll(t, verify).Single();
+        Assert.True(rt.IsValid, Why(rt));
+        Assert.Equal(XadesLevel.Timestamped, rt.Level);
+        Assert.Equal(s_kit.Now.AddMinutes(5), rt.SignatureTimeStamps.Single().GenTime);
+        Assert.Equal(rt.ValidationTime, s_kit.Now.AddMinutes(5));
+
+        byte[] lt = await XadesAugmenter.AugmentAsync(t, XadesLevel.LongTerm, aug);
+        XadesReport rl = XadesVerifier.VerifyAll(lt, new XadesVerifyOptions { ReferenceTime = s_kit.Now.AddHours(2), TrustAnchors = [s_kit.Anchor] }).Single();
+        Assert.True(rl.IsValid, Why(rl));
+        Assert.Equal(XadesLevel.LongTerm, rl.Level);
+        Assert.True(rl.Properties!.HasCertificateValues && rl.Properties.HasRevocationValues);
+
+        byte[] lta = await XadesAugmenter.AugmentAsync(lt, XadesLevel.LongTermArchive, new XadesAugmentOptions { Timestamp = s_kit.Tsa(s_kit.Now.AddMinutes(30)), Canonicalization = aug.Canonicalization, ValidationData = aug.ValidationData });
+        XadesReport ra = XadesVerifier.VerifyAll(lta, new XadesVerifyOptions { ReferenceTime = s_kit.Now.AddHours(2), TrustAnchors = [s_kit.Anchor] }).Single();
+        Assert.True(ra.IsValid, Why(ra));
+        Assert.Equal(XadesLevel.LongTermArchive, ra.Level);
+
+        // Renewal: a second archive time-stamp covering the first.
+        byte[] renewed = await XadesAugmenter.AddArchiveTimeStampAsync(lta, new XadesAugmentOptions { Timestamp = s_kit.Tsa(s_kit.Now.AddHours(1)), ValidationData = aug.ValidationData });
+        XadesReport rr = XadesVerifier.VerifyAll(renewed, new XadesVerifyOptions { ReferenceTime = s_kit.Now.AddHours(2), TrustAnchors = [s_kit.Anchor] }).Single();
+        Assert.True(rr.IsValid, Why(rr));
+        Assert.Equal(2, rr.ArchiveTimeStamps.Count);
+        Assert.True(rr.ArchiveTimeStamps.All(static a => a.IsValid));
+
+        // Anything the archive time-stamp covers cannot change: a certificate value swapped for another.
+        string text = Encoding.UTF8.GetString(lta);
+        string cert = Convert.ToBase64String(s_kit.Intermediate.Certificate.Encoded.Span);
+        string other = Convert.ToBase64String(s_kit.Root.Certificate.Encoded.Span);
+        Assert.Contains("<xades:EncapsulatedX509Certificate>" + other, text, StringComparison.Ordinal);
+        {
+            string tampered = text.Replace("<xades:EncapsulatedX509Certificate>" + other, "<xades:EncapsulatedX509Certificate>" + cert, StringComparison.Ordinal);
+            XadesReport rx = XadesVerifier.VerifyAll(Encoding.UTF8.GetBytes(tampered), new XadesVerifyOptions { ReferenceTime = s_kit.Now.AddHours(2), TrustAnchors = [s_kit.Anchor] }).Single();
+            Assert.False(rx.ArchiveTimeStamps.Single().IsValid);
+        }
+    }
+
+    [Fact]
+    public async Task SignatureValueTamperedAfterTimestampingBreaksTheTimestamp()
+    {
+        using TestIdentity id = s_kit.Signer();
+        byte[] t = await XadesAugmenter.AugmentAsync(SignEnveloped(id), XadesLevel.Timestamped, new XadesAugmentOptions { Timestamp = s_kit.Tsa(s_kit.Now.AddMinutes(5)) });
+        string text = Encoding.UTF8.GetString(t);
+        int i = text.IndexOf("<ds:SignatureValue", StringComparison.Ordinal);
+        int j = text.IndexOf('>', i) + 1;
+        string tampered = text[..j] + (text[j] == 'A' ? "B" : "A") + text[(j + 1)..];
+        XadesReport r = XadesVerifier.VerifyAll(Encoding.UTF8.GetBytes(tampered), VerifyOptions()).Single();
+        Assert.False(r.IsValid);
+        Assert.False(r.SignatureTimeStamps.Single().IsValid);
+    }
+
+    [Fact]
+    public void ExpiredCertificateIsInvalidAtALaterReferenceTime()
+    {
+        using TestIdentity id = s_kit.Signer();
+        XadesReport r = XadesVerifier.VerifyAll(SignEnveloped(id), VerifyOptions(at: s_kit.Now.AddDays(1500))).Single();
+        Assert.False(r.IsValid);
+    }
+}
