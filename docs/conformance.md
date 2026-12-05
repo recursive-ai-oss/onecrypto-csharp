@@ -79,6 +79,21 @@ The skips: one test that needs a mechanism the token lacks (SoftHSM2 has them al
 - **Package.** `dotnet pack` builds all six packages, with package validation against 0.4.0-preview.1 for all six (`PackageValidationBaselineVersion` in each project file), `.Keys` included. 0.4.0-preview.2 adds API only and needs no compatibility suppressions. Against 0.3.0-preview.2, the one reported break was the move of `SkippedSubkeyComponent` in 0.4.0-preview.1.
 - **Gaps.** No locked-token test (SoftHSM2 never locks a user PIN; the return-code mapping is tested directly). PKCS #11 on Windows is refused. No hardware token or card in the test set. No live CSC provider. The cloud KMS adapters are not released.
 
+## Azure Key Vault keys
+
+`RecursiveAI.OneCrypto.AzureKeyVault` (see [Azure Key Vault keys](keys-azure.md)), run on Linux x64 (.NET 10.0.400) with OpenSSL 3.5.9 as the black-box verifier and GnuPG 2.4.8.
+
+| `OneCrypto.AzureKeyVault.Tests` | total / passed / failed / skipped |
+|---|---|
+| No credentials in the environment (stand-in service and recorded session) | 108 / 85 / 0 / 23 |
+| Sandbox vault settings present (one RSA 2048 key, one P-256 key) | 108 / 107 / 0 / 1 |
+
+The one skip is the recorder, which runs only when a target file is named. Live: RSA PKCS #1 v1.5 and PSS and ECDSA signatures with SHA-256, SHA-384 and SHA-512 (both encodings for ECDSA) verified by the library, the platform and `openssl dgst`; RSAES-OAEP (SHA-1, SHA-256) and PKCS #1 v1.5 decryption of messages made by the platform and by `openssl pkeyutl`; CMS SignedData (verified by `openssl cms`), EnvelopedData opened in the vault (OpenSSL-made messages included); a CA key in the vault issuing a leaf (checked by `openssl verify`), also in two phases; PAdES (report valid); OpenPGP signatures (checked by GnuPG) and message decryption; a two-phase signature whose second phase ran in a separate process. The stand-in service adds RSA 3072 and P-384/P-521 keys, every error outcome, retry on throttling and a vault returning a bad signature. The recorded session replays through the SDK's pipeline in order, and a test proves it carries no token, secret or account identifier.
+
+Gaps: the sandbox principal cannot create keys, so P-384, P-521, RSA 3072/4096, Managed HSM and secp256k1 were not tried against the real service; no key agreement or post-quantum key type exists in the service; no Sequoia `sq` check of the OpenPGP signature; the tool `onecrypto` does not open vault keys; no arm64 run.
+
+The NativeAOT smoke app for the package (`tests/AzureAotSmoke`) publishes for linux-x64 with warnings as errors and no trim or AOT warning, and runs.
+
 ## Speed
 
 Ratio = OneCrypto time ÷ the fastest managed .NET library for the row (BouncyCastle 2.7.0; also `System.Formats.Asn1` for ASN.1), lower is faster. The bar is a geomean of at most 1.0 per area and no row above 1.25. Measured with BenchmarkDotNet on an AMD Ryzen 9 7950X3D (x64) and an Apple M2 (arm64), .NET 10. Every number comes from exclusive benchmark jobs that passed the publishability check (x64: mean CPU busy of 3.3–5.0% during each run; arm64: at least 90% idle before each run); the x64 column was re-measured for this release. Path validation is also reported against the platform's offline `X509Chain`, which calls native code: 1.19 on x64, not part of the bar.

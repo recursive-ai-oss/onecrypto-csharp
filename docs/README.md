@@ -20,6 +20,7 @@ Normative, language-neutral notes on behaviour: verification semantics, policy p
 - [files.md](files.md): the `.Files` package: age (with the post-quantum hybrid recipient), minisign and signify, SSHSIG and `allowed_signers`, Sigstore bundle verification; rules, limits, checks and gaps.
 - [gnupg-home.md](gnupg-home.md): reading a GnuPG home (keybox, keyrings, private-keys-v1.d, trust database) and the cert-d certificate directory: layout as settled, gaps, limits, checks.
 - [keys.md](keys.md): key interfaces, signature specs, two-phase signing (with the serialised state), and the key backends of the `.Keys` package: PKCS #11 tokens, gpg-agent and ssh-agent.
+- [keys-azure.md](keys-azure.md): the Azure Key Vault adapter: RSA and EC keys that stay in the vault, what the service offers, errors, two-phase signing, testing.
 - [openpgp.md](openpgp.md): the OpenPGP packet layer: what is read and preserved, armor, transferable keys, limits, streaming.
 - [openpgp-trust.md](openpgp-trust.md): the flow-based web of trust and the classic GnuPG trust model: rules, settled behaviour, limits and checks.
 - [pdf.md](pdf.md): the PDF bridge: PAdES signing from B-B to B-LTA, augmentation, two-step signing, the verifier's rules and time model, and how Adobe Reader treats the files.
