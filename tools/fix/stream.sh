@@ -7,6 +7,8 @@ set -eu
 DLL=${1:?onecrypto.dll}; W=${2:?work dir}; MIB=${3:-1024}
 OPENSSL=${OPENSSL:-openssl}
 rm -rf "$W"; mkdir -p "$W"; cd "$W"
+# A self-built OpenSSL has no default configuration file; a minimal one is enough for req and x509.
+printf "[req]\ndistinguished_name=dn\n[dn]\n" > "$PWD/openssl.cnf"; export OPENSSL_CONF="$PWD/openssl.cnf"
 fix() { /usr/bin/time -f "  peak %M KiB, %e s" dotnet "$DLL" fix "$@"; }
 sop() { dotnet "$DLL" sop "$@"; }
 

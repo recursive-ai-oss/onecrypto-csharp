@@ -14,6 +14,8 @@ no() { echo "FAIL  $1"; fail=$((fail+1)); }
 sk() { echo "SKIP  $1"; skip=$((skip+1)); }
 chk() { local name=$1; shift; if "$@" >/dev/null 2>&1; then ok "$name"; else no "$name"; fi; }
 fix() { dotnet "$DLL" fix "$@"; }
+# A self-built OpenSSL has no default configuration file; a minimal one is enough for req and x509.
+printf "[req]\ndistinguished_name=dn\n[dn]\n" > "$PWD/openssl.cnf"; export OPENSSL_CONF="$PWD/openssl.cnf"
 echo "openssl: $($OPENSSL version)"
 
 # A classical PKI: RSA root, an RSA TLS leaf, an RSA encryption certificate.
