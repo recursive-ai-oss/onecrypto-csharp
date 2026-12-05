@@ -1,0 +1,453 @@
+using System.Security.Cryptography;
+using RecursiveAI.OneCrypto.AdES.Validation;
+using RecursiveAI.OneCrypto.Asn1;
+using RecursiveAI.OneCrypto.Tsp;
+using RecursiveAI.OneCrypto.Validation;
+using RecursiveAI.OneCrypto.Wire.Cms;
+using RecursiveAI.OneCrypto.X509;
+
+namespace RecursiveAI.OneCrypto.AdES.Cades;
+
+/// <summary>
+/// Reads CAdES signatures: which baseline level each signer reaches, and the format-neutral view (<see cref="SignatureValidationInput"/>) the validation process works on.
+/// Nothing here fetches or throws on hostile input; a part that cannot be read is left out of the view and reported as a finding.
+/// </summary>
+public static class CadesReader
+{
+    /// <summary>The baseline level a signer reaches by structure (EN 319 122-1 §6.3, table 1). It says what is present, not whether it validates.</summary>
+    /// <param name="cms">The message.</param>
+    /// <param name="signer">One of its signers.</param>
+    public static CadesLevel LevelOf(SignedData cms, SignerInfo signer)
+    {
+        ArgumentNullException.ThrowIfNull(cms);
+        ArgumentNullException.ThrowIfNull(signer);
+        if (signer.SignedAttributes is null || signer.FindSigned(CmsOids.ContentType) is null || signer.FindSigned(CmsOids.MessageDigest) is null
+            || signer.FindSigned(CmsOids.SigningTime) is null
+            || (signer.FindSigned(CmsOids.SigningCertificateV2) is null && signer.FindSigned(CmsOids.SigningCertificate) is null))
+        {
+            return CadesLevel.None;
+        }
+
+        if (signer.FindUnsigned(CmsOids.SignatureTimeStampToken) is null)
+        {
+            return CadesLevel.Basic;
+        }
+
+        bool revocation = cms.RevocationElements.Count > 0 || signer.FindUnsigned(CadesOids.RevocationValues) is not null;
+        bool certificates = cms.Certificates.Count > 1 || signer.FindUnsigned(CadesOids.CertificateValues) is not null;
+        if (!revocation || !certificates)
+        {
+            return CadesLevel.Timestamped;
+        }
+
+        return signer.FindUnsigned(CadesOids.ArchiveTimeStampV3) is not null ? CadesLevel.LongTermArchive : CadesLevel.LongTerm;
+    }
+
+    /// <summary>The level name as the standard writes it, for example <c>CAdES-B-LT</c>.</summary>
+    /// <param name="level">The level.</param>
+    public static string Name(CadesLevel level) => level switch
+    {
+        CadesLevel.Basic => "CAdES-B-B",
+        CadesLevel.Timestamped => "CAdES-B-T",
+        CadesLevel.LongTerm => "CAdES-B-LT",
+        CadesLevel.LongTermArchive => "CAdES-B-LTA",
+        _ => "CAdES (no baseline level)",
+    };
+
+    /// <summary>
+    /// Fills one <see cref="SignatureValidationInput"/> per signer. The content is hashed as received: the encapsulated content, or <paramref name="detachedContent"/>.
+    /// A detached signature without its content gets a reference with <see cref="SignedDataReference.UnresolvedReason"/> set, never a guessed digest.
+    /// </summary>
+    /// <param name="cms">The message.</param>
+    /// <param name="detachedContent">The signed data of a detached signature, or empty.</param>
+    public static IReadOnlyList<SignatureValidationInput> ToValidationInputs(SignedData cms, ReadOnlyMemory<byte> detachedContent = default)
+    {
+        ArgumentNullException.ThrowIfNull(cms);
+        var list = new List<SignatureValidationInput>();
+        for (int i = 0; i < cms.Signers.Count; i++)
+        {
+            list.Add(BuildInput(cms, cms.Signers[i], detachedContent, "signer-" + i.ToString(System.Globalization.CultureInfo.InvariantCulture), parentSignature: null));
+        }
+
+        return list;
+    }
+
+    private static SignatureValidationInput BuildInput(SignedData cms, SignerInfo si, ReadOnlyMemory<byte> detached, string id, ReadOnlyMemory<byte>? parentSignature)
+    {
+        var findings = new List<FormatFinding>();
+        bool counter = parentSignature is not null;
+        ReadOnlyMemory<byte> content = counter ? parentSignature!.Value : cms.HasEncapsulatedContent ? cms.EncapsulatedContent : detached;
+        bool haveContent = counter || cms.HasEncapsulatedContent || !detached.IsEmpty;
+        HashAlgorithmName hash = DigestNames.TryGetHashAlgorithmName(si.DigestAlgorithm.Oid, out HashAlgorithmName h) ? h : default;
+
+        byte[] declared = [];
+        if (si.FindSigned(CmsOids.MessageDigest) is { Values.Count: 1 } md)
+        {
+            try
+            {
+                var r = new Asn1Reader(md.Values[0].Span, Asn1Rules.Ber);
+                declared = r.ReadOctetString().ToArray();
+            }
+            catch (Asn1ParseException)
+            {
+                findings.Add(new FormatFinding("message-digest", "The message-digest attribute is not an OCTET STRING.", "RFC 5652 §11.2"));
+            }
+        }
+        else if (si.SignedAttributes is not null)
+        {
+            findings.Add(new FormatFinding("message-digest", "A signature with signed attributes needs exactly one message-digest attribute.", "RFC 5652 §11.2"));
+        }
+
+        string? unresolved = null;
+        byte[] computed = [];
+        if (hash.Name is null)
+        {
+            unresolved = "The digest algorithm " + si.DigestAlgorithm.Name + " is not available on this platform.";
+        }
+        else if (!haveContent)
+        {
+            unresolved = "The signature is detached and its content was not supplied.";
+        }
+        else
+        {
+            computed = CryptographicOperations.HashData(hash, content.Span);
+        }
+
+        if (si.SignedAttributes is not null && si.FindSigned(CmsOids.ContentType) is { Values.Count: 1 } ct && !counter)
+        {
+            try
+            {
+                var r = new Asn1Reader(ct.Values[0].Span, Asn1Rules.Ber);
+                if (r.ReadObjectIdentifier() != cms.EncapsulatedContentType)
+                {
+                    findings.Add(new FormatFinding("content-type", "The content-type attribute differs from the encapsulated content type.", "RFC 5652 §11.1"));
+                }
+            }
+            catch (Asn1ParseException)
+            {
+                findings.Add(new FormatFinding("content-type", "The content-type attribute is not an object identifier.", "RFC 5652 §11.1"));
+            }
+        }
+
+        var references = new List<SignedDataReference>
+        {
+            new()
+            {
+                Name = counter ? "signature-value" : "signed-data",
+                Kind = SignedDataReferenceKind.SignedContent,
+                DigestAlgorithm = hash,
+                DeclaredDigest = si.SignedAttributes is null ? computed : declared,
+                ComputedDigest = computed,
+                UnresolvedReason = unresolved,
+            },
+        };
+
+        // RFC 5652 §5.4: what the signature covers is the DER SET of the signed attributes, or the content when there are none.
+        byte[]? signedAttributes = si.SignedAttributesToVerify();
+        ReadOnlyMemory<byte> signedBytes = signedAttributes ?? content;
+
+        var candidates = new List<Certificate>(cms.Certificates);
+        CadesAttributes.ReadCertificateValues(si, candidates);
+        var crls = new List<CertificateRevocationList>();
+        var ocsp = new List<OcspBasicResponse>();
+        CadesAttributes.ReadRevocation(cms, si, crls, ocsp);
+
+        var stamps = new List<TimeStampEvidence>();
+        if (!counter)
+        {
+            AddTimeStamps(cms, si, detached, stamps, candidates, findings);
+        }
+
+        var attributes = new List<SignatureProperty>();
+        foreach (CmsAttributeEntry a in si.SignedAttributes ?? [])
+        {
+            attributes.Add(new SignatureProperty(a.Oid, true, a.Encoded));
+        }
+
+        foreach (CmsAttributeEntry a in si.UnsignedAttributes ?? [])
+        {
+            attributes.Add(new SignatureProperty(a.Oid, false, a.Encoded));
+        }
+
+        CadesLevel level = counter ? CadesLevel.None : LevelOf(cms, si);
+        var counters = new List<SignatureValidationInput>();
+        if (!counter)
+        {
+            for (int c = 0; c < si.Countersignatures.Count; c++)
+            {
+                counters.Add(BuildInput(cms, si.Countersignatures[c], default, id + ".counter-" + c.ToString(System.Globalization.CultureInfo.InvariantCulture), si.Signature));
+            }
+        }
+
+        return new SignatureValidationInput
+        {
+            Format = SignatureFormat.CAdES,
+            Id = id,
+            ClaimedLevel = counter ? null : Name(level),
+            References = references,
+            Signature = new SignatureCrypto { SignedBytes = signedBytes, Algorithm = si.SignatureAlgorithm, Value = si.Signature },
+            Signer = new SignerIdentifier
+            {
+                Issuer = si.Identifier.Issuer.IsEmpty ? null : DistinguishedName.Parse(si.Identifier.Issuer),
+                SerialNumber = si.Identifier.SerialNumber,
+                SubjectKeyIdentifier = si.Identifier.SubjectKeyIdentifier,
+            },
+            CandidateCertificates = candidates,
+            SigningCertificate = ReadSigningCertificate(si),
+            ClaimedSigningTime = ReadSigningTime(si),
+            SignaturePolicy = ReadPolicy(si),
+            Attributes = attributes,
+            TimeStamps = stamps,
+            ValidationData = new ValidationMaterial
+            {
+                Certificates = candidates,
+                Revocation = crls.Count == 0 && ocsp.Count == 0 ? null : new RevocationData { Crls = crls, OcspResponses = ocsp },
+            },
+            CounterSignatures = counters,
+            FormatFindings = findings,
+        };
+    }
+
+    private static void AddTimeStamps(SignedData cms, SignerInfo si, ReadOnlyMemory<byte> detached, List<TimeStampEvidence> stamps, List<Certificate> candidates, List<FormatFinding> findings)
+    {
+        int n = 0;
+        // An attribute type may occur more than once in the SET (several archive time-stamps), so every instance is read, not the first.
+        var found = new List<(CmsAttributeEntry Attr, TimeStampKind Kind)>();
+        foreach (CmsAttributeEntry a in si.SignedAttributes ?? [])
+        {
+            if (a.Oid == CadesOids.ContentTimeStamp)
+            {
+                found.Add((a, TimeStampKind.Content));
+            }
+        }
+
+        foreach (CmsAttributeEntry a in si.UnsignedAttributes ?? [])
+        {
+            if (a.Oid == CmsOids.SignatureTimeStampToken)
+            {
+                found.Add((a, TimeStampKind.Signature));
+            }
+            else if (a.Oid == CadesOids.ArchiveTimeStampV3)
+            {
+                found.Add((a, TimeStampKind.Archive));
+            }
+        }
+
+        foreach ((CmsAttributeEntry attr, TimeStampKind kind) in found)
+        {
+            foreach (ReadOnlyMemory<byte> value in attr.Values)
+            {
+                string name = kind switch
+                {
+                    TimeStampKind.Content => "content-time-stamp",
+                    TimeStampKind.Signature => "signature-time-stamp",
+                    _ => "archive-time-stamp-v3",
+                } + "-" + (n++).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                if (!SignedData.TryParse(value, out SignedData? token, null, allowTrailingZeros: true) || token is null)
+                {
+                    findings.Add(new FormatFinding(name, "The time-stamp token cannot be read.", "RFC 3161 §2.4.2", Fatal: kind != TimeStampKind.Content));
+                    continue;
+                }
+
+                candidates.AddRange(token.Certificates.Where(c => !candidates.Contains(c)));
+                switch (kind)
+                {
+                    case TimeStampKind.Signature:
+                        stamps.Add(new TimeStampEvidence
+                        {
+                            Name = name,
+                            Kind = kind,
+                            Token = value,
+                            ComputeImprint = alg => CryptographicOperations.HashData(alg, si.Signature.Span),
+                            CoversSignature = true,
+                        });
+                        break;
+                    case TimeStampKind.Content:
+                        stamps.Add(new TimeStampEvidence
+                        {
+                            Name = name,
+                            Kind = kind,
+                            Token = value,
+                            ComputeImprint = alg => cms.HasEncapsulatedContent ? CryptographicOperations.HashData(alg, cms.EncapsulatedContent.Span)
+                                : detached.IsEmpty ? [] : CryptographicOperations.HashData(alg, detached.Span),
+                        });
+                        break;
+                    default:
+                        AddArchive(cms, si, detached, token, name, value, stamps, findings);
+                        break;
+                }
+            }
+        }
+    }
+
+    private static void AddArchive(SignedData cms, SignerInfo si, ReadOnlyMemory<byte> detached, SignedData token, string name, ReadOnlyMemory<byte> value,
+        List<TimeStampEvidence> stamps, List<FormatFinding> findings)
+    {
+        // EN 319 122-1 §5.5.2: the time-stamp token's own signer carries the ats-hash-index-v3 that went into the imprint.
+        CmsAttributeEntry? index = token.Signers.Count == 1 ? token.Signers[0].FindUnsigned(CadesOids.AtsHashIndexV3) : null;
+        if (index is not { Values.Count: 1 })
+        {
+            findings.Add(new FormatFinding(name, "The archive time-stamp has no single ats-hash-index-v3 attribute.", "ETSI EN 319 122-1 §5.5.2"));
+            return;
+        }
+
+        ReadOnlyMemory<byte> hashIndex = index.Values[0];
+        List<string> missing = CadesArchive.MissingReferences(cms, si, hashIndex, out _);
+        foreach (string m in missing)
+        {
+            findings.Add(new FormatFinding("ats-hash-index-v3", m, "ETSI EN 319 122-1 §5.5.2"));
+        }
+
+        stamps.Add(new TimeStampEvidence
+        {
+            Name = name,
+            Kind = TimeStampKind.Archive,
+            Token = value,
+            CoversSignature = true,
+            CoversValidationData = true,
+            CoversPreviousTimeStamps = true,
+            ComputeImprint = alg =>
+            {
+                // The index fixes its own hash algorithm; an imprint of another algorithm cannot be built from it (§5.5.2).
+                if (missing.Count > 0 || !DigestNames.TryGetOid(alg, out string? oid) || oid is null || !IndexUses(hashIndex.Span, oid))
+                {
+                    return [];
+                }
+
+                byte[] contentHash;
+                try
+                {
+                    contentHash = CadesArchive.ContentHash(cms, si, alg, detached);
+                }
+                catch (CadesException)
+                {
+                    return [];
+                }
+
+                return CadesArchive.Imprint(cms, si, alg, contentHash, hashIndex.ToArray());
+            },
+        });
+    }
+
+    private static bool IndexUses(ReadOnlySpan<byte> hashIndex, string oid)
+    {
+        try
+        {
+            var r = new Asn1Reader(hashIndex, Asn1Rules.Ber);
+            Asn1Reader seq = r.ReadSequence();
+            Asn1Reader alg = seq.ReadSequence();
+            return alg.ReadObjectIdentifier() == oid;
+        }
+        catch (Asn1ParseException)
+        {
+            return false;
+        }
+    }
+
+    private static DateTimeOffset? ReadSigningTime(SignerInfo si)
+    {
+        if (si.FindSigned(CmsOids.SigningTime) is not { Values.Count: 1 } t)
+        {
+            return null;
+        }
+
+        try
+        {
+            var r = new Asn1Reader(t.Values[0].Span, Asn1Rules.Ber);
+            return r.ReadTime();
+        }
+        catch (Asn1ParseException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>RFC 5035 §4 ESSCertIDv2 and RFC 2634 §5.4 ESSCertID: the first certificate named by the attribute.</summary>
+    private static SigningCertificateReference? ReadSigningCertificate(SignerInfo si)
+    {
+        CmsAttributeEntry? v2 = si.FindSigned(CmsOids.SigningCertificateV2);
+        CmsAttributeEntry? a = v2 ?? si.FindSigned(CmsOids.SigningCertificate);
+        if (a is not { Values.Count: 1 })
+        {
+            return null;
+        }
+
+        try
+        {
+            var top = new Asn1Reader(a.Values[0].Span, Asn1Rules.Ber);
+            Asn1Reader sc = top.ReadSequence();
+            Asn1Reader certs = sc.ReadSequence();
+            Asn1Reader id = certs.ReadSequence();
+            string hashOid = v2 is not null ? KnownOids.Sha256 : KnownOids.Sha1;
+            if (v2 is not null && id.HasData && id.PeekTag() == Asn1Tag.Sequence)
+            {
+                Asn1Reader alg = id.ReadSequence();
+                hashOid = alg.ReadObjectIdentifier();
+            }
+
+            byte[] certHash = id.ReadOctetString().ToArray();
+            DistinguishedName? issuer = null;
+            ReadOnlyMemory<byte> serial = default;
+            if (id.HasData)
+            {
+                Asn1Reader issuerSerial = id.ReadSequence();
+                Asn1Reader names = issuerSerial.ReadSequence();
+                while (names.HasData)
+                {
+                    ReadOnlySpan<byte> gn = names.ReadEncodedValue();
+                    if (issuer is null && gn.Length > 0 && gn[0] == 0xA4)
+                    {
+                        // directoryName [4] EXPLICIT Name
+                        var inner = new Asn1Reader(gn, Asn1Rules.Ber);
+                        Asn1Reader explicitName = inner.ReadSequence(Asn1Tag.Context(4, true));
+                        issuer = DistinguishedName.Parse(explicitName.ReadEncodedValue().ToArray());
+                    }
+                }
+
+                serial = issuerSerial.ReadIntegerBytes().ToArray();
+            }
+
+            return DigestNames.TryGetHashAlgorithmName(hashOid, out HashAlgorithmName hn)
+                ? new SigningCertificateReference { DigestAlgorithm = hn, CertificateDigest = certHash, Issuer = issuer, SerialNumber = serial }
+                : null;
+        }
+        catch (Asn1ParseException)
+        {
+            return null;
+        }
+        catch (X509ParseException)
+        {
+            return null;
+        }
+    }
+
+    private static SignaturePolicyIdentifier? ReadPolicy(SignerInfo si)
+    {
+        if (si.FindSigned(CadesOids.SignaturePolicyId) is not { Values.Count: 1 } p)
+        {
+            return null;
+        }
+
+        try
+        {
+            var top = new Asn1Reader(p.Values[0].Span, Asn1Rules.Ber);
+            if (top.TryReadNull())
+            {
+                return null; // signaturePolicyImplied
+            }
+
+            top = new Asn1Reader(p.Values[0].Span, Asn1Rules.Ber);
+            Asn1Reader id = top.ReadSequence();
+            string oid = id.ReadObjectIdentifier();
+            Asn1Reader hashAndValue = id.ReadSequence();
+            Asn1Reader alg = hashAndValue.ReadSequence();
+            string hashOid = alg.ReadObjectIdentifier();
+            byte[] digest = hashAndValue.ReadOctetString().ToArray();
+            return new SignaturePolicyIdentifier(oid, DigestNames.TryGetHashAlgorithmName(hashOid, out HashAlgorithmName hn) ? hn : null, digest);
+        }
+        catch (Asn1ParseException)
+        {
+            return null;
+        }
+    }
+}
