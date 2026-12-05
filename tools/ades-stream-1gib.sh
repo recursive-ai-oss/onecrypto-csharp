@@ -15,6 +15,9 @@ for level in basic timestamped; do
   /usr/bin/time -f "$level sign ($mib MiB): %e s, peak RSS %M KiB" "$cli" sign "$work/pki" "$work/in" $level
   /usr/bin/time -f "$level verify ($mib MiB): %e s, peak RSS %M KiB" "$cli" verify "$work/pki" "$work/in"
 done
+# Raise the time-stamped signature to B-LTA (reads the content again for the archive time-stamp), then verify it.
+/usr/bin/time -f "archive augment ($mib MiB): %e s, peak RSS %M KiB" "$cli" augment "$work/pki" "$work/in"
+/usr/bin/time -f "archive verify ($mib MiB): %e s, peak RSS %M KiB" "$cli" verify "$work/pki" "$work/in"
 # A changed last byte must fail.
 printf '\x01' | dd of="$work/in" bs=1 seek=$((mib * 1048576 - 1)) conv=notrunc status=none
 if "$cli" verify "$work/pki" "$work/in"; then echo "TAMPERED FILE ACCEPTED"; exit 1; else echo "tampered file refused"; fi
