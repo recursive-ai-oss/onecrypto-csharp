@@ -178,6 +178,14 @@ if (!OneCrypto.Smoke.MlKemSmoke.Run())
     return 1;
 }
 
+if (!OneCrypto.Smoke.OpenPgpSmoke.RunPostQuantum())
+{
+    Console.Error.WriteLine("the post-quantum OpenPGP round trips failed in the browser runtime");
+    return 1;
+}
+
+Console.WriteLine("openpgp post-quantum: ML-DSA, SLH-DSA and ML-KEM round trips ok");
+
 if (!OneCrypto.Smoke.FallbackSmoke.Run())
 {
     Console.Error.WriteLine("platform-gap code failed");
