@@ -3,7 +3,7 @@
 #
 #   tests/AndroidSmoke/run.sh <work dir>
 #
-# Needs: a JDK 17 or newer (JAVA_HOME or `java` on PATH), /dev/kvm that you can open, curl and unzip. Everything else is fetched into
+# Needs: a full JDK 17 or 21 with `jar` and `keytool` (set JAVA_HOME if the default java is a newer or partial one), /dev/kvm that you can open, curl and unzip. Everything else is fetched into
 # <work dir>: the .NET SDK and its android workload, and (unless ANDROID_HOME/~/android-sdk already has them) the Android SDK, whose
 # licence prompts tools/fetch-android-sdk.sh answers. The emulator's AVD, adb's key and its server all live under <work dir>, on a
 # private adb port, so a shared adb server or an existing emulator is never touched.
@@ -40,7 +40,7 @@ rm -rf "$out"
 extra=()
 [ "${AOT:-0}" = 1 ] && extra+=(-p:PublishAot=true)
 ONECRYPTO_ARTIFACTS="$work/artifacts" dotnet publish "$here/OneCrypto.AndroidSmoke.csproj" -c Release -r "$rid" -v quiet -clp:NoSummary \
-  -p:AndroidSdkDirectory="$sdk" -p:AndroidKeyStore=true -p:AndroidSigningKeyStore="$ks" -p:AndroidSigningKeyAlias=smoke \
+  ${JAVA_HOME:+-p:JavaSdkDirectory="$JAVA_HOME"} -p:AndroidSdkDirectory="$sdk" -p:AndroidKeyStore=true -p:AndroidSigningKeyStore="$ks" -p:AndroidSigningKeyAlias=smoke \
   -p:AndroidSigningStorePass=smokepass -p:AndroidSigningKeyPass=smokepass "${extra[@]}" -o "$out" | tee "$work/build.log"
 apk="$(ls "$out"/*-Signed.apk 2>/dev/null | head -1 || true)"
 [ -n "$apk" ] || { echo "no signed apk in $out" >&2; exit 1; }
@@ -85,12 +85,13 @@ log="$work/smoke.log"
 : > "$log"
 deadline=$((SECONDS + timeout_s))
 while [ $SECONDS -lt $deadline ]; do
-  "$adb" -s "$serial" logcat -d -s OneCrypto:I OneCrypto:E AndroidRuntime:E | sed 's/^[0-9-]* [0-9:.]* *[0-9]* *[0-9]* [IEWD] OneCrypto: *//' > "$log"
+  "$adb" -s "$serial" logcat -d -v threadtime OneCrypto:I AndroidRuntime:E "*:S" | sed -e 's/^[0-9-]* [0-9:.]* *[0-9]* *[0-9]* [IEWD] OneCrypto: *//' -e 's/^<blank>$//' > "$log"
   grep -q 'SMOKE-RESULT' "$log" && break
   # the app died without a result
   "$adb" -s "$serial" shell pidof "$pkg" >/dev/null 2>&1 || { sleep 10; grep -q 'SMOKE-RESULT' "$log" && break; grep -q 'FATAL' "$log" && break; }
   sleep 5
 done
+"$adb" -s "$serial" logcat -d > "$work/logcat-full.log" 2>&1 || true
 "$adb" -s "$serial" logcat -d -b crash > "$work/crash.log" 2>&1 || true
 grep -E '^(STEP|PLATFORM|SMOKE-RESULT)' "$log" || true
 grep -q '^SMOKE-RESULT PASS' "$log" || { echo "smoke did not pass; see $log and $work/crash.log" >&2; exit 1; }

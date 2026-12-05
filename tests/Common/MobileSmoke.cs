@@ -11,7 +11,7 @@ namespace OneCrypto.Smoke;
 /// The phone smoke: one list of steps run by both the iOS and the Android app. Each step prints <c>STEP name PASS</c>, <c>STEP name FAIL
 /// reason</c> or <c>STEP name UNSUPPORTED reason</c> (the platform lacks a primitive and the library said so with a typed
 /// <see cref="AlgorithmNotSupportedException"/>), then the platform's availability section, then one <c>SMOKE-RESULT</c> line. An
-/// unsupported step is a result the availability table has to explain, so it fails the run unless <paramref name="allowUnsupported"/>
+/// unsupported step is a result the availability table has to explain, so it fails the run unless <c>allowUnsupported</c>
 /// lists it.
 /// </summary>
 internal static class MobileSmoke

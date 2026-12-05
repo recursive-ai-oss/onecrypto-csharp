@@ -180,3 +180,31 @@ The `win-x64` section was generated on the `windows-latest` CI image (the build 
 | ML-DSA on the platform | not supported | FIPS mode and OS/HSM keys only |
 | SLH-DSA on the platform | not supported | FIPS mode and OS/HSM keys only |
 <!-- end -->
+
+<!-- platform: android-x64 -->
+### android-x64
+
+| Algorithm | Provided by | Note |
+| --- | --- | --- |
+| SHA3-224 | managed fallback | the platform has no SHA3-224 at all |
+| SHA3-256 | managed fallback |  |
+| SHA3-384 | managed fallback |  |
+| SHA3-512 | managed fallback |  |
+| SHAKE128 | managed fallback |  |
+| SHAKE256 | managed fallback |  |
+| ChaCha20-Poly1305 | platform |  |
+| RSA verify (PKCS#1 v1.5, PSS) | platform | verify-only managed fallback where the platform cannot |
+| ECDSA verify P-256, P-384, P-521 | platform | verify-only managed fallback where the platform cannot |
+| ECDSA verify brainpoolP256r1 | managed fallback | verify-only managed fallback where the platform cannot |
+| ECDSA verify brainpoolP384r1 | managed fallback | verify-only managed fallback where the platform cannot |
+| ECDSA verify brainpoolP512r1 | managed fallback | verify-only managed fallback where the platform cannot |
+| AES (ECB, CBC, GCM), and OCB, EAX and key wrap over it | platform |  |
+| AES-GCM (CMS AuthEnvelopedData, PKCS #8 and OpenSSH keys) | platform |  |
+| AES-CCM (CMS AuthEnvelopedData when asked for) | platform |  |
+| RSA sign, decrypt | platform | no fallback: private-key operations are never done in managed code |
+| ECDSA, ECDH sign and agree | platform | no fallback: private-key operations are never done in managed code |
+| ML-KEM, ML-DSA, SLH-DSA, LMS/HSS, XMSS/XMSS^MT | library | the library's own implementation, on every platform |
+| ML-KEM on the platform | not supported | FIPS mode and OS/HSM keys only |
+| ML-DSA on the platform | not supported | FIPS mode and OS/HSM keys only |
+| SLH-DSA on the platform | not supported | FIPS mode and OS/HSM keys only |
+<!-- end -->

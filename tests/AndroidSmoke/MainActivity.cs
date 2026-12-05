@@ -45,7 +45,9 @@ public sealed class MainActivity : Activity
         {
             if (value == '\n')
             {
-                Flush();
+                // logcat drops empty messages; a marker keeps blank lines so the availability section stays byte-identical.
+                Log.Info(Tag, _line.Length == 0 ? "<blank>" : _line.ToString());
+                _line.Clear();
             }
             else if (value != '\r')
             {
