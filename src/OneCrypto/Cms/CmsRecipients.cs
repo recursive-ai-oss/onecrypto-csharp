@@ -653,6 +653,9 @@ public abstract class CmsRecipient
             byte[] secret;
             if (_cert.PublicKey.KeyAlgorithm == KeyAlgorithm.CompositeMlKem)
             {
+                // FIPS mode never falls back to the library's own ML-KEM, and the platform has no composite: refuse rather than switch silently.
+                Platform.Require("Composite ML-KEM", !UsePlatform, "FIPS mode sends ML-KEM to the platform, which has no composite ML-KEM");
+
                 // draft-ietf-lamps-pq-composite-kem §3.2: the composite is a drop-in KEM whose shared secret is already 256 bits.
                 _ = CompositeMlKem.TryFromOid(_cert.PublicKey.Algorithm.Oid, out CompositeMlKemSet cset);
                 secret = CompositeMlKemPublicKey.FromBytes(cset, _cert.PublicKey.KeyBits.Span).Encapsulate(out ciphertext);

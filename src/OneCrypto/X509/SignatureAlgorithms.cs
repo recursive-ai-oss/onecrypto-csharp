@@ -210,6 +210,9 @@ internal static class SignatureAlgorithms
                         false => Fail(SignatureStatus.Invalid, $"The {name} signature does not verify.", "RFC 8032 §5"),
                         _ => Fail(SignatureStatus.AlgorithmNotSupported, $"{name} is not available in this build on {RuntimeInformation.OSDescription}.", "RFC 8410"),
                     };
+                case var o when IsComposite(o) && platformPq:
+                    // FIPS mode never falls back to the library's own ML-DSA, and the platform has no composite: refuse rather than switch silently.
+                    return Fail(SignatureStatus.AlgorithmNotSupported, $"{name} is not available in FIPS mode: the platform has no composite ML-DSA.", "FIPS 204");
                 case var o when IsComposite(o):
                     return PostQuantum.VerifyCompositeMlDsa(key, default, data, signature, name);
                 case var o when o is KnownOids.MlDsa44 or KnownOids.MlDsa65 or KnownOids.MlDsa87:

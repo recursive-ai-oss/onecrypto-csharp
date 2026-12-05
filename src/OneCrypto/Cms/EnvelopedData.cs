@@ -293,17 +293,29 @@ internal static class RecipientOpener
             return null;
         }
 
-        int kekBytes = CmsCiphers.WrapKeyBytes(ri.Wrap.Oid);
-        if (kekBytes == 0 || kekBytes != ri.KekLength)
+        try
         {
-            return null;
-        }
+            int kekBytes = CmsCiphers.WrapKeyBytes(ri.Wrap.Oid);
+            if (kekBytes == 0 || kekBytes != ri.KekLength)
+            {
+                return null;
+            }
 
-        byte[] kek = CmsCiphers.KemKek(ri.Kdf.Oid, ss, ri.Wrap, ri.KekLength, ri.Ukm.Span);
-        CryptographicOperations.ZeroMemory(ss);
-        byte[]? cek = CmsCiphers.Unwrap(ri.Wrap.Oid, kek, ri.EncryptedKey.Span);
-        CryptographicOperations.ZeroMemory(kek);
-        return cek;
+            byte[] kek = CmsCiphers.KemKek(ri.Kdf.Oid, ss, ri.Wrap, ri.KekLength, ri.Ukm.Span);
+            try
+            {
+                return CmsCiphers.Unwrap(ri.Wrap.Oid, kek, ri.EncryptedKey.Span);
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(kek);
+            }
+        }
+        finally
+        {
+            // The KEM secret is wiped on every path, including a refused wrap size and an unsupported KDF.
+            CryptographicOperations.ZeroMemory(ss);
+        }
     }
 
     /// <summary>The version of EnvelopedData and AuthEnvelopedData's recipient-dependent rule (RFC 5652 §6.1).</summary>
