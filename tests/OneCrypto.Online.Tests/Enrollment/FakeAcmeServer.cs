@@ -56,6 +56,9 @@ internal sealed class FakeAcmeServer : ITransport
 
     public bool RejectChallenge { get; set; }
 
+    /// <summary>When set, every authorization names this identifier instead of the order's: a server that does not answer for what was asked.</summary>
+    public string? AuthorizationIdentifierOverride { get; set; }
+
     public bool OfferAlternate { get; set; }
 
     public bool RevocationWithCertKeyOnly { get; set; }
@@ -304,7 +307,7 @@ internal sealed class FakeAcmeServer : ITransport
 
         string name = _orderNames["1"][int.Parse(id) - 1];
         bool wild = name.StartsWith('*');
-        string bare = wild ? name[2..] : name;
+        string bare = AuthorizationIdentifierOverride ?? (wild ? name[2..] : name);
         string error = status == "invalid" ? ",\"error\":{\"type\":\"urn:ietf:params:acme:error:unauthorized\",\"detail\":\"no such token\"}" : string.Empty;
         string chall = $"[{{\"type\":\"http-01\",\"url\":\"{Base}/chall/{id}\",\"status\":\"{status}\",\"token\":\"{Token(id, 'h')}\"{error}}},{{\"type\":\"dns-01\",\"url\":\"{Base}/chall/{id}\",\"status\":\"{status}\",\"token\":\"{Token(id, 'd')}\"}},{{\"type\":\"tls-alpn-01\",\"url\":\"{Base}/chall/{id}\",\"status\":\"{status}\",\"token\":\"{Token(id, 't')}\"}}]";
         return Json(200, $"{{\"status\":\"{status}\",\"identifier\":{{\"type\":\"dns\",\"value\":\"{bare}\"}},\"challenges\":{chall}{(wild ? ",\"wildcard\":true" : string.Empty)}}}", ("Retry-After", "0"));

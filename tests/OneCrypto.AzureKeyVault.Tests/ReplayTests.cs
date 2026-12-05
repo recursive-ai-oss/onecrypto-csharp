@@ -83,6 +83,18 @@ public class ReplayTests
     }
 
     [Fact]
+    public void TheScrubberRemovesCallerIdentifiersFromABodyAndRefusesAToken()
+    {
+        // A 403 from a vault names the application, object and tenant of the caller in its message.
+        const string Forbidden = "{\"error\":{\"code\":\"Forbidden\",\"message\":\"Caller: appid=11111111-2222-3333-4444-555555555555;oid=aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee;iss=https://sts.windows.net/99999999-8888-7777-6666-555555555555/\"}}";
+        Exchange e = Scrubber.Scrub("POST", new Uri("https://myvault.vault.azure.net/keys/k/v/sign?api-version=7.5"), null, 403, [], Forbidden, new Dictionary<string, string>(), "myvault.vault.azure.net");
+        Assert.DoesNotContain("11111111", e.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain("aaaaaaaa", e.Body, StringComparison.Ordinal);
+        Assert.DoesNotContain("99999999", e.Body, StringComparison.Ordinal);
+        Assert.Throws<InvalidOperationException>(() => Scrubber.Scrub("GET", new Uri("https://myvault.vault.azure.net/keys"), null, 200, [], "{\"debug\":\"eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl\"}", new Dictionary<string, string>(), "myvault.vault.azure.net"));
+    }
+
+    [Fact]
     public void TheScrubberDropsRequestSecretsAndRewritesWhatItKeeps()
     {
         var aliases = new Dictionary<string, string> { ["real-key"] = "sample-rsa-key" };

@@ -66,6 +66,12 @@ public sealed partial class AcmeClient
         foreach (Uri authUrl in order.Authorizations)
         {
             AcmeAuthorization auth = await GetAuthorizationAsync(authUrl, cancellationToken).ConfigureAwait(false);
+            if (!IsForRequestedIdentifier(auth, identifiers))
+            {
+                // The identifier goes into a DNS record name or a path of the caller's responder: it has to be one the caller asked for, not whatever the server wrote.
+                throw new EnrollmentException(EnrollmentFailure.VerificationFailed, $"the server returned an authorization for {auth.Identifier.Type} \"{auth.Identifier.Value}\", which was not requested");
+            }
+
             if (auth.Status == "valid")
             {
                 continue;
@@ -104,6 +110,34 @@ public sealed partial class AcmeClient
         CertificateSigningRequest csr = AcmeCsr.Create(identifiers, certificateKey);
         order = await FinalizeAsync(order, csr, cancellationToken).ConfigureAwait(false);
         return await DownloadCertificateAsync(order, certificateKey.PublicKey, cancellationToken).ConfigureAwait(false);
+    }
+}
+
+public sealed partial class AcmeClient
+{
+    // RFC 8555 §7.1.4: the identifier of a wildcard authorization is the base domain, with "wildcard": true; the order names it as "*." plus that domain.
+    internal static bool IsForRequestedIdentifier(AcmeAuthorization auth, IReadOnlyList<AcmeIdentifier> requested)
+    {
+        foreach (AcmeIdentifier want in requested)
+        {
+            if (!string.Equals(want.Type, auth.Identifier.Type, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            string name = auth.Wildcard ? "*." + auth.Identifier.Value : auth.Identifier.Value;
+            if (string.Equals(want.Value, name, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            if (want.Type == "ip" && IPAddress.TryParse(want.Value, out IPAddress? a) && IPAddress.TryParse(auth.Identifier.Value, out IPAddress? b) && a.Equals(b))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }
 

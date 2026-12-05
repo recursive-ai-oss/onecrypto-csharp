@@ -480,7 +480,7 @@ public sealed class CmpClient
             throw new EnrollmentException(EnrollmentFailure.VerificationFailed, "the response's recipNonce is not the nonce that was sent");
         }
 
-        if (!_options.Protection.VerifyResponse(response, _options.TrustedServerCertificates, out string why, out _))
+        if (!_options.Protection.VerifyResponse(response, _options.TrustedServerCertificates, _options.Time.GetUtcNow(), out string why, out _))
         {
             // An unprotected error message is allowed to be read (RFC 9483 §3.6 lets a CA send one when it cannot protect it) but never believed as success.
             if (response.BodyType == CmpBodyType.Error && response.Protection.Length == 0)

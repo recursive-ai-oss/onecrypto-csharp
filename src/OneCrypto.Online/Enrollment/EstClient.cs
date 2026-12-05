@@ -15,6 +15,9 @@ public sealed class EstOptions
     /// <summary>The <c>Authorization</c> header to send for HTTP authentication (RFC 7030 §3.2.3), for example <c>Basic …</c>. Null sends none. It is never sent to another host if a redirect leaves it.</summary>
     public string? Authorization { get; init; }
 
+    /// <summary>Accept a base URL that is not <c>https</c>. False by default: EST runs inside TLS (RFC 7030 §3.3), and over plain HTTP the <see cref="Authorization"/> header, the CA certificates and the issued certificate would travel unprotected. Meant for a test server on a loopback address.</summary>
+    public bool AllowInsecureHttp { get; init; }
+
     /// <summary>The clock for <c>Retry-After</c> dates. Default: the system clock.</summary>
     public TimeProvider Time { get; init; } = TimeProvider.System;
 
@@ -92,8 +95,13 @@ public sealed class EstClient
     public EstClient(Uri baseUrl, EstOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(baseUrl);
-        _root = new Uri(baseUrl.AbsoluteUri.TrimEnd('/') + "/");
         _options = options ?? new EstOptions();
+        if (baseUrl.Scheme != Uri.UriSchemeHttps && !_options.AllowInsecureHttp)
+        {
+            throw new ArgumentException("EST is spoken over https (RFC 7030 §3.3); EstOptions.AllowInsecureHttp lifts this for a test server.", nameof(baseUrl));
+        }
+
+        _root = new Uri(baseUrl.AbsoluteUri.TrimEnd('/') + "/");
         _fetcher = _options.Fetcher ?? new Fetcher(new HttpTransport(), new FetchOptions { MaxResponseBytes = _options.MaxResponseBytes });
     }
 

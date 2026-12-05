@@ -71,4 +71,29 @@ public sealed class CmpProtectionTests
 
         Assert.Equal(HMACSHA256.HashData(k, m.ProtectedPart), m.Protection);
     }
+
+    [Fact]
+    public void ASignerCertificateIssuedByAPinnedCaMustBeInsideItsValidityPeriod()
+    {
+        using var caEc = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var leafEc = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using ISigningKey caKey = PrivateKey.FromECDsa(caEc);
+        using ISigningKey leafKey = PrivateKey.FromECDsa(leafEc);
+        var from = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        Certificate ca = CertificateBuilder.CreateSelfSigned(
+            new CertificateOptions { Subject = DistinguishedName.Parse("CN=cmp ca"), NotBefore = from.AddYears(-1), NotAfter = from.AddYears(10) }, X509Signer.FromKey(caKey));
+        Certificate leaf = CertificateBuilder.Create(
+            new CertificateOptions { Subject = DistinguishedName.Parse("CN=cmp server"), PublicKey = leafKey.PublicKey, NotBefore = from, NotAfter = from.AddDays(30) }, ca, X509Signer.FromKey(caKey));
+
+        // A message the server key signed, with the server certificate in extraCerts.
+        CmpProtection protection = CmpProtection.Signature(leaf, leafKey, []);
+        CmpMessage m = CaptureRequest(protection);
+
+        Assert.True(protection.VerifyResponse(m, [ca], from.AddDays(10), out string reason, out _), reason);
+        Assert.False(protection.VerifyResponse(m, [ca], from.AddDays(31), out reason, out _));
+        Assert.Contains("validity", reason, StringComparison.Ordinal);
+        Assert.False(protection.VerifyResponse(m, [ca], from.AddDays(-1), out _, out _));
+        // Pinning the server certificate itself is the caller's own decision and does not age out.
+        Assert.True(protection.VerifyResponse(m, [leaf], from.AddDays(400), out reason, out _), reason);
+    }
 }

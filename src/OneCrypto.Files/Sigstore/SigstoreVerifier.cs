@@ -171,6 +171,11 @@ public static class SigstoreVerifier
 
             signature = bundle.DsseSignatures[0].Signature;
             signedBytes = Pae(bundle.PayloadType!, bundle.Payload!.Value.Span);
+
+            // The envelope's signature only proves who signed the payload; what the payload is about has to be tied to the artifact the
+            // caller holds, or any artifact would verify against any envelope by the same signer (client spec §4.5, in-toto Statement subject).
+            (bool bound, string boundWhy) = DsseCoversArtifact(bundle.PayloadType!, bundle.Payload!.Value.Span, artifact);
+            Add("artifact-digest", bound, "the DSSE payload covers the artifact", boundWhy, Spec + " §4.5; in-toto Statement v1 subject");
         }
         else
         {
@@ -278,6 +283,64 @@ public static class SigstoreVerifier
         bool sigOk = signerKey is not null && VerifySig(signerKey, dsse, signedBytes, artifact, signature, bundle);
         Add("signature", sigOk, "the signature verifies under the signer's key", "the signature does not verify under the signer's key", Spec + " §4.5");
         return new SigstoreVerification(checks, identity, issuer, times.Count > 0 ? times.Min() : ca);
+    }
+
+    private const string InTotoPayloadType = "application/vnd.in-toto+json";
+
+    /// <summary>
+    /// Whether a DSSE payload is about the artifact: an in-toto statement must list the artifact's digest among its subjects; any other
+    /// payload type must be the artifact itself.
+    /// </summary>
+    internal static (bool Ok, string Why) DsseCoversArtifact(string payloadType, ReadOnlySpan<byte> payload, SigstoreArtifact artifact)
+    {
+        if (payloadType != InTotoPayloadType)
+        {
+            bool same = artifact.Bytes is { } bytes ? payload.SequenceEqual(bytes) : CryptographicOperations.FixedTimeEquals(SHA256.HashData(payload), artifact.Sha256);
+            return same ? (true, string.Empty) : (false, "the DSSE payload is not the artifact");
+        }
+
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(payload.ToArray(), new JsonDocumentOptions { MaxDepth = 32 });
+            if (doc.RootElement.ValueKind != JsonValueKind.Object || !doc.RootElement.TryGetProperty("subject", out JsonElement subjects) || subjects.ValueKind != JsonValueKind.Array)
+            {
+                return (false, "the in-toto statement has no subject list");
+            }
+
+            foreach (JsonElement subject in subjects.EnumerateArray())
+            {
+                if (subject.ValueKind != JsonValueKind.Object || !subject.TryGetProperty("digest", out JsonElement digests) || digests.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                foreach (JsonProperty d in digests.EnumerateObject())
+                {
+                    if (d.Value.ValueKind != JsonValueKind.String)
+                    {
+                        continue;
+                    }
+
+                    byte[]? mine = d.Name switch
+                    {
+                        "sha256" => artifact.Sha256,
+                        "sha384" when artifact.Bytes is not null => SHA384.HashData(artifact.Bytes),
+                        "sha512" when artifact.Bytes is not null => SHA512.HashData(artifact.Bytes),
+                        _ => null,
+                    };
+                    if (mine is not null && string.Equals(d.Value.GetString(), Convert.ToHexStringLower(mine), StringComparison.OrdinalIgnoreCase))
+                    {
+                        return (true, string.Empty);
+                    }
+                }
+            }
+
+            return (false, "no subject of the in-toto statement has the artifact's digest");
+        }
+        catch (Exception e) when (e is JsonException or InvalidOperationException)
+        {
+            return (false, "the DSSE payload is not a readable in-toto statement");
+        }
     }
 
     /// <summary>DSSE pre-authentication encoding: <c>DSSEv1 SP len(type) SP type SP len(body) SP body</c>.</summary>

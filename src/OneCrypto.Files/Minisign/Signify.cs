@@ -197,6 +197,12 @@ public sealed class SignifySecretKey : IDisposable
 
         uint rounds = (uint)((b[4] << 24) | (b[5] << 16) | (b[6] << 8) | b[7]);
         byte[] sk = b[40..104];
+        if (rounds > int.MaxValue)
+        {
+            // The count comes from the file: a number no key derivation could run is a limit error, never an arithmetic one.
+            throw new MinisignFormatException(SignifyFormatError.LimitExceeded, "the key derivation round count is larger than any implementation can run");
+        }
+
         if (rounds > 0)
         {
             byte[] stream = new byte[64];

@@ -427,7 +427,7 @@ public abstract class CmpProtection
 
     internal sealed record Prepared(AlgorithmIdentifier Algorithm, byte[] SenderKeyId, IReadOnlyList<Certificate> ExtraCertificates, DistinguishedName? Sender, Func<byte[], byte[]> Compute);
 
-    internal abstract bool VerifyResponse(CmpMessage response, IReadOnlyList<Certificate> trusted, out string reason, out Certificate? signer);
+    internal abstract bool VerifyResponse(CmpMessage response, IReadOnlyList<Certificate> trusted, DateTimeOffset now, out string reason, out Certificate? signer);
 
     internal sealed class MacProtection : CmpProtection
     {
@@ -486,7 +486,7 @@ public abstract class CmpProtection
             });
         }
 
-        internal override bool VerifyResponse(CmpMessage response, IReadOnlyList<Certificate> trusted, out string reason, out Certificate? signer)
+        internal override bool VerifyResponse(CmpMessage response, IReadOnlyList<Certificate> trusted, DateTimeOffset now, out string reason, out Certificate? signer)
         {
             signer = null;
             reason = string.Empty;
@@ -642,7 +642,7 @@ public abstract class CmpProtection
             return new Prepared(signer.SignatureAlgorithm, _certificate.SubjectKeyIdentifier?.KeyIdentifier.ToArray() ?? [], [_certificate, .. _extra], _certificate.Subject, part => signer.Sign(part));
         }
 
-        internal override bool VerifyResponse(CmpMessage response, IReadOnlyList<Certificate> trusted, out string reason, out Certificate? signer)
+        internal override bool VerifyResponse(CmpMessage response, IReadOnlyList<Certificate> trusted, DateTimeOffset now, out string reason, out Certificate? signer)
         {
             signer = null;
             reason = string.Empty;
@@ -665,6 +665,13 @@ public abstract class CmpProtection
                 bool issued = !pinned && trusted.Any(t => c.Issuer.Matches(t.Subject) && c.VerifySignature(t).IsValid);
                 if (!pinned && !issued)
                 {
+                    continue;
+                }
+
+                // A pinned certificate is trusted as the caller chose it. One that a pinned CA issued has to be inside its validity period now.
+                if (issued && (now < c.NotBefore || now > c.NotAfter))
+                {
+                    reason = "the signer certificate is outside its validity period";
                     continue;
                 }
 

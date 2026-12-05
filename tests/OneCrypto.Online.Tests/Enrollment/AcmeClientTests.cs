@@ -84,6 +84,22 @@ public sealed class AcmeClientTests
     }
 
     [Fact]
+    public async Task AnAuthorizationForAnIdentifierThatWasNotRequestedIsRefusedBeforeAnythingIsPresented()
+    {
+        // The identifier ends up in a DNS record name or a hook argument of the caller's responder, so a server must not be able to choose it.
+        var server = new FakeAcmeServer { AuthorizationIdentifierOverride = "victim.example.net" };
+        using ISigningKey account = NewKey();
+        using ISigningKey certKey = NewKey();
+        using var client = new AcmeClient(Directory, account, Options(server));
+        await client.NewAccountAsync();
+        var captured = new Captured();
+        EnrollmentException ex = await Assert.ThrowsAsync<EnrollmentException>(async () =>
+            await client.ObtainCertificateAsync([AcmeIdentifier.Dns("a.example.org")], certKey, captured.Http()));
+        Assert.Equal(EnrollmentFailure.VerificationFailed, ex.Failure);
+        Assert.Empty(captured.Presented);
+    }
+
+    [Fact]
     public async Task AWildcardNameIsAnsweredByDns01Only()
     {
         var server = new FakeAcmeServer();

@@ -365,6 +365,9 @@ public sealed class AgeScryptIdentity : AgeIdentity
     public AgeScryptIdentity(string passphrase, int maxWorkFactor = 22)
     {
         ArgumentNullException.ThrowIfNull(passphrase);
+        // 1 << 30 is the largest N the scrypt implementation takes; a larger limit would only wrap the shift.
+        ArgumentOutOfRangeException.ThrowIfLessThan(maxWorkFactor, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(maxWorkFactor, 30);
         _passphrase = Encoding.UTF8.GetBytes(passphrase);
         MaxWorkFactor = maxWorkFactor;
     }

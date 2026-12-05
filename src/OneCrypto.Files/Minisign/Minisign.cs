@@ -349,7 +349,13 @@ public sealed class MinisignSecretKey : IDisposable
             p = (int)(maxRp / r);
         }
 
-        return (checked((int)(1UL << log2)), r, Math.Max(p, 1));
+        if (log2 > 30)
+        {
+            // The cost parameters come from the file; a work factor that does not fit an int is over every limit.
+            throw new MinisignFormatException(SignifyFormatError.LimitExceeded, "the key derivation cost in the file is larger than any implementation can run");
+        }
+
+        return (1 << log2, r, Math.Max(p, 1));
     }
 
     private static byte[] Checksum(ReadOnlySpan<byte> keyId, ReadOnlySpan<byte> secret64)

@@ -48,6 +48,8 @@ public static class Scrubber
 {
     public const string AliasHost = "example-vault.vault.azure.net";
     private static readonly string[] KeptHeaders = ["Content-Type", "Retry-After", "WWW-Authenticate"];
+    // A JSON Web Token: three base64url parts, the first starting with the encoding of '{"'.
+    private static readonly Regex Token = new("eyJ[A-Za-z0-9_-]{6,}\\.[A-Za-z0-9_-]{6,}(\\.[A-Za-z0-9_-]*)?", RegexOptions.Compiled);
     private static readonly Regex Guid = new("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", RegexOptions.Compiled);
 
     public static Exchange Scrub(string method, Uri uri, string? request, int status, IEnumerable<KeyValuePair<string, string>> headers, string? body, IReadOnlyDictionary<string, string> aliases, string realHost)
@@ -58,6 +60,14 @@ public static class Scrubber
             foreach (KeyValuePair<string, string> a in aliases)
             {
                 s = s.Replace(a.Key, a.Value, StringComparison.Ordinal);
+            }
+
+            // A refusal from the vault names the caller (application, object and tenant identifiers) in its body, and a request or path can carry
+            // an identifier too: none of them belongs in a recording.
+            s = Guid.Replace(s, "00000000-0000-0000-0000-000000000000");
+            if (Token.IsMatch(s))
+            {
+                throw new InvalidOperationException("The exchange contains something that looks like an access token; nothing was recorded.");
             }
 
             return s;
@@ -76,7 +86,7 @@ public static class Scrubber
             if (KeptHeaders.Contains(h.Key, StringComparer.OrdinalIgnoreCase))
             {
                 // A sign-in challenge names the tenant by its identifier: that is an account identifier, not part of the protocol.
-                e.Headers[h.Key] = Guid.Replace(Fix(h.Value), "00000000-0000-0000-0000-000000000000");
+                e.Headers[h.Key] = Fix(h.Value);
             }
         }
 

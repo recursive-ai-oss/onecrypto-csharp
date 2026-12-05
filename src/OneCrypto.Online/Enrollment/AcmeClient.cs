@@ -684,7 +684,7 @@ public sealed partial class AcmeClient : IDisposable
                 _nonce = ValidNonce(HeaderLookup.First(r.Headers, "Replay-Nonce"));
                 if (r.IsSuccess)
                 {
-                    return new AcmeResponse(r.Body, r.Headers, HeaderLookup.First(r.Headers, "Location") is { } loc ? new Uri(url, loc) : null);
+                    return new AcmeResponse(r.Body, r.Headers, ReadLocation(url, HeaderLookup.First(r.Headers, "Location")));
                 }
 
                 AcmeProblem problem = AcmeProblem.Read(r.Body);
@@ -711,6 +711,17 @@ public sealed partial class AcmeClient : IDisposable
         {
             _gate.Release();
         }
+    }
+
+    // The Location of a created account or order is used as the key id and as the next request's target, so it has to be an http(s) URL.
+    private static Uri? ReadLocation(Uri request, string? location)
+    {
+        if (location is null)
+        {
+            return null;
+        }
+
+        return Uri.TryCreate(request, location, out Uri? u) && u.Scheme is "http" or "https" ? u : throw JsonIn.Bad("the Location header is not an http(s) URL");
     }
 
     private sealed record AcmeResponse(ReadOnlyMemory<byte> Body, IReadOnlyList<KeyValuePair<string, string>> Headers, Uri? Location);
