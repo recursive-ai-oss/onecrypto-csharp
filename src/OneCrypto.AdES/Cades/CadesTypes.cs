@@ -254,6 +254,9 @@ public sealed class CadesAugmentOptions
     /// <summary>The signed content of a detached signature. Needed only for an archive time-stamp whose hash differs from the signature's own digest algorithm.</summary>
     public ReadOnlyMemory<byte> DetachedContent { get; init; }
 
+    /// <summary>Digests of a detached content that was streamed past a hash, by algorithm (set by the streaming entry points; used for the archive time-stamp's content hash).</summary>
+    internal IReadOnlyDictionary<HashAlgorithmName, byte[]>? DetachedContentDigests { get; init; }
+
     /// <summary>
     /// Add one more archive-time-stamp-v3 even when the signature already has one, covering the earlier ones and any validation data collected now
     /// (EN 319 122-1 §5.5.3, renewal before the previous time-stamp's algorithms or certificates expire). Default false.

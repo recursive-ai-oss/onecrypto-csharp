@@ -14,6 +14,13 @@ namespace RecursiveAI.OneCrypto.AdES.Cades;
 /// </summary>
 public static class CadesReader
 {
+    // content-type, message-digest and signing-time (RFC 5652 §11.1–§11.3), ESS signing-certificate and -v2 (RFC 2634 §5.4, RFC 5035 §3), signature-policy-identifier,
+    // content-hints and mime-type (EN 319 122-1 §5.2: cardinality 0 or 1).
+    private static readonly HashSet<string> SingleInstance = new(StringComparer.Ordinal)
+    {
+        CmsOids.ContentType, CmsOids.MessageDigest, CmsOids.SigningTime, CmsOids.SigningCertificateV2, CmsOids.SigningCertificate, CadesOids.SignaturePolicyId, CadesOids.ContentHints, CadesOids.MimeType,
+    };
+
     /// <summary>The baseline level a signer reaches by structure (EN 319 122-1 §6.3, table 1). It says what is present, not whether it validates.</summary>
     /// <param name="cms">The message.</param>
     /// <param name="signer">One of its signers.</param>
@@ -60,7 +67,10 @@ public static class CadesReader
     /// </summary>
     /// <param name="cms">The message.</param>
     /// <param name="detachedContent">The signed data of a detached signature, or empty.</param>
-    public static IReadOnlyList<SignatureValidationInput> ToValidationInputs(SignedData cms, ReadOnlyMemory<byte> detachedContent = default)
+    public static IReadOnlyList<SignatureValidationInput> ToValidationInputs(SignedData cms, ReadOnlyMemory<byte> detachedContent = default) =>
+        ToValidationInputs(cms, new DetachedContent(detachedContent, null));
+
+    internal static IReadOnlyList<SignatureValidationInput> ToValidationInputs(SignedData cms, DetachedContent detachedContent)
     {
         ArgumentNullException.ThrowIfNull(cms);
         var list = new List<SignatureValidationInput>();
@@ -72,13 +82,29 @@ public static class CadesReader
         return list;
     }
 
-    private static SignatureValidationInput BuildInput(SignedData cms, SignerInfo si, ReadOnlyMemory<byte> detached, string id, ReadOnlyMemory<byte>? parentSignature)
+    private static SignatureValidationInput BuildInput(SignedData cms, SignerInfo si, DetachedContent detached, string id, ReadOnlyMemory<byte>? parentSignature)
     {
         var findings = new List<FormatFinding>();
         bool counter = parentSignature is not null;
-        ReadOnlyMemory<byte> content = counter ? parentSignature!.Value : cms.HasEncapsulatedContent ? cms.EncapsulatedContent : detached;
+        ReadOnlyMemory<byte> content = counter ? parentSignature!.Value : cms.HasEncapsulatedContent ? cms.EncapsulatedContent : detached.Bytes;
         bool haveContent = counter || cms.HasEncapsulatedContent || !detached.IsEmpty;
         HashAlgorithmName hash = DigestNames.TryGetHashAlgorithmName(si.DigestAlgorithm.Oid, out HashAlgorithmName h) ? h : default;
+
+        // The issuer name of the signer identifier is received data: a name that cannot be read is a finding, never an exception (RFC 5652 §5.3, issuerAndSerialNumber).
+        DistinguishedName? signerIssuer = null;
+        if (!si.Identifier.Issuer.IsEmpty && !DistinguishedName.TryParse(si.Identifier.Issuer, out signerIssuer))
+        {
+            findings.Add(new FormatFinding("signer-identifier", "The issuer name in the signer identifier cannot be read.", "RFC 5652 §5.3"));
+        }
+
+        // These signed attributes occur once: a second instance would let a verifier and a reader pick different values for the same signature.
+        foreach (IGrouping<string, CmsAttributeEntry> g in (si.SignedAttributes ?? []).GroupBy(static a => a.Oid).Where(static g => g.Count() > 1))
+        {
+            if (SingleInstance.Contains(g.Key))
+            {
+                findings.Add(new FormatFinding("cms.duplicate-attribute", "The signed attribute " + g.Key + " appears " + g.Count() + " times; it occurs once.", g.Key is CmsOids.SigningCertificateV2 or CmsOids.SigningCertificate ? "RFC 5035 §3" : "RFC 5652 §11"));
+            }
+        }
 
         byte[] declared = [];
         if (si.FindSigned(CmsOids.MessageDigest) is { Values.Count: 1 } md)
@@ -107,6 +133,18 @@ public static class CadesReader
         else if (!haveContent)
         {
             unresolved = "The signature is detached and its content was not supplied.";
+        }
+        else if (!counter && !cms.HasEncapsulatedContent && detached.Digests is not null)
+        {
+            // The content was streamed past a hash: only the digests exist (RFC 5652 §5.4 needs the content itself for a signer without signed attributes).
+            if (detached.Hash(hash) is { } streamed && si.SignedAttributes is not null)
+            {
+                computed = streamed;
+            }
+            else
+            {
+                unresolved = si.SignedAttributes is null ? "A signer without signed attributes signs the content itself, which a stream does not give back." : "The content was not hashed with " + hash.Name + ".";
+            }
         }
         else
         {
@@ -188,7 +226,7 @@ public static class CadesReader
             Signature = new SignatureCrypto { SignedBytes = signedBytes, Algorithm = SignedData.EffectiveSignatureAlgorithm(si), Value = si.Signature },
             Signer = new SignerIdentifier
             {
-                Issuer = si.Identifier.Issuer.IsEmpty ? null : DistinguishedName.Parse(si.Identifier.Issuer),
+                Issuer = signerIssuer,
                 SerialNumber = si.Identifier.SerialNumber,
                 SubjectKeyIdentifier = si.Identifier.SubjectKeyIdentifier,
             },
@@ -208,7 +246,7 @@ public static class CadesReader
         };
     }
 
-    private static void AddTimeStamps(SignedData cms, SignerInfo si, ReadOnlyMemory<byte> detached, List<TimeStampEvidence> stamps, List<Certificate> candidates, List<FormatFinding> findings)
+    private static void AddTimeStamps(SignedData cms, SignerInfo si, DetachedContent detached, List<TimeStampEvidence> stamps, List<Certificate> candidates, List<FormatFinding> findings)
     {
         int n = 0;
         // An attribute type may occur more than once in the SET (several archive time-stamps), so every instance is read, not the first.
@@ -269,7 +307,7 @@ public static class CadesReader
                             Kind = kind,
                             Token = value,
                             ComputeImprint = alg => cms.HasEncapsulatedContent ? CryptographicOperations.HashData(alg, cms.EncapsulatedContent.Span)
-                                : detached.IsEmpty ? [] : CryptographicOperations.HashData(alg, detached.Span),
+                                : detached.Hash(alg) ?? [],
                         });
                         break;
                     default:
@@ -280,7 +318,7 @@ public static class CadesReader
         }
     }
 
-    private static void AddArchive(SignedData cms, SignerInfo si, ReadOnlyMemory<byte> detached, SignedData token, string name, ReadOnlyMemory<byte> value,
+    private static void AddArchive(SignedData cms, SignerInfo si, DetachedContent detached, SignedData token, string name, ReadOnlyMemory<byte> value,
         List<TimeStampEvidence> stamps, List<FormatFinding> findings)
     {
         // EN 319 122-1 §5.5.2: the time-stamp token's own signer carries the ats-hash-index-v3 that went into the imprint.
@@ -449,5 +487,29 @@ public static class CadesReader
         {
             return null;
         }
+    }
+}
+
+/// <summary>
+/// The content of a detached signature: its octets, or, when it was streamed past a hash, the digests computed on the way (one per algorithm the signature and its
+/// time-stamps need). Nothing but the digests is kept for a streamed content, so memory stays constant.
+/// </summary>
+internal readonly struct DetachedContent(ReadOnlyMemory<byte> bytes, IReadOnlyDictionary<HashAlgorithmName, byte[]>? digests)
+{
+    internal ReadOnlyMemory<byte> Bytes { get; } = bytes;
+
+    internal IReadOnlyDictionary<HashAlgorithmName, byte[]>? Digests { get; } = digests;
+
+    internal bool IsEmpty => Bytes.IsEmpty && Digests is null;
+
+    /// <summary>The digest of the content with <paramref name="algorithm"/>, or null when it is not available.</summary>
+    internal byte[]? Hash(HashAlgorithmName algorithm)
+    {
+        if (Digests is not null)
+        {
+            return Digests.TryGetValue(algorithm, out byte[]? d) ? d : null;
+        }
+
+        return Bytes.IsEmpty ? null : CryptographicOperations.HashData(algorithm, Bytes.Span);
     }
 }

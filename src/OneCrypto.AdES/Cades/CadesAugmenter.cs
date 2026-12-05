@@ -87,6 +87,37 @@ public static class CadesAugmenter
         return cms;
     }
 
+    /// <summary>
+    /// Augments a detached signature whose content is a stream, hashing it once and in constant memory for the archive time-stamp (EN 319 122-1 §5.5.3 step 2). The
+    /// stream is read only when the level asks for an archive time-stamp.
+    /// </summary>
+    /// <param name="signature">The detached SignedData.</param>
+    /// <param name="content">The signed data, read from its start.</param>
+    /// <param name="options">The level, the time-stamp function and what to collect; its <see cref="CadesAugmentOptions.DetachedContent"/> is ignored.</param>
+    /// <param name="cancellationToken">Cancels the read and the calls to the time-stamp function and the sources.</param>
+    public static async ValueTask<SignedData> AugmentDetachedAsync(SignedData signature, Stream content, CadesAugmentOptions options, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(signature);
+        ArgumentNullException.ThrowIfNull(content);
+        ArgumentNullException.ThrowIfNull(options);
+        Dictionary<HashAlgorithmName, byte[]>? digests = null;
+        if (options.Level == CadesLevel.LongTermArchive && !signature.HasEncapsulatedContent)
+        {
+            digests = await CadesStreaming.HashAsync(content, [options.TimestampHash], cancellationToken).ConfigureAwait(false);
+        }
+
+        return await AugmentAsync(signature, new CadesAugmentOptions
+        {
+            Level = options.Level,
+            Timestamp = options.Timestamp,
+            TimestampHash = options.TimestampHash,
+            ValidationData = options.ValidationData,
+            RenewArchiveTimeStamp = options.RenewArchiveTimeStamp,
+            Policy = options.Policy,
+            DetachedContentDigests = digests,
+        }, cancellationToken).ConfigureAwait(false);
+    }
+
     /// <summary>Augments encoded SignedData; see <see cref="AugmentAsync(SignedData, CadesAugmentOptions, CancellationToken)"/>.</summary>
     /// <param name="signature">The SignedData octets.</param>
     /// <param name="options">The level, the time-stamp function and what to collect.</param>
@@ -397,7 +428,7 @@ public static class CadesAugmenter
     {
         SignerInfo si = cms.Signers[index];
         HashAlgorithmName hash = options.TimestampHash;
-        byte[] contentHash = CadesArchive.ContentHash(cms, si, hash, options.DetachedContent);
+        byte[] contentHash = CadesArchive.ContentHash(cms, si, hash, new DetachedContent(options.DetachedContent, options.DetachedContentDigests));
         byte[] hashIndex = CadesArchive.HashIndex(cms, si, hash);
         byte[] imprint = CadesArchive.Imprint(cms, si, hash, contentHash, hashIndex);
         SignedData token = await RequestTokenAsync(imprint, hash, options, ct).ConfigureAwait(false);
