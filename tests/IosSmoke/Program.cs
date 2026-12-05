@@ -10,11 +10,11 @@ namespace OneCrypto.IosSmoke;
 /// </summary>
 public static class Program
 {
-    public static void Main(string[] args) => UIApplication.Main(args, null, typeof(AppDelegate));
+    public static void Main(string[] args) => UIApplication.Main(args, null, typeof(SmokeApplication));
 }
 
-[Register("AppDelegate")]
-public sealed class AppDelegate : UIApplicationDelegate
+[Register("SmokeApplication")]
+public sealed class SmokeApplication : UIApplicationDelegate
 {
     public override bool FinishedLaunching(UIApplication application, NSDictionary? launchOptions)
     {
@@ -28,9 +28,12 @@ public sealed class AppDelegate : UIApplicationDelegate
         int code = 1;
         try
         {
-            TextWriter console = Console.Out;
-            code = MobileSmoke.RunAll(console) ? 0 : 1;
-            console.Flush();
+            // The app's standard output is not reachable from outside the simulator, so the result goes to a file in the app's Documents
+            // folder as well, which the run script reads.
+            string file = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "smoke.log");
+            using var log = new StreamWriter(file, append: false) { AutoFlush = true };
+            using var both = new TeeWriter(log, Console.Out);
+            code = MobileSmoke.RunAll(both) ? 0 : 1;
         }
         catch (Exception e)
         {
@@ -38,5 +41,23 @@ public sealed class AppDelegate : UIApplicationDelegate
         }
 
         Environment.Exit(code);
+    }
+}
+
+/// <summary>Writes to two writers.</summary>
+internal sealed class TeeWriter(TextWriter first, TextWriter second) : TextWriter
+{
+    public override System.Text.Encoding Encoding => first.Encoding;
+
+    public override void Write(char value)
+    {
+        first.Write(value);
+        second.Write(value);
+    }
+
+    public override void Flush()
+    {
+        first.Flush();
+        second.Flush();
     }
 }
