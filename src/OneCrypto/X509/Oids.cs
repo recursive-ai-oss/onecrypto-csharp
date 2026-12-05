@@ -56,6 +56,12 @@ public static class KnownOids
     public const string X25519 = "1.3.101.110";
     /// <summary>id-X448 (RFC 8410).</summary>
     public const string X448 = "1.3.101.111";
+    /// <summary>id-alg-hss-lms-hashsig (RFC 9708).</summary>
+    public const string HssLmsHashSig = "1.2.840.113549.1.9.16.3.17";
+    /// <summary>id-alg-xmss-hashsig (RFC 9802).</summary>
+    public const string XmssHashSig = "1.3.6.1.5.5.7.6.34";
+    /// <summary>id-alg-xmssmt-hashsig (RFC 9802).</summary>
+    public const string XmssMtHashSig = "1.3.6.1.5.5.7.6.35";
     /// <summary>id-ml-dsa-44.</summary>
     public const string MlDsa44 = "2.16.840.1.101.3.4.3.17";
     /// <summary>id-ml-dsa-65.</summary>

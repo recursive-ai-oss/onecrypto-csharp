@@ -140,7 +140,7 @@ internal static class SignatureAlgorithms
         return true;
     }
 
-    public static SignatureVerification Verify(PublicKeyInfo key, AlgorithmIdentifier alg, ReadOnlySpan<byte> data, ReadOnlySpan<byte> signature)
+    public static SignatureVerification Verify(PublicKeyInfo key, AlgorithmIdentifier alg, ReadOnlySpan<byte> data, ReadOnlySpan<byte> signature, bool platformPq = false)
     {
         string name = alg.Name;
         SignatureVerification Fail(SignatureStatus s, string reason, string rfc) => new(s, name, reason, rfc);
@@ -211,11 +211,13 @@ internal static class SignatureAlgorithms
                         _ => Fail(SignatureStatus.AlgorithmNotSupported, $"{name} is not available in this build on {RuntimeInformation.OSDescription}.", "RFC 8410"),
                     };
                 case var o when IsComposite(o):
-                    return Fail(SignatureStatus.AlgorithmNotSupported, "Composite ML-DSA is a preview and is not verified on this platform.", "draft-ietf-lamps-pq-composite-sigs");
+                    return PostQuantum.VerifyCompositeMlDsa(key, default, data, signature, name);
                 case var o when o is KnownOids.MlDsa44 or KnownOids.MlDsa65 or KnownOids.MlDsa87:
-                    return PostQuantum.VerifyMlDsa(key, alg, data, signature, name);
+                    return PostQuantum.VerifyMlDsa(key, alg, data, signature, name, platformPq);
+                case KnownOids.HssLmsHashSig or KnownOids.XmssHashSig or KnownOids.XmssMtHashSig:
+                    return PostQuantum.VerifyHashBased(key, alg, data, signature, name);
                 case var o when AlgorithmNames.SlhDsaName(o) is not null:
-                    return PostQuantum.VerifySlhDsa(key, alg, data, signature, name);
+                    return PostQuantum.VerifySlhDsa(key, alg, data, signature, name, platformPq);
                 default:
                     return Fail(SignatureStatus.AlgorithmNotSupported, $"The signature algorithm {alg.Oid} is not known.", "RFC 5280 §4.1.1.2");
             }

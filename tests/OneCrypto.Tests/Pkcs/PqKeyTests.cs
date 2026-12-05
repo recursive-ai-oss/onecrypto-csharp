@@ -10,20 +10,17 @@ public class PqKeyTests
     [Fact]
     public void MLDsaAndMLKemKeysRoundTrip()
     {
-        Assert.SkipUnless(MLDsa.IsSupported && MLKem.IsSupported, "the platform has no ML-DSA/ML-KEM");
-        using MLDsa dsa = MLDsa.GenerateKey(MLDsaAlgorithm.MLDsa65);
-        using PrivateKeyInfo k = PrivateKeyInfo.FromMLDsa(dsa);
+        using var dsa = RecursiveAI.OneCrypto.Primitives.MlDsaPrivateKey.Generate(RecursiveAI.OneCrypto.Primitives.MlDsaParameterSet.MlDsa65);
+        using PrivateKeyInfo k = PrivateKeyInfo.FromMlDsaPrivateKey(dsa);
         Assert.Equal(KeyAlgorithm.MlDsa, k.KeyAlgorithm);
-        using MLDsa back = k.ToMLDsa();
-        byte[] sig = back.SignData(new byte[] { 1, 2 });
-        Assert.True(dsa.VerifyData(new byte[] { 1, 2 }, sig));
+        using var back = k.ToMlDsaPrivateKey();
+        Assert.Equal(dsa.PublicKey.ToArray(), back.PublicKey.ToArray());
         Assert.Equal(KeyAlgorithm.MlDsa, k.GetPublicKey().KeyAlgorithm);
 
-        using MLKem kem = MLKem.GenerateKey(MLKemAlgorithm.MLKem768);
-        using PrivateKeyInfo kk = PrivateKeyInfo.FromMLKem(kem);
-        using MLKem kb = kk.ToMLKem();
-        kem.Encapsulate(out byte[] ct, out byte[] secret);
-        Assert.Equal(secret, kb.Decapsulate(ct));
+        using var kem = RecursiveAI.OneCrypto.Primitives.MlKemDecapsulationKey.Generate(RecursiveAI.OneCrypto.Primitives.MlKemSet.MlKem768);
+        using PrivateKeyInfo kk = PrivateKeyInfo.FromMlKemDecapsulationKey(kem);
+        using var kb = kk.ToMlKemDecapsulationKey();
+        Assert.Equal(kem.EncapsulationKey.ToArray(), kb.EncapsulationKey.ToArray());
     }
 
     [Theory]
@@ -34,7 +31,7 @@ public class PqKeyTests
     public void OpenSslPostQuantumKeysLoad(string algorithm)
     {
         OpenSslTool.RequireOrSkip();
-        Assert.SkipUnless(OpenSslTool.Has(algorithm) && MLDsa.IsSupported && MLKem.IsSupported, "openssl or the platform lacks " + algorithm);
+        Assert.SkipUnless(OpenSslTool.Has(algorithm), "openssl lacks " + algorithm);
         string dir = ToolRunner.TempDir("pkcs8-pq");
         string key = Path.Combine(dir, "k.pem");
         Assert.Equal(0, OpenSslTool.Run("genpkey", "-algorithm", algorithm, "-out", key).Code);

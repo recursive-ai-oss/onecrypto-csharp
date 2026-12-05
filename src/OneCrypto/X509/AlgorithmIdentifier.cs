@@ -133,6 +133,9 @@ internal static class AlgorithmNames
         KnownOids.Ed448 => "Ed448",
         KnownOids.X25519 => "X25519",
         KnownOids.X448 => "X448",
+        KnownOids.HssLmsHashSig => "HSS-LMS",
+        KnownOids.XmssHashSig => "XMSS",
+        KnownOids.XmssMtHashSig => "XMSSMT",
         KnownOids.MlDsa44 => "ML-DSA-44",
         KnownOids.MlDsa65 => "ML-DSA-65",
         KnownOids.MlDsa87 => "ML-DSA-87",
@@ -153,10 +156,14 @@ internal static class AlgorithmNames
         KnownOids.Sha3256 => "SHA3-256",
         KnownOids.Sha3384 => "SHA3-384",
         KnownOids.Sha3512 => "SHA3-512",
-        _ => SlhDsaName(oid) ?? oid,
+        _ => SlhDsaName(oid) ?? CompositeKemName(oid) ?? CompositeSigName(oid) ?? oid,
     };
 
-    /// <summary>FIPS 205 parameter-set names for 2.16.840.1.101.3.4.3.20 to .31 (RFC 9909).</summary>
+    private static string? CompositeSigName(string oid) => Primitives.CompositeMlDsa.TryFromOid(oid, out Primitives.CompositeMlDsaSet set) ? "Composite ML-DSA (" + set + ")" : null;
+
+    private static string? CompositeKemName(string oid) => Primitives.CompositeMlKem.TryFromOid(oid, out Primitives.CompositeMlKemSet set) ? "Composite ML-KEM (" + set + ")" : null;
+
+    /// <summary>FIPS 205 parameter-set names for 2.16.840.1.101.3.4.3.20 to .31 (RFC 9909); null for any other identifier.</summary>
     public static string? SlhDsaName(string oid)
     {
         const string prefix = "2.16.840.1.101.3.4.3.";

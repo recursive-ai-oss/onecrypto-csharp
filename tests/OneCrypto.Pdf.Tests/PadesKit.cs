@@ -107,7 +107,7 @@ internal sealed class PadesKit
                 KeyKind.P256 => PrivateKey.FromECDsa(ECDsa.Create(ECCurve.NamedCurves.nistP256), ownsKey: true),
                 KeyKind.Ed25519 => PrivateKey.FromEd25519(Primitives.Ed25519PrivateKey.Generate(), ownsKey: true),
                 KeyKind.Ed448 => PrivateKey.FromEd448(Primitives.Ed448PrivateKey.Generate(), ownsKey: true),
-                KeyKind.MlDsa65 => PrivateKey.FromMLDsa(MLDsa.GenerateKey(MLDsaAlgorithm.MLDsa65), ownsKey: true),
+                KeyKind.MlDsa65 => PrivateKey.FromMlDsaPrivateKey(RecursiveAI.OneCrypto.Primitives.MlDsaPrivateKey.Generate(RecursiveAI.OneCrypto.Primitives.MlDsaParameterSet.MlDsa65), ownsKey: true),
                 _ => PrivateKey.FromECDsa(ECDsa.Create(ECCurve.NamedCurves.nistP384), ownsKey: true),
             };
             Certificate cert = Intermediate.Issue(key.PublicKey, DistinguishedName.Create((KnownOids.CommonName, name ?? $"Test Signer {kind}")), new CertificateIssueOptions

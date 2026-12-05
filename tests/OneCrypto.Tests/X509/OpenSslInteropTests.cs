@@ -19,7 +19,7 @@ public class OpenSslInteropTests
 
     public static IEnumerable<object[]> OurKinds() => Enum.GetValues<KeyKind>().Where(TestKey.IsAvailable).Select(k => new object[] { k });
 
-    private static bool NeedsPlatformSupport(string alg) => alg.StartsWith("ed", StringComparison.Ordinal) || (alg.StartsWith("ML-DSA", StringComparison.Ordinal) && !MLDsa.IsSupported);
+    private static bool NeedsPlatformSupport(string alg) => alg.StartsWith("ed", StringComparison.Ordinal) || false;
 
     private static bool CanDo(KeyKind k) => k != KeyKind.MlDsa65 || OpenSslTool.Has("ML-DSA-65");
 
