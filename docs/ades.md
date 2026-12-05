@@ -27,12 +27,12 @@ Rules worth knowing:
 
 ## What was checked
 
-- **Tests:** `OneCrypto.AdES.Tests` 232 run, 0 failed, 3 skipped (two W3C C14N examples that need non-UTF-8 input or an internal DTD, one gated on the DSS harness).
+- **Tests:** `OneCrypto.AdES.Tests` 281 run (with the EU DSS differential), 0 failed, 3 skipped (two W3C C14N examples that need non-UTF-8 input or an internal DTD, one gated on the DSS harness).
 - **Trusted Lists:** the recorded list of lists and five member-state lists verify for real with their published signing certificates; tampered lists are refused.
 - **Real qualified certificate:** the list of lists is signed by a certificate that the recorded Portuguese list names as a service. The list's own qualifiers contradict each other (QCForESig and QCForESeal together), so the specification's answer is `Indeterminate`; with the eSig qualifier removed, the certificate is a qualified seal certificate (`RealCertificateTests`).
-- **EU DSS 6.5.1 differential, our test roots anchored on both sides:** 39 cases (CAdES and XAdES B-B to B-LTA, ours and DSS-made, ASiC-S and ASiC-E with both signature kinds, tampered, revoked): 39 identical verdicts, 0 differences. PAdES (`dss-diff`): 5 files, 4 identical, 1 documented sub-indication difference (`OUT_OF_BOUNDS_NO_POE` here against DSS's not-revoked, per EN 319 102-1 §5.2.6.4 note 8), 0 unexplained.
+- **EU DSS 6.5.1 differential, our test roots anchored on both sides:** 61 test cases, 46 recorded verdict comparisons (CAdES and XAdES B-B to B-LTA, ours and DSS-made, ASiC-S and ASiC-E with both signature kinds, ASiC-E CAdES with one and two archive manifests, ASiC-XAdES raised in place and with a second signature file, tampered data files, revoked signers): 46 identical, 0 different. A changed data file in an ASiC-E CAdES container is `TOTAL-FAILED` here as in DSS (the first run showed `TOTAL-PASSED` for the signature while the container was already `Invalid`; the process now sees the manifest findings, EN 319 102-1 §5.2.4). PAdES (`dss-diff`, run for the earlier unit): 5 files, 4 identical, 1 documented sub-indication difference (`OUT_OF_BOUNDS_NO_POE` here against DSS's not-revoked, per EN 319 102-1 §5.2.6.4 note 8), 0 unexplained.
 - **Wrapping and hostile input:** signature-wrapping shapes XSW1–8, comment injection, key and algorithm substitution, XXE, entity, depth, width and size bombs: all refused.
-- **Fuzz (60 s mutation smoke each):** `xades` 186,359 runs, `asic` 2,995,272 runs, `tl` (with the signature check) 196,931 runs; no crashes.
+- **Fuzz (60 s mutation smoke each):** `xades` 186,359 runs, `asic` 2,204,605 runs (seeds include a container with two archive manifests), `tl` (with the signature check) 196,931 runs; no crashes.
 
 ## Not covered
 
