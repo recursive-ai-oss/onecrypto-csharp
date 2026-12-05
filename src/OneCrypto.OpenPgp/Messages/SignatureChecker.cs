@@ -169,6 +169,13 @@ internal static class SignatureChecker
                 }
             }
 
+            if (policy.FipsMode && PqcSessionKeys.IsPostQuantum(k.Algorithm))
+            {
+                // FIPS mode never runs the library's own post-quantum code, and the platform has no OpenPGP composite.
+                reasons.Add($"FIPS mode refuses OpenPGP post-quantum algorithms ({k.Algorithm}): OpenPGP is not routed to the platform, and the library's own code is not used in FIPS mode.");
+                return new PgpSignatureResult(sig, PgpSignatureStatus.Unsupported, k, hashDecision, reasons);
+            }
+
             bool ok;
             try
             {

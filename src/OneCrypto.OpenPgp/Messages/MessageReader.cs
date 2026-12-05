@@ -900,6 +900,11 @@ internal sealed class MessageProcessor : IDisposable
                     }
 
                     tried = true;
+                    if (_policy.FipsMode && PqcSessionKeys.IsPostQuantum(unlocked.Key.Algorithm))
+                    {
+                        throw PqcSessionKeys.FipsRefusal(unlocked.Key.Algorithm);
+                    }
+
                     SessionKeys.Recovered? rec = SessionKeys.Decrypt(unlocked, p);
                     if (rec is { } r)
                     {
@@ -917,6 +922,11 @@ internal sealed class MessageProcessor : IDisposable
                 }
 
                 tried = true;
+                if (_policy.FipsMode && PqcSessionKeys.IsPostQuantum(external.Key.Algorithm))
+                {
+                    throw PqcSessionKeys.FipsRefusal(external.Key.Algorithm);
+                }
+
                 SessionKeys.Recovered? rec = SessionKeys.Decrypt(external, p);
                 if (rec is { } r)
                 {

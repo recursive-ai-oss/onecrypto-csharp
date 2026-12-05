@@ -107,4 +107,43 @@ public class PqReviewTests
             Assert.Equal(expected, pkesk.Algorithm);
         }
     }
+
+    // The refusal is an AlgorithmNotSupportedException, or a PgpException that carries it where the OpenPGP layer wraps platform gaps.
+    private static void RefusedInFips(Action act)
+    {
+        Exception e = Assert.ThrowsAny<Exception>(act);
+        Assert.True(e is RecursiveAI.OneCrypto.AlgorithmNotSupportedException or PgpException, e.ToString());
+        Assert.Contains("FIPS mode", e.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void FipsModeRefusesOpenPgpPostQuantumOperationsAndLeavesClassicalOnesAlone()
+    {
+        CryptoPolicy fips = CryptoPolicy.Standard with { FipsMode = true };
+        PgpCertificate pq = Generate(PgpKeyProfile.Rfc9980Pqc);
+        byte[] data = Encoding.UTF8.GetBytes("fips");
+
+        // Signing, verifying, encrypting and decrypting with post-quantum keys never reach the library's own ML-DSA or ML-KEM.
+        using PgpSecretKey signer = PgpSecretKey.Unlock(pq.Primary, []);
+        RefusedInFips(() =>
+            PgpMessageWriter.SignDetached(new MemoryStream(data), new MemoryStream(), new PgpWriteOptions { Now = T1, Signers = [signer], Policy = fips }));
+        byte[] signature = Sign(pq, data);
+        PgpSignatureResult r = PgpMessageReader.VerifyDetached(new MemoryStream(data), new MemoryStream(signature), new PgpReadOptions { Now = T1, Certificates = [pq], Policy = fips }).Signatures.Single();
+        Assert.Equal(PgpSignatureStatus.Unsupported, r.Status);
+        Assert.False(r.IsValid);
+
+        RefusedInFips(() =>
+            PgpMessageWriter.Write(new MemoryStream(data), new MemoryStream(), new PgpWriteOptions { Now = T1, Recipients = [pq], Policy = fips }));
+        using var enc = new MemoryStream();
+        PgpMessageWriter.Write(new MemoryStream(data), enc, new PgpWriteOptions { Now = T1, Recipients = [pq] });
+        RefusedInFips(() =>
+            PgpMessageReader.Read(new MemoryStream(enc.ToArray()), new MemoryStream(), new PgpReadOptions { Now = T1, SecretKeys = [pq], Policy = fips }));
+
+        // A classical certificate is untouched, and a certificate with both subkeys gets its classical one.
+        PgpCertificate both = Pgp.GenerateKey("A <a@example.org>", PgpKeyProfile.Rfc4880Curve25519PqSubkey);
+        using var enc2 = new MemoryStream();
+        PgpMessageWriter.Write(new MemoryStream(data), enc2, new PgpWriteOptions { Now = DateTimeOffset.UtcNow, Recipients = [both], Policy = fips });
+        var pkesk = (PublicKeyEncryptedSessionKeyPacket)PacketParser.ParseAll(enc2.ToArray()).First(p => p is PublicKeyEncryptedSessionKeyPacket);
+        Assert.Equal(PublicKeyAlgorithm.Ecdh, pkesk.Algorithm);
+    }
 }

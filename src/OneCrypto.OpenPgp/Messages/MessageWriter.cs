@@ -20,6 +20,11 @@ internal sealed class SignatureBuilder : IDisposable
         _key = key;
         _type = type;
         KeyPacket kp = key.Key.Packet;
+        if (policy.FipsMode && PqcSessionKeys.IsPostQuantum(kp.Algorithm))
+        {
+            throw PqcSessionKeys.FipsRefusal(kp.Algorithm);
+        }
+
         _hash = hash ?? DefaultHash(kp);
         if (PgpHash.IsManaged(_hash))
         {
@@ -530,12 +535,19 @@ public static partial class PgpMessageWriter
     {
         PgpKey? best = null;
         bool tooSmall = false;
+        PublicKeyAlgorithm? fipsSkipped = null;
         foreach (PgpKey k in c.Keys)
         {
             PgpKeyState st = k.StateAt(now);
             bool algOk = k.Algorithm is PublicKeyAlgorithm.Rsa or PublicKeyAlgorithm.RsaEncryptOnly or PublicKeyAlgorithm.Ecdh or PublicKeyAlgorithm.X25519 or PublicKeyAlgorithm.X448 or PublicKeyAlgorithm.MlKem768X25519 or PublicKeyAlgorithm.MlKem1024X448 or PublicKeyAlgorithm.LibrePgpKyber;
             if (classicalOnly && IsPostQuantum(k))
             {
+                continue;
+            }
+
+            if (policy.FipsMode && IsPostQuantum(k))
+            {
+                fipsSkipped = k.Algorithm;
                 continue;
             }
 
@@ -569,6 +581,11 @@ public static partial class PgpMessageWriter
         if (best is not null && policy.PostQuantum == PostQuantumMode.PostQuantumOnly && !IsPostQuantum(best))
         {
             throw new PgpException(PgpFailure.PolicyViolation, "The policy allows only post-quantum encryption keys for new data and the certificate has none.");
+        }
+
+        if (best is null && fipsSkipped is { } refused)
+        {
+            throw PqcSessionKeys.FipsRefusal(refused);
         }
 
         return best ?? throw (tooSmall

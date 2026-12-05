@@ -87,6 +87,12 @@ public abstract class CmsDecryptionKey : IDisposable
     /// <summary>An ML-KEM decapsulation key of this library; the key stays owned by the caller.</summary>
     public static CmsDecryptionKey FromMlKemDecapsulationKey(MlKemDecapsulationKey key, Certificate? certificate = null) => new KeyAdapter(PrivateKey.FromMlKemDecapsulationKey(key), certificate, true);
 
+    /// <summary>As <see cref="FromMlKemDecapsulationKey(MlKemDecapsulationKey, Certificate?)"/>; under FIPS mode the key is copied into the platform's ML-KEM and decapsulates there, or the call refuses with <see cref="AlgorithmNotSupportedException"/>.</summary>
+    public static CmsDecryptionKey FromMlKemDecapsulationKey(MlKemDecapsulationKey key, CryptoPolicy policy, Certificate? certificate = null) => new KeyAdapter(PrivateKey.FromMlKemDecapsulationKey(key, policy), certificate, true);
+
+    /// <summary>As <see cref="FromCompositeMlKem(CompositeMlKemPrivateKey, Certificate?)"/>; refused under FIPS mode, because the platform has no composite ML-KEM.</summary>
+    public static CmsDecryptionKey FromCompositeMlKem(CompositeMlKemPrivateKey key, CryptoPolicy policy, Certificate? certificate = null) => new KeyAdapter(PrivateKey.FromCompositeMlKem(key, policy), certificate, true);
+
     /// <summary>A composite ML-KEM private key (ML-KEM with X25519, X448 or ECDH); the key stays owned by the caller.</summary>
     public static CmsDecryptionKey FromCompositeMlKem(CompositeMlKemPrivateKey key, Certificate? certificate = null) => new KeyAdapter(PrivateKey.FromCompositeMlKem(key), certificate, true);
 

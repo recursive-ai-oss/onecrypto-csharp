@@ -105,8 +105,10 @@ public sealed partial record CryptoPolicy
     /// </summary>
     public Keys.ISigningKey GenerateSigningKey() => NewSignatureSuite switch
     {
-        PostQuantumSignatureSuite.CompositeMlDsa65Ed25519 => Keys.PrivateKey.FromCompositeMlDsa(Primitives.CompositeMlDsaPrivateKey.Generate(Primitives.CompositeMlDsaSet.MlDsa65Ed25519), ownsKey: true),
-        PostQuantumSignatureSuite.MlDsa87 => Keys.PrivateKey.FromMlDsaPrivateKey(Primitives.MlDsaPrivateKey.Generate(Primitives.MlDsaParameterSet.MlDsa87), ownsKey: true),
+        PostQuantumSignatureSuite.CompositeMlDsa65Ed25519 => FipsMode
+            ? throw Internal.Platform.NotSupported("composite ML-DSA", "FIPS mode sends post-quantum operations to the platform, which has no composite ML-DSA")
+            : Keys.PrivateKey.FromCompositeMlDsa(Primitives.CompositeMlDsaPrivateKey.Generate(Primitives.CompositeMlDsaSet.MlDsa65Ed25519), ownsKey: true),
+        PostQuantumSignatureSuite.MlDsa87 => Keys.PrivateKey.GenerateMlDsa(Primitives.MlDsaParameterSet.MlDsa87, this),
         _ => Keys.PrivateKey.FromECDsa(System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256), ownsKey: true),
     };
 
@@ -116,8 +118,10 @@ public sealed partial record CryptoPolicy
     /// </summary>
     public Keys.IDecryptionKey GenerateDecryptionKey() => NewKemSuite switch
     {
-        PostQuantumKemSuite.X25519MlKem768 => Keys.PrivateKey.FromCompositeMlKem(Primitives.CompositeMlKemPrivateKey.Generate(Primitives.CompositeMlKemSet.MlKem768X25519), ownsKey: true),
-        PostQuantumKemSuite.MlKem1024 => Keys.PrivateKey.FromMlKemDecapsulationKey(Primitives.MlKemDecapsulationKey.Generate(Primitives.MlKemSet.MlKem1024), ownsKey: true),
+        PostQuantumKemSuite.X25519MlKem768 => FipsMode
+            ? throw Internal.Platform.NotSupported("composite ML-KEM", "FIPS mode sends post-quantum operations to the platform, which has no composite ML-KEM")
+            : Keys.PrivateKey.FromCompositeMlKem(Primitives.CompositeMlKemPrivateKey.Generate(Primitives.CompositeMlKemSet.MlKem768X25519), ownsKey: true),
+        PostQuantumKemSuite.MlKem1024 => Keys.PrivateKey.GenerateMlKem(Primitives.MlKemSet.MlKem1024, this),
         _ => Keys.PrivateKey.FromRsa(System.Security.Cryptography.RSA.Create(3072), ownsKey: true),
     };
 
