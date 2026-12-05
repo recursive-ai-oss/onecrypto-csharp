@@ -42,15 +42,15 @@ BouncyCastle 2.7.0 is the gating comparator; the platform's own implementation, 
 | ML-KEM-512/768/1024 keygen, encapsulate, decapsulate | 0.68 (0.83) | 0.90 (1.10) |
 | ML-DSA-44/65/87 keygen, sign, verify | 0.86 (1.09) | 0.94 (1.16) |
 | SLH-DSA keygen, sign, verify, all 12 sets | 0.90 to 0.98 (**1.40, SHA2 sets**) | 0.61 to 0.65 (0.94) |
-| LMS SHA-256 keygen / verify / sign | **1.50 / 1.66 / 1.48** | sign 0.35 |
-| SHAKE128 absorb and squeeze, SHA3-256 | 0.69 (0.70); native 0.81 | see below |
+| LMS SHA-256 keygen / verify / sign | **1.50 / 1.66 / 1.48** | 0.35 / 0.42 / 0.35 |
+| SHAKE128 absorb and squeeze, SHA3-256 | 0.69 (0.70); native 0.81 | 0.93 (0.96) |
 
-Ours only (no comparator package has them), x64 medians: composite ML-DSA-65 + Ed25519 sign 490 us, verify 145 us; composite ML-KEM-768 + X25519 encapsulate 102 us, decapsulate 87 us; XMSS SHA2-256 h=10 key generation 1.37 s, verify 651 us, sign 0.63 ms (x64) and 0.30 ms (arm64).
+Ours only (no comparator package has them), x64 medians: composite ML-DSA-65 + Ed25519 sign 490 us, verify 145 us; composite ML-KEM-768 + X25519 encapsulate 102 us, decapsulate 87 us; XMSS SHA2-256 h=10 key generation 1.37 s, verify 651 us, sign 0.63 ms; arm64: composite ML-DSA sign 462 us, verify 136 us, composite ML-KEM encapsulate 98 us, decapsulate 87 us, XMSS key generation 655 ms, verify 347 us, sign 0.30 ms.
 
 ### Rows above 1.25 and pending deviations
 
 - **SLH-DSA with the SHA2 parameter sets**, 1.28 to 1.40 on x64 (the SHAKE sets are faster than BouncyCastle). Accepted deviation: SHA-2 comes from the platform, whose one-shot hash cannot resume from a stored state, so each internal hash of the tweakable-hash construction costs two compression calls where BouncyCastle's own SHA-256 costs one. On arm64 the same rows are at or below 0.94.
-- **LMS with SHA-256**, 1.48 (sign), 1.50 (keygen) and 1.66 (verify) on x64, with the same cause: LMS and LM-OTS hash short fixed-layout messages through the platform's one-shot SHA-256, and a one-shot call has a per-call cost that dwarfs the compression for these sizes and cannot start from a precomputed state. On arm64 sign is 0.35 of BouncyCastle. Pending: recorded as a deviation, with no tuning attempted in this release; reimplementing SHA-2 in managed code is not done because the platform's hash is the library's rule for SHA-2.
+- **LMS with SHA-256**, 1.48 (sign), 1.50 (keygen) and 1.66 (verify) on x64, with the same cause: LMS and LM-OTS hash short fixed-layout messages through the platform's one-shot SHA-256, and a one-shot call has a per-call cost that dwarfs the compression for these sizes and cannot start from a precomputed state. On arm64 the LMS rows are 0.35 to 0.42 of BouncyCastle. Pending: recorded as a deviation, with no tuning attempted in this release; reimplementing SHA-2 in managed code is not done because the platform's hash is the library's rule for SHA-2.
 
 The full rows follow (median ours, median comparator, ratio, allocated bytes per operation).
 
