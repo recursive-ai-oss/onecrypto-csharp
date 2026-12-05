@@ -294,6 +294,11 @@ internal static class FixWriter
         string file = System.IO.Path.GetFileName(r.Path);
         string ext = System.IO.Path.GetExtension(file);
         string stem = ext.Length > 0 ? file[..^ext.Length] : file;
+        if (stem.EndsWith(".csr", StringComparison.Ordinal))
+        {
+            stem = stem[..^4];
+        }
+
         bool principal = role is "certificate" or "message" || (style == NameStyle.Ssh && role == "private-key") || (role == "private-key" && style == NameStyle.Key);
         if (r.Output is { Length: > 0 } o)
         {
