@@ -1,7 +1,25 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <IsPackable>true</IsPackable>
     <Description>age, minisign, signify, SSHSIG and Sigstore bundle verification for OneCrypto. Cryptography (not cryptocurrency); unaffiliated with other products named OneCrypto.</Description>
+    <PackageTags>cryptography;age;minisign;signify;sshsig;sigstore;nativeaot;trimmable</PackageTags>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Using Include="System.Linq" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="$(LibName).Files.Tests" />
+    <InternalsVisibleTo Include="$(LibName).Fuzz" />
+    <InternalsVisibleTo Include="$(LibName).Timing" />
+    <InternalsVisibleTo Include="$(LibName).AotSmoke" />
+    <InternalsVisibleTo Include="$(LibName).WasmSmoke" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../OneCrypto/OneCrypto.csproj" />
+  </ItemGroup>
 
 </Project>

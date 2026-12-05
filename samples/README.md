@@ -19,3 +19,6 @@ Samples for the other tasks arrive with the packages they need:
 |---|---|
 | 2 (SSHSIG and minisign lines), 7 age with a passphrase or recipients, 8 verify a Sigstore bundle | the `.Files` package (`Ssh`, `Minisign`, `Age`, `Sigstore`) |
 | 4 (the Let's Encrypt line) | the enrollment clients (`Acme`) |
+| `02b-detached-ssh-minisign.cs` | Task 2, SSHSIG and minisign lines: `Ssh.Sign`/`Ssh.Verify` against an `allowed_signers` file, `Minisign.Verify` |
+| `07-age.cs` | Task 7: age to a recipient (post-quantum hybrid by default) or with a passphrase: `Age.Encrypt`, `Age.EncryptWithPassphrase` |
+| `08-sigstore-verify.cs` | Task 8: verify a Sigstore bundle against an identity and issuer, offline: `Sigstore.Verify` |

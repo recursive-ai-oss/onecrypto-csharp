@@ -19,6 +19,10 @@ One executable (`fuzz/OneCrypto.Fuzz`) holds one target per input surface. Sharp
 | `load` | a file as `Crypto.Load` takes it | the sniffing table and every container parser behind it (PEM, DER/BER, PKCS#8, PKCS#12, PKCS#7 bags, OpenSSH, X.509 objects), with a password callback that always answers |
 | `scan` | a file name chosen by the first byte, then the file | the inventory scan with every detector and small limits: nothing escapes, depth limit holds, the CBOM writer accepts the result |
 | `fixfrom` | a scan result as JSON | the reader behind `onecrypto fix --from`: only the documented refusals escape, every finding it returns prints back |
+| `agefile` | an age file (binary or armored) or an age recipient or identity string | the header, armor and payload reader with a hybrid and an X25519 identity: only `AgeException` escapes |
+| `minisign` | a minisign or signify key or signature file | typed parse errors only; a parsed minisign signature writes back to itself |
+| `sshsig` | an armored SSHSIG or an `allowed_signers` file | typed parse errors only; the cryptographic check never throws on a parsed signature |
+| `sigstore` | a Sigstore bundle or trusted-root JSON | typed parse errors only; verification of a parsed bundle against an empty trusted root reports, never throws |
 | `phc` | an Argon2 PHC string | `Argon2Phc.TryParse`/`Parse`, and that anything which parses formats back to the same text |
 | `sigstate` | the bytes of a signature state file | `FileSignatureStateStore` read and reserve: a counter inside the capacity or `SignatureStateException`, never another exception, and a reservation advances the counter by what it returns |
 | `hashsig` | scheme byte, public key, message, signature | `Lms`, `Hss`, `Xmss` and `XmssMt` `Verify`: a bool for every input, never an exception |

@@ -468,3 +468,21 @@ The x64 runs were on shared Linux hosts under other load (load average 5 to 30 d
 The flag above came from the code before the permutation was reworked. Re-run on the same Apple M2 with the reworked Keccak (quiet machine, load 1.9 to 2.3, one process, `DOTNET_TieredCompilation=0`, 4,000 signatures per target, heavy-class lease, node job j_2wc9rphh8q, lease l_bw4syx6hvr): `sign-sk-seed` max abs t 2.31 (halves 3.25 and 1.34; fixed 26,031 us, random 26,033 us), `sign-sk-seed-control` 2.29, and the new `sign-sk-seed-pair` 1.61, which gives each class its own fixed seed so that neither class repeats data the other does not. All pass. Signing is also faster (26.0 ms against 31.2 ms, runs on different days under different load), so the code the flag was seen on no longer exists in that form. What this establishes: the flag does not reproduce with the current code. What it does not establish: its cause. The same target was not re-run on the old code on the same day (the baseline run was not obtained before the lease ended), so a code-layout or harness origin is not separated from a one-off. No claim is made from the old measurement, and none of the targets on the current code flags.
 
 Keccak-only targets, so that a per-call difference in the sponge would show without the 26 ms call around it (Apple M2, load about 2, 200,000 measurements each, heavy-class, node job j_j3ajywskzn on lease l_r24115b868): `Keccak/shake256-prf-secret-16B-x500` (500 SHAKE256 calls per measurement, each over PK.seed, an address and the 16-byte secret) max abs t 1.36 and control 2.33 on the old permutation, 2.18 and 1.29 on the new, in default tiering; with `DOTNET_TieredCompilation=0`, 1.52 and 3.25 (old), 2.54 and 1.34 (new). `Keccak/shake256-secret-1000B-out-32B` 1.87 (control 2.16), `Keccak/control-shake128-secret-32B-out-300B` 2.20, the earlier SHA-3/SHAKE targets 0.72 to 2.31, and `Keccak4/permute-secret-state` 0.97 (control 1.48). Not yet run on x64 for the new targets.
+## Age recipients (indicative)
+
+Targets in `tests/Timing/AgeTargets.cs`:
+
+- `age X25519 identity/unwrap-fixed-vs-random-secret`: the identity secret is the only difference between the classes; the stanza is addressed to a third key, so the unwrap fails the same way in both.
+- `X-Wing (age mlkem768x25519)/decapsulate-valid-vs-near-miss-ct`: one fixed, already expanded key; a valid encapsulated key against one with a flipped bit in the ML-KEM part, so the implicit-rejection selection, the X25519 step and the combiner are what is measured.
+
+A fixed against a random identity secret for the hybrid recipient was measured first and flagged (max |t| 122 at N=100,000, mean 178.5 against 182.2 microseconds). It is not a leak claim either way: the identity secret is a seed that determines the ML-KEM public seed rho, the matrix sampling that follows depends on rho (public), and a repeated seed repeats that sampling's branch pattern, the same effect recorded for ML-KEM and ML-DSA above. The target was replaced by the pair above, which holds rho fixed; the X25519 part is covered by the X25519 target and ML-KEM by its own targets. A first pair target that went through the whole stanza unwrap flagged too (|t| 53, 1% mean difference) because a valid stanza returns the file key and a near-miss fails the AEAD, an outcome that age reveals anyway; it was dropped for that reason.
+
+Results (heavy lease on a shared Linux x64 host, AMD Ryzen 9 7950X3D, 4 cores, load average 26 to 36 during the runs, .NET 10.0.403, `DOTNET_TieredCompilation=0 DOTNET_TieredPGO=0`, threshold |t| > 4.5; indicative, not an exclusive machine):
+
+| target | N per class | max abs t | mean fixed / random | result |
+|---|---|---|---|---|
+| age X25519 identity, fixed vs random secret | 100,000 | 1.85 | 71.5 / 72.7 us | pass |
+| X-Wing decapsulate, valid vs near-miss | 100,000 | 1.75 | 97.8 / 97.6 us | pass |
+| self-check (leaky compare / `FixedTimeEquals`) | 100,000 | 986.5 / 2.08 | flagged / clean | harness sees a leak |
+
+Not measured: arm64, a publishable exclusive run, and the JIT disassembly of the unwrap glue (the secret-dependent work is in the core X25519 and ML-KEM methods whose compiled form is recorded above).

@@ -31,6 +31,7 @@
     <ProjectReference Include="../../src/OneCrypto.Online/OneCrypto.Online.csproj" />
     <ProjectReference Include="../../src/OneCrypto.OpenPgp/OneCrypto.OpenPgp.csproj" />
     <ProjectReference Include="../../src/OneCrypto.Keys/OneCrypto.Keys.csproj" />
+    <ProjectReference Include="../../src/OneCrypto.Files/OneCrypto.Files.csproj" />
     <ProjectReference Include="../../src/OneCrypto.Cli/OneCrypto.Cli.csproj" />
   </ItemGroup>
 

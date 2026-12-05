@@ -16,6 +16,7 @@ Normative, language-neutral notes on behaviour: verification semantics, policy p
 - [legacy-ciphers.md](legacy-ciphers.md): Camellia and the decrypt-only CAST5, IDEA, Blowfish and Twofish; how they avoid secret-indexed tables, their cost, and how they are checked.
 - [decryption-review.md](decryption-review.md): the internal review of every decryption path (CMS, key wrap, PKCS#8, OpenPGP): findings, decisions and fixes.
 - [kdf.md](kdf.md): Argon2, scrypt and bcrypt-pbkdf: behaviour, limits, side channels, tests.
+- [files.md](files.md): the `.Files` package: age (with the post-quantum hybrid recipient), minisign and signify, SSHSIG and `allowed_signers`, Sigstore bundle verification; rules, limits, checks and gaps.
 - [gnupg-home.md](gnupg-home.md): reading a GnuPG home (keybox, keyrings, private-keys-v1.d, trust database) and the cert-d certificate directory: layout as settled, gaps, limits, checks.
 - [keys.md](keys.md): key interfaces, signature specs, two-phase signing (with the serialised state), and the key backends of the `.Keys` package: PKCS #11 tokens, gpg-agent and ssh-agent.
 - [openpgp.md](openpgp.md): the OpenPGP packet layer: what is read and preserved, armor, transferable keys, limits, streaming.
