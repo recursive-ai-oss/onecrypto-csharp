@@ -6,7 +6,10 @@ export PATH=~/dotnet10:$PATH DOTNET_ROOT=~/dotnet10 DOTNET_NOLOGO=1 DOTNET_CLI_T
 export ONECRYPTO_FUZZ_TOOLS=$HOME/onecrypto/tools
 mkdir -p .cache/rfc9980seed; cp testdata/openpgp/rfc9980/* .cache/rfc9980seed/ 2>/dev/null
 mkdir -p results/fuzz
+i=0
 for t in "$@"; do
+  # Builds share one restore cache and obj folder, so start them one after another.
+  sleep $((i * 45)); i=1
   (
     export ONECRYPTO_ARTIFACTS=$HOME/onecrypto/u62/art-$t ONECRYPTO_FUZZ_WORK=$HOME/onecrypto/u62/fuzz-$t TMPDIR=$PWD/.cache/tmp-$t
     mkdir -p $TMPDIR
