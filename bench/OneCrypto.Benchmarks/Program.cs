@@ -32,6 +32,11 @@ internal static class Program
             return LmsSignTiming.Run();
         }
 
+        if (args.Length > 0 && args[0] == "xmss-sign")
+        {
+            return XmssSignTiming.Run();
+        }
+
         // ONECRYPTO_KECCAK4=scalar forces the single-state permutation in the four-way users, to measure what the vector path buys.
         if (Environment.GetEnvironmentVariable("ONECRYPTO_KECCAK4") == "scalar")
         {
