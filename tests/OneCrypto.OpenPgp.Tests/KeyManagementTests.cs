@@ -44,6 +44,17 @@ public class KeyManagementTests
     }
 
     [Fact]
+    public void MergingACertificateWithItselfAddsNothingWhenItHoldsTheSameUserIdTwice()
+    {
+        // a fuzz input: two identical User ID packets, each with its own signatures; the copies must pair up one to one
+        byte[] all = File.ReadAllBytes(Path.Combine(TestFiles.TestData, "fuzz-repros", "pgpkey-merge-duplicate-user-id.bin"));
+        foreach (PgpCertificate c in PgpCertificate.ParseAll(all.AsSpan(1).ToArray()))
+        {
+            Assert.Equal(c.Transferable.Packets.Count, PgpKeyEditor.Merge(c, c).Transferable.Packets.Count);
+        }
+    }
+
+    [Fact]
     public void ASecretKeyWithAnArgon2SpecifierOfZeroLanesIsATypedFailure()
     {
         // a minimized fuzz input: the S2K says Argon2 with parallelism 0

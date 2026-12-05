@@ -829,7 +829,10 @@ public static class PgpKeyEditor
         MergeItems(w.PrimaryItems, o.PrimaryItems, w.Primary, pk);
         foreach (KeyWork.UserWork ou in o.Users)
         {
-            KeyWork.UserWork? mine = w.Users.FirstOrDefault(u => u.Identity.Body.Span.SequenceEqual(ou.Identity.Body.Span) && u.Identity.TagId == ou.Identity.TagId);
+            // A certificate may carry the same User ID packet twice; the n-th copy on one side pairs with the n-th copy on the other, so that
+            // merging a certificate with itself adds nothing.
+            int copy = o.Users.TakeWhile(x => !ReferenceEquals(x, ou)).Count(x => x.Identity.TagId == ou.Identity.TagId && x.Identity.Body.Span.SequenceEqual(ou.Identity.Body.Span));
+            KeyWork.UserWork? mine = w.Users.Where(u => u.Identity.Body.Span.SequenceEqual(ou.Identity.Body.Span) && u.Identity.TagId == ou.Identity.TagId).Skip(copy).FirstOrDefault();
             if (mine is null)
             {
                 mine = new KeyWork.UserWork(ou.Identity);
