@@ -18,6 +18,7 @@
     <Project Path="tests/OneCrypto.Online.Tests/OneCrypto.Online.Tests.csproj" />
     <Project Path="tests/OneCrypto.Keys.Tests/OneCrypto.Keys.Tests.csproj" />
     <Project Path="tests/OneCrypto.Scan.Tests/OneCrypto.Scan.Tests.csproj" />
+    <Project Path="tests/OneCrypto.Fix.Tests/OneCrypto.Fix.Tests.csproj" />
     <Project Path="tests/AgentSigner/OneCrypto.AgentSigner.csproj" />
     <Project Path="tests/OneCrypto.OpenPgp.Tests/OneCrypto.OpenPgp.Tests.csproj" />
     <Project Path="tests/Interop/OneCrypto.Interop.csproj" />
