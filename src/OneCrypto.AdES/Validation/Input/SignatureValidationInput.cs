@@ -241,4 +241,25 @@ public sealed class SignatureValidationInput
 
     /// <summary>What the adapter found wrong while reading.</summary>
     public IReadOnlyList<FormatFinding> FormatFindings { get; init; } = [];
+
+    /// <summary>A copy with the format, identifier, findings, time-stamps and validation material replaced; everything else is carried over as it is.</summary>
+    internal SignatureValidationInput CloneWith(SignatureFormat format, string id, IReadOnlyList<FormatFinding> findings, IReadOnlyList<TimeStampEvidence> timeStamps, ValidationMaterial validationData) => new()
+    {
+        Format = format,
+        Id = id,
+        ClaimedLevel = ClaimedLevel,
+        References = References,
+        Signature = Signature,
+        Signer = Signer,
+        CandidateCertificates = CandidateCertificates,
+        SigningCertificate = SigningCertificate,
+        ClaimedSigningTime = ClaimedSigningTime,
+        SignaturePolicy = SignaturePolicy,
+        Attributes = Attributes,
+        TimeStamps = timeStamps,
+        ValidationData = validationData,
+        ExternalProofs = ExternalProofs,
+        CounterSignatures = CounterSignatures,
+        FormatFindings = findings,
+    };
 }
