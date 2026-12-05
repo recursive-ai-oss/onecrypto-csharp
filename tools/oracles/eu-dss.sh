@@ -58,7 +58,7 @@ case "${1:-}" in
     export CATALINA_OPTS="-Xmx${ONECRYPTO_DSS_HEAP:-2g} -Djava.io.tmpdir=$base/temp"
     "$dir/tomcat/bin/catalina.sh" start >"$base/logs/start.out" 2>&1
     for _ in $(seq 1 180); do
-      if curl -s -o /dev/null -m 3 "http://127.0.0.1:$port/services/rest/validation/swagger-ui/index.html" 2>/dev/null; then echo "http://127.0.0.1:$port"; exit 0; fi
+      if [ "$(curl -s -o /dev/null -m 3 -w %{http_code} "http://127.0.0.1:$port/" 2>/dev/null)" = 200 ]; then echo "http://127.0.0.1:$port"; exit 0; fi
       sleep 2
     done
     echo "the server did not answer within 6 minutes; see $base/logs" >&2; exit 5 ;;
