@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using RecursiveAI.OneCrypto;
 using RecursiveAI.OneCrypto.Keys;
+using RecursiveAI.OneCrypto.Online;
 using RecursiveAI.OneCrypto.Online.Enrollment;
 using RecursiveAI.OneCrypto.X509;
 
@@ -13,7 +14,8 @@ public sealed class ScepStepCaTests
     public async Task EnrolsRenewsAndFetchesTheCertificateFromStepCa()
     {
         using StepCaHarness h = StepCaHarness.Start();
-        var client = new ScepClient(h.ScepUrl);
+        RecordingTransport? recorder = Environment.GetEnvironmentVariable("ONECRYPTO_RECORD_DIR") is { Length: > 0 } ? new RecordingTransport(new HttpTransport(), keepRepeats: true) : null;
+        var client = new ScepClient(h.ScepUrl, new ScepOptions { Fetcher = new Fetcher(recorder is null ? new HttpTransport() : recorder, new FetchOptions { Guard = NetworkGuard.AllowAll, Cache = null }) });
         ScepCapabilities caps = await client.GetCapabilitiesAsync();
         Console.Error.WriteLine("SCEP-STEPCA caps=" + string.Join(',', caps.Keywords));
         ScepCaCertificates ca = await client.GetCaCertificatesAsync();
@@ -53,6 +55,12 @@ public sealed class ScepStepCaTests
         ScepResult renewed = await client.RenewAsync(ca, csr2, issued, key);
         Assert.Equal(ScepStatus.Success, renewed.Status);
         Assert.True(renewed.Certificates[0].PublicKey.Equals(key.PublicKey));
+        if (recorder is not null)
+        {
+            string dir = Environment.GetEnvironmentVariable("ONECRYPTO_RECORD_DIR")!;
+            Directory.CreateDirectory(dir);
+            File.WriteAllBytes(Path.Combine(dir, "scep-step-ca.exchanges.json"), recorder.Log.ToJson());
+        }
     }
 
     [Fact]
@@ -69,5 +77,26 @@ public sealed class ScepStepCaTests
             X509Signer.FromKey(key));
         ScepResult r = await client.EnrollAsync(ca, csr, key);
         Assert.Equal(ScepStatus.Failure, r.Status);
+    }
+}
+
+/// <summary>
+/// What step-ca sent for GetCACaps and GetCACert, replayed from the recording in <c>testdata/online/enrollment</c>. The enrolment itself is not replayable: a SCEP answer echoes
+/// the request's random nonce, so only a live server can complete it.
+/// </summary>
+public sealed class ScepReplayTests
+{
+    [Fact]
+    public async Task TheRecordedCapabilitiesAndCaCertificatesParse()
+    {
+        string path = Path.Combine(OneCrypto.Tests.Support.TestFiles.TestData, "online", "enrollment", "scep-step-ca.exchanges.json");
+        ExchangeLog log = ExchangeLog.Parse(File.ReadAllBytes(path));
+        var replay = new ReplayTransport(log, new ReplayOptions { MatchBody = false, Sequential = true });
+        var client = new ScepClient(new Uri(log.Exchanges[0].Uri[..log.Exchanges[0].Uri.IndexOf('?', StringComparison.Ordinal)]), new ScepOptions { Fetcher = new Fetcher(replay, new FetchOptions { Guard = NetworkGuard.AllowAll, Cache = null }) });
+        ScepCapabilities caps = await client.GetCapabilitiesAsync();
+        Assert.True(caps.PostPkiOperation && caps.Aes && caps.Sha256 && caps.Renewal);
+        ScepCaCertificates ca = await client.GetCaCertificatesAsync();
+        Assert.Contains(ca.Certificates, static c => c.BasicConstraints?.IsCA == true);
+        Assert.Contains(ca.Certificates, static c => c.PublicKey.KeyAlgorithm == KeyAlgorithm.Rsa);
     }
 }
