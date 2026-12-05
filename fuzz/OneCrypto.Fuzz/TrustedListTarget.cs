@@ -1,5 +1,8 @@
+using System.Linq;
 using System.Runtime.CompilerServices;
 using RecursiveAI.OneCrypto.AdES.TrustedLists;
+using RecursiveAI.OneCrypto.Wire.Xml;
+using RecursiveAI.OneCrypto;
 
 namespace OneCrypto.Fuzz;
 
@@ -34,6 +37,26 @@ internal static class TrustedListTarget
         }
 
         _ = list;
+
+        // The signature check answers for any bytes and never throws. The document's own certificate stands in for the trusted signer so that verification is reached.
+        Certificate[] signers = [];
+        if (XmlTree.TryParse(xml, out XmlTree? tree) && tree is not null)
+        {
+            try
+            {
+                signers = [.. XmlSignature.FindAll(tree).SelectMany(static s => s.KeyInfoCertificates).Take(1)];
+            }
+            catch (XmlSignatureParseException)
+            {
+                signers = [];
+            }
+        }
+
+        TrustedListSignatureResult result = new TrustedListXmlSignatureVerifier(new DateTimeOffset(2026, 12, 5, 0, 0, 0, TimeSpan.Zero)).Verify(xml, signers);
+        if (result.Status == TrustedListSignatureStatus.Valid && result.Signer is null)
+        {
+            throw new InvalidOperationException("a valid list signature without its signer");
+        }
     }
 
     public static IEnumerable<byte[]> Seeds([CallerFilePath] string here = "")
