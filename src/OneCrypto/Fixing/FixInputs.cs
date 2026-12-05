@@ -39,7 +39,16 @@ internal static class FixInputs
             throw new FixException(FixFailure.MissingInput, $"'{r.CaKey}' holds no signing key.");
         }
 
-        return new AuthorityScope(new CertificateAuthority(cert, X509Signer.FromKey(signing), new CertificateAuthorityOptions { Policy = r.Policy ?? CryptoPolicy.Standard }), keyItems);
+        try
+        {
+            return new AuthorityScope(new CertificateAuthority(cert, X509Signer.FromKey(signing), new CertificateAuthorityOptions { Policy = r.Policy ?? CryptoPolicy.Standard }), keyItems);
+        }
+        catch (ArgumentException e)
+        {
+            // RFC 5280 §4.2.1.9: only a certificate with basicConstraints cA can issue.
+            keyItems.Dispose();
+            throw new FixException(FixFailure.MissingInput, $"'{r.CaCertificate}' cannot act as a CA: {e.Message}", e);
+        }
     }
 
     public static Certificate LoadCertificate(string path, FixRequest r)

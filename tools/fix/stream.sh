@@ -13,7 +13,7 @@ fix() { /usr/bin/time -f "  peak %M KiB, %e s" dotnet "$DLL" fix "$@"; }
 sop() { dotnet "$DLL" sop "$@"; }
 
 # CMS: an RSA-encrypted streamed message, opened with the RSA key and encrypted again to an ML-KEM certificate issued by a test root.
-$OPENSSL req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.pem -subj "/CN=Stream Root" -days 30 -addext "keyUsage=critical,keyCertSign" 2>/dev/null
+$OPENSSL req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.pem -subj "/CN=Stream Root" -days 30 -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign" 2>/dev/null
 $OPENSSL req -newkey rsa:2048 -nodes -keyout rcpt.key -out rcpt.csr -subj "/CN=Stream Recipient" 2>/dev/null
 printf 'keyUsage=critical,keyEncipherment\nsubjectAltName=email:r@example.test\n' > enc.ext
 $OPENSSL x509 -req -in rcpt.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out rcpt.pem -days 30 -extfile enc.ext 2>/dev/null

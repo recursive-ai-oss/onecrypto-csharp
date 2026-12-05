@@ -168,7 +168,7 @@ public static class Fix
         {
             return new FixOutcome(request, null, e.Message, e.Failure, []);
         }
-        catch (Exception e) when (e is IssuanceException or Policy.PolicyViolationException or FormatException or CryptographicException or IOException or NotSupportedException or UnauthorizedAccessException or AlgorithmNotSupportedException)
+        catch (Exception e) when (e is IssuanceException or Policy.PolicyViolationException or ArgumentException or FormatException or CryptographicException or IOException or NotSupportedException or UnauthorizedAccessException or AlgorithmNotSupportedException)
         {
             // A typed library error is a refusal with its own words, not a crash.
             return new FixOutcome(request, null, $"{e.GetType().Name}: {e.Message}", FixFailure.UnsupportedInput, []);
