@@ -63,6 +63,17 @@ internal static class SignatureMaterialBuilder
             return key.SignComposite(digest);
         }
 
+        if (kp.Algorithm is PublicKeyAlgorithm.SlhDsaShake128s or PublicKeyAlgorithm.SlhDsaShake128f or PublicKeyAlgorithm.SlhDsaShake256s)
+        {
+            // RFC 9980 §6.2.1: version 6 and a hash of at least 256 bits.
+            if (version != 6 || PgpAlgorithms.HashSize(hash) < 32)
+            {
+                throw new PgpException(PgpFailure.KeyCannotPerform, "SLH-DSA signatures need version 6 and a hash of at least 256 bits (RFC 9980 §6.2.1).");
+            }
+
+            return key.SignSlhDsa(digest);
+        }
+
         SignatureSpec spec = SpecFor(kp, hash);
         ISigningKey signer = key.SigningKey;
         byte[] raw = spec.SignsDigest ? signer.SignDigest(digest, spec) : signer.Sign(digest, spec);

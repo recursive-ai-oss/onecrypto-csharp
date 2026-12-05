@@ -19,6 +19,7 @@ internal static class Targets
         .. GnuPGKeyFileTargets.Targets(),
         .. FallbackTargets.Targets(),
         .. OpenPgpTargets.Targets(),
+        .. PqcOpenPgpTargets.Targets(),
         .. CmsTargets.Targets(),
         .. HashSigTargets.Targets(),
         .. MlKemTargets.Targets(),

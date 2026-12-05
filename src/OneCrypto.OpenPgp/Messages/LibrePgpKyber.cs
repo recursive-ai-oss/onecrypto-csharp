@@ -41,10 +41,10 @@ internal static class LibrePgpKyber
         throw new PgpException(PgpFailure.Unsupported, "Kyber composites over this curve are not supported; only X25519 and X448 are.");
     }
 
-    private static MLKemAlgorithm KemFor(int publicKeyLength) => publicKeyLength switch
+    private static MlKemSet KemFor(int publicKeyLength) => publicKeyLength switch
     {
-        1184 => MLKemAlgorithm.MLKem768,
-        1568 => MLKemAlgorithm.MLKem1024,
+        1184 => MlKemSet.MlKem768,
+        1568 => MlKemSet.MlKem1024,
         _ => throw new PgpException(PgpFailure.Unsupported, "The ML-KEM public key has an unexpected length."),
     };
 
@@ -81,7 +81,6 @@ internal static class LibrePgpKyber
     /// <summary>Null on any failure, as for the other algorithms (RFC 9580 §13).</summary>
     internal static SessionKeys.Recovered? Decrypt(PgpSecretKey key, PublicKeyEncryptedSessionKeyPacket p)
     {
-        Platform.RequireMlKem();
         PublicKeyMaterial pm = key.Key.Packet.Material;
         (Kind kind, int size, int shareBits) = Curve(pm.CurveOid.Span);
         if (key.Key.Packet.Version != 5 || p.Values.Count != 4 || p.Values[2].Length != 1)
@@ -118,9 +117,19 @@ internal static class LibrePgpKyber
         byte[] eccShare = Share(shareBits, x, eccCt, eccPublic);
         CryptographicOperations.ZeroMemory(x);
 
-        using MLKem kem = MLKem.ImportDecapsulationKey(KemFor(pm.Values[1].Length), sec[1]);
+        // GnuPG stores the expanded decapsulation key, not the seed.
+        MlKemSet decSet = KemFor(pm.Values[1].Length);
+        if (!MlKemFips203.CheckDecapsulationKey(decSet, sec[1]))
+        {
+            return null;
+        }
+
+        using MlKemDecapsulationKey kemKey = MlKemDecapsulationKey.FromExpanded(decSet, sec[1]);
         byte[] mlShare = new byte[32];
-        kem.Decapsulate(mlCt, mlShare);
+        if (!kemKey.TryDecapsulate(mlCt, mlShare))
+        {
+            return null;
+        }
         byte[] kek = Combine(eccShare, eccCt, mlShare, mlCt, cipher, key.Key.Packet.GetFingerprint());
         CryptographicOperations.ZeroMemory(eccShare);
         CryptographicOperations.ZeroMemory(mlShare);
@@ -133,7 +142,6 @@ internal static class LibrePgpKyber
     /// <summary>The algorithm-specific part of a version 3 PKESK (draft-koch-librepgp §5.1): point, ML-KEM ciphertext, session-key algorithm, wrapped key.</summary>
     internal static byte[] Encrypt(PgpKey recipient, byte[] sessionKey, SymmetricAlgorithm cipher)
     {
-        Platform.RequireMlKem();
         PublicKeyMaterial pm = recipient.Packet.Material;
         (Kind kind, int size, int shareBits) = Curve(pm.CurveOid.Span);
         if (recipient.Packet.Version != 5)
@@ -171,10 +179,15 @@ internal static class LibrePgpKyber
         byte[] eccShare = Share(shareBits, x, eccCt, eccPublic);
         CryptographicOperations.ZeroMemory(x);
 
-        using MLKem kem = MLKem.ImportEncapsulationKey(KemFor(pm.Values[1].Length), pm.Values[1].Span);
-        byte[] mlCt = new byte[kem.Algorithm.CiphertextSizeInBytes];
+        MlKemSet set = KemFor(pm.Values[1].Length);
+        if (!MlKemEncapsulationKey.TryFromBytes(set, pm.Values[1].Span, out MlKemEncapsulationKey? kem) || kem is null)
+        {
+            throw new PgpException(PgpFailure.KeyCannotPerform, "The recipient's ML-KEM public key is malformed.");
+        }
+
+        byte[] mlCt = new byte[MlKemFips203.CiphertextSize(set)];
         byte[] mlShare = new byte[32];
-        kem.Encapsulate(mlCt, mlShare);
+        kem.TryEncapsulate(mlCt, mlShare);
         byte[] kek = Combine(eccShare, eccCt, mlShare, mlCt, (byte)cipher, recipient.Packet.GetFingerprint());
         CryptographicOperations.ZeroMemory(eccShare);
         CryptographicOperations.ZeroMemory(mlShare);

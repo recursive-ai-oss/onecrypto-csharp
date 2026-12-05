@@ -14,6 +14,10 @@ using LoadedItems file = Crypto.Load("server.pfx", _ => password);   // any key 
 
 OneCrypto has not been independently audited.
 
+## Known limitations
+
+- OpenPGP keys with a post-quantum (ML-KEM-768 + X25519) encryption subkey are refused whole by RNP 0.17.0-3, and so by Thunderbird versions built on it. GnuPG 2.4.8 and 2.5.24, gosop 1.1.0 and OpenPGP.js 6.3.2 import them but cannot decrypt messages encrypted to that subkey. sq 1.5.0 works both ways. This is why new keys are classical version 4 Curve25519 keys by default; the `pq-subkey` sop profile (`PgpKeyProfile.Rfc4880Curve25519PqSubkey`) and `PgpSubkeyKind.PostQuantumEncryption` opt in, and a message to a certificate that has such a subkey uses it unless `PgpWriteOptions.ClassicalOnlyRecipients` names the recipient. Details are in `docs/openpgp.md`.
+
 ## Packages
 
 All packages share one version.

@@ -13,10 +13,12 @@
     <Compile Include="../Common/PostQuantumSmoke.cs" Link="PostQuantumSmoke.cs" />
     <Compile Include="../Common/LoadSmoke.cs" Link="LoadSmoke.cs" />
     <Compile Include="../Common/ValidationSmoke.cs" Link="ValidationSmoke.cs" />
+    <Compile Include="../Common/OpenPgpSmoke.cs" Link="OpenPgpSmoke.cs" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="../../src/OneCrypto/OneCrypto.csproj" />
+    <ProjectReference Include="../../src/OneCrypto.OpenPgp/OneCrypto.OpenPgp.csproj" />
   </ItemGroup>
 
 </Project>

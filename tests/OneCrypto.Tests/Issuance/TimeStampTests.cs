@@ -81,7 +81,7 @@ public class TimeStampTests
         TimeStampRequest req = Request(HashAlgorithmName.SHA256, "hello"u8.ToArray());
         TimeStampResponse resp = t.Authority.Handle(req.Encoded, T0);
         Assert.Equal(TimeStampStatus.Granted, resp.Status);
-        TimeStampReport report = TimeStampVerifier.Verify(req, resp.Encoded);
+        TimeStampReport report = TimeStampVerifier.Verify(req, resp.Encoded, new TimeStampVerifyOptions { Policy = RecursiveAI.OneCrypto.Policy.CryptoPolicy.Standard with { FlagQuantumVulnerable = false } });
         Assert.True(report.IsValid, string.Join("; ", report.Checks.Where(c => c.Status is CmsCheckStatus.Failed or CmsCheckStatus.Unsupported).Select(c => c.Rule + ": " + c.Reason)));
         Assert.Equal(T0.ToUnixTimeSeconds(), report.GenTime!.Value.ToUnixTimeSeconds());
         Assert.Equal(Policy, report.Info!.Policy);

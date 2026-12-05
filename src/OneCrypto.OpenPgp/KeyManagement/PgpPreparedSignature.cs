@@ -67,9 +67,9 @@ public sealed class PgpPreparedSignature
         ArgumentNullException.ThrowIfNull(signer);
         ArgumentNullException.ThrowIfNull(data);
         KeyPacket kp = signer.Packet is SecretKeyPacket sk ? sk.ToPublic() : signer.Packet;
-        if (kp.Algorithm is PublicKeyAlgorithm.MlDsa65Ed25519 or PublicKeyAlgorithm.MlDsa87Ed448)
+        if (kp.Algorithm is PublicKeyAlgorithm.MlDsa65Ed25519 or PublicKeyAlgorithm.MlDsa87Ed448 or PublicKeyAlgorithm.SlhDsaShake128s or PublicKeyAlgorithm.SlhDsaShake128f or PublicKeyAlgorithm.SlhDsaShake256s)
         {
-            throw new PgpException(PgpFailure.Unsupported, "Two-phase signing is not available for the ML-DSA composites.");
+            throw new PgpException(PgpFailure.Unsupported, "Two-phase signing is not available for the ML-DSA composites and SLH-DSA.");
         }
 
         SignatureMaterialBuilder.SpecFor(kp, PgpHashAlgorithm.Sha256);

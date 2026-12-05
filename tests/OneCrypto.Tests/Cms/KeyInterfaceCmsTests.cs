@@ -365,7 +365,7 @@ public class KeyInterfaceCmsTests
         Certificate cert = CmsKeys.SelfSigned("sha1 policy", X509Signer.FromKey(key, sha1), policy: Legacy);
         SignedData sd = SignedData.Create(Doc, [new CmsSignerSpec { Certificate = cert, Key = key, SignatureSpec = sha1 }], new SignedDataOptions { Policy = Legacy });
 
-        SignerReport At(int year, int month = 1) => sd.Verify(new SignedDataVerifyOptions { Policy = CryptoPolicy.Standard, ReferenceTime = new DateTimeOffset(year, month, 1, 0, 0, 0, TimeSpan.Zero) }).Signers[0];
+        SignerReport At(int year, int month = 1) => sd.Verify(new SignedDataVerifyOptions { Policy = CryptoPolicy.Standard with { FlagQuantumVulnerable = false }, ReferenceTime = new DateTimeOffset(year, month, 1, 0, 0, 0, TimeSpan.Zero) }).Signers[0];
 
         // Before the deprecation date: accepted, no finding.
         SignerReport before = At(2010, 12);
