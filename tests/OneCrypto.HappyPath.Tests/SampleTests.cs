@@ -36,9 +36,9 @@ public class SampleTests
     [Theory]
     [InlineData("01-openpgp-encrypt-file.cs", "identical: True")]
     [InlineData("02-detached-signature.cs", "valid: True")]
-    [InlineData("03-cms-sign-with-pfx.cs", "valid: True")]
+    [InlineData("03-cms-sign-with-pfx.cs", "outcome: RevocationUnknown")]
     [InlineData("04-dev-ca.cs", "chain verdict: Valid")]
-    [InlineData("05-timestamp.cs", "valid: True")]
+    [InlineData("05-timestamp.cs", "outcome: RevocationUnknown")]
     [InlineData("06-pdf-lta.cs", "valid")]
     public void TheSampleRunsGreen(string sample, string expected)
     {

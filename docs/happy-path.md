@@ -7,12 +7,23 @@ One call for each common task: `Cms`, `Pki`, `Tsa`, `Pgp`, `Crypto.Load`, and `S
 
 Under `CryptoPolicy.Standard` new keys are hybrid post-quantum (composite ML-DSA-65 with Ed25519, X25519 with ML-KEM-768); under `CryptoPolicy.Cnsa2` they are ML-DSA-87 and ML-KEM-1024; under `CryptoPolicy.Permissive` they are classical (ECDSA P-256, RSA-3072), which is what to choose for certificates that a browser or a TLS stack must accept today. The same program runs under each.
 
+## Offline answers are never "valid"
+
+Every verifying call that judges a certificate chain answers with a `VerificationOutcome`: `Valid`, `RevocationUnknown`, `Indeterminate` or `Invalid`. A chain that reaches a trust anchor but whose revocation no supplied data settles is `RevocationUnknown`, not `Valid`, because offline there is nothing to know. `IsValid` (and `AllValid` on a PDF report) is true only for `Valid`; the per-rule checks keep every detail, and the `chain` or `trust` check carries the status `RevocationUnknown` and says which certificate lacked data. A path made only of trust anchors has nothing to revoke and is `Valid`. Revocation is settled by data you pass (CRLs and OCSP responses, in the message, the PDF's document security store, or the overload that takes CRLs) or by a fetch you ask for in `.Online`.
+
+| Surface | Where the outcome is |
+|---|---|
+| `Cms.Verify`, `SignedData.Verify` | `SignedDataReport.Outcome`, `SignerReport.Outcome` |
+| `Pki.Validate` | `ValidationReport.Outcome` (`Verdict` keeps its path-only meaning) |
+| `Tsa.Verify`, `TimeStampVerifier` | `TimeStampReport.Outcome`; a granted token stays granted, and `trust` says `RevocationUnknown` |
+| `PdfDocument.Validate` | `PadesSignatureReport.Outcome`, `PadesReport.Outcome`; `Level` is kept |
+
 ## `Cms`
 
 | Call | Forwards to | Notes |
 |---|---|---|
 | `Sign`, `SignDetached` (content, `PkiIdentity`, PFX path or certificate with any `ISigningKey`) | `SignedData.Create` | Signing time from the clock; the signer's certificate and chain are embedded; digest and signature scheme follow the key and policy. A stream overload signs in constant memory. |
-| `Verify`, `VerifyDetached` | `SignedData.Verify` | The trust anchors are a required argument: nothing is trusted unless named. The chain is validated at the clock's time with the policy; a chain with no revocation data says so in its report. A malformed message raises `CmsParseException`. |
+| `Verify`, `VerifyDetached` | `SignedData.Verify` | The trust anchors are a required argument: nothing is trusted unless named. The chain is validated at the clock's time with the policy; a chain that no revocation data settles is reported as `VerificationOutcome.RevocationUnknown` (the `chain` check has status `RevocationUnknown`), never as valid; `IsValid` is true only for `Valid`. Revocation data embedded in the message counts. A malformed message raises `CmsParseException`. |
 | `Encrypt` | `AuthEnvelopedData.Create` | AES-256-GCM. Each recipient's key picks the delivery: RSA key transport (OAEP), key agreement for EC, X25519 and X448, ML-KEM key encapsulation (RFC 9629) for ML-KEM and composite ML-KEM keys. |
 | `Decrypt` | `AuthEnvelopedData.Decrypt` or `EnvelopedData.Decrypt` by the message's content type | Plaintext is released only after the tag has verified. CBC EnvelopedData from other software decrypts under `Standard` and is refused under `Strict` and `Cnsa2`. The stream overload reads AuthEnvelopedData. |
 
@@ -24,7 +35,7 @@ Under `CryptoPolicy.Standard` new keys are hybrid post-quantum (composite ML-DSA
 | `IssueTlsServer`, `IssueTlsClient`, `IssueSigner`, `IssueEncryption`, `IssueTimeStamping`, `Issue` (from a request) | `CertificateAuthority.Issue` with the matching `CertificateProfile` | A new key by the policy. Validity is what the profile allows at that date, and never past the CA certificate. Names that parse as IP addresses become IP names, names with `@` e-mail names, the rest DNS names. |
 | `CreateCsr` | `CertificateSigningRequestBuilder.Create` | Proof of possession by the key; the names go in a subject alternative name request. |
 | `Revoke` | `CertificateAuthority.IssueCrl` | A complete CRL for the CA, valid seven days, numbered by the clock's Unix seconds. |
-| `Validate` | `PathValidator.Validate` | The full report. Only the anchors you pass are trusted. |
+| `Validate` | `PathValidator.Validate` | The full report. Only the anchors you pass are trusted. Read `Outcome`: without revocation data it is `RevocationUnknown`. The overload that takes CRLs settles revocation offline. |
 
 `PkiIdentity` holds a certificate, its key and the chain above it, and reads and writes PFX files (`ToPkcs12`, `FromPkcs12`, `Load`). The key is zeroed on `Dispose`; keys that live in an operating-system store, a token or an agent are used through `ISigningKey` and `IDecryptionKey` directly.
 

@@ -26,6 +26,11 @@ public class ApiShapeTests
         {
             foreach (MethodInfo m in t.GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly))
             {
+                if (IsHidden(m))
+                {
+                    continue;
+                }
+
                 foreach (ParameterInfo p in m.GetParameters())
                 {
                     string name = p.Name ?? string.Empty;
@@ -40,8 +45,24 @@ public class ApiShapeTests
             }
         }
 
-        // Pgp.GenerateKey(userId, PgpKeyProfile, ...) predates the happy path and names a whole key profile, not one algorithm; the policy overload is the happy path.
-        Assert.All(offenders, static o => Assert.Equal("Pgp.GenerateKey(profile)", o));
+        Assert.Empty(offenders);
+    }
+
+    // Members kept only for source and binary compatibility are hidden from IntelliSense and are not part of the happy path.
+    private static bool IsHidden(MethodInfo m) =>
+        m.GetCustomAttribute<System.ComponentModel.EditorBrowsableAttribute>()?.State == System.ComponentModel.EditorBrowsableState.Never;
+
+    [Fact]
+    public void TheKeyProfileOverloadIsHiddenFromTheHappyPath()
+    {
+        MethodInfo profile = typeof(Pgp).GetMethod(nameof(Pgp.GenerateKey), [typeof(string), typeof(PgpKeyProfile), typeof(string), typeof(TimeProvider)])!;
+        Assert.True(IsHidden(profile));
+
+        // Every other public overload stays visible.
+        foreach (MethodInfo m in typeof(Pgp).GetMethods(BindingFlags.Public | BindingFlags.Static).Where(static m => m.Name == nameof(Pgp.GenerateKey) && m != null))
+        {
+            Assert.Equal(m.GetParameters().Any(static p => p.ParameterType == typeof(PgpKeyProfile)), IsHidden(m));
+        }
     }
 
     [Fact]

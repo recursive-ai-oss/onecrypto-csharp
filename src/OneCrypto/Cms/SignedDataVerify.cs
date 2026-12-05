@@ -28,6 +28,75 @@ public enum CmsCheckStatus
 
     /// <summary>The rule does not apply to this signer.</summary>
     NotApplicable,
+
+    /// <summary>
+    /// The rule holds as far as the data given shows, but no revocation data settled whether a certificate on the path is revoked, so the outcome is not
+    /// <see cref="VerificationOutcome.Valid"/>. The reason says which certificate and why (RFC 5280 §6.3, RFC 6960).
+    /// </summary>
+    RevocationUnknown,
+}
+
+/// <summary>
+/// The overall answer of a verification. <see cref="Valid"/> is reached only when nothing failed and, where a certificate chain was judged, revocation was
+/// settled (or there was nothing to check). A chain that is good but whose revocation nothing settled is <see cref="RevocationUnknown"/>, never <see cref="Valid"/>:
+/// offline verification cannot know. The per-rule checks keep every detail.
+/// </summary>
+public enum VerificationOutcome
+{
+    /// <summary>Every rule held and, where a chain was judged, no certificate on it is revoked as far as the data shows.</summary>
+    Valid,
+
+    /// <summary>Every rule that could be decided held, but whether a certificate was revoked is not known (no revocation data, or none fresh enough).</summary>
+    RevocationUnknown,
+
+    /// <summary>A rule could not be decided for a reason other than revocation (an unsupported algorithm, a missing certificate, a work limit).</summary>
+    Indeterminate,
+
+    /// <summary>A rule is broken: the signature, a digest, the chain, a policy rejection or a revoked certificate.</summary>
+    Invalid,
+}
+
+/// <summary>Combines per-rule statuses into a <see cref="VerificationOutcome"/>.</summary>
+public static class VerificationOutcomes
+{
+    /// <summary>The worst outcome among <paramref name="checks"/>: failed, then undecided, then revocation unknown, else valid.</summary>
+    /// <param name="checks">The rule results to combine.</param>
+    /// <returns>The outcome; <see cref="VerificationOutcome.Valid"/> for an empty list.</returns>
+    public static VerificationOutcome FromChecks(IEnumerable<CmsCheck> checks)
+    {
+        ArgumentNullException.ThrowIfNull(checks);
+        var worst = VerificationOutcome.Valid;
+        foreach (CmsCheck c in checks)
+        {
+            VerificationOutcome o = c.Status switch
+            {
+                CmsCheckStatus.Failed => VerificationOutcome.Invalid,
+                CmsCheckStatus.Unsupported => VerificationOutcome.Indeterminate,
+                CmsCheckStatus.RevocationUnknown => VerificationOutcome.RevocationUnknown,
+                _ => VerificationOutcome.Valid,
+            };
+            if (Rank(o) > Rank(worst))
+            {
+                worst = o;
+            }
+        }
+
+        return worst;
+    }
+
+    /// <summary>The worse of two outcomes (invalid, then indeterminate, then revocation unknown, then valid).</summary>
+    /// <param name="a">One outcome.</param>
+    /// <param name="b">The other.</param>
+    /// <returns>The worse one.</returns>
+    public static VerificationOutcome Worst(VerificationOutcome a, VerificationOutcome b) => Rank(a) >= Rank(b) ? a : b;
+
+    private static int Rank(VerificationOutcome o) => o switch
+    {
+        VerificationOutcome.Invalid => 3,
+        VerificationOutcome.Indeterminate => 2,
+        VerificationOutcome.RevocationUnknown => 1,
+        _ => 0,
+    };
 }
 
 /// <summary>The result of one verification rule: what was checked, how it ended, why, and where the rule comes from.</summary>
@@ -79,10 +148,29 @@ public sealed class SignerReport
     public DateTimeOffset? SigningTime { get; }
 
     /// <summary>
-    /// True when no rule failed or went undecided and every countersignature is valid too. This says the signature is
-    /// mathematically sound for the certificate's key; whether the certificate is trustworthy is the path validator's question.
+    /// True when no rule failed, went undecided or left revocation unknown, and every countersignature is valid too. Without a chain to judge it says the
+    /// signature is sound for the certificate's key; with one, the chain must also be good and its revocation settled (see <see cref="Outcome"/>).
     /// </summary>
-    public bool IsValid => Checks.All(static c => c.Status is not (CmsCheckStatus.Failed or CmsCheckStatus.Unsupported)) && Countersignatures.All(static c => c.IsValid);
+    public bool IsValid => Outcome == VerificationOutcome.Valid;
+
+    /// <summary>
+    /// The overall answer: <see cref="VerificationOutcome.Invalid"/> when a rule failed, <see cref="VerificationOutcome.Indeterminate"/> when one could not be
+    /// decided, <see cref="VerificationOutcome.RevocationUnknown"/> when the chain is good but revocation is not settled, else <see cref="VerificationOutcome.Valid"/>.
+    /// Countersignatures count.
+    /// </summary>
+    public VerificationOutcome Outcome
+    {
+        get
+        {
+            VerificationOutcome o = VerificationOutcomes.FromChecks(Checks);
+            foreach (SignerReport c in Countersignatures)
+            {
+                o = VerificationOutcomes.Worst(o, c.Outcome);
+            }
+
+            return o;
+        }
+    }
 
     /// <summary>The result of the named rule, or null when it did not run.</summary>
     public CmsCheck? Find(string rule) => Checks.FirstOrDefault(c => c.Rule == rule);
@@ -103,8 +191,28 @@ public sealed class SignedDataReport
     /// <summary>One report per SignerInfo, in the order they appear.</summary>
     public IReadOnlyList<SignerReport> Signers { get; }
 
-    /// <summary>True when there is at least one signer, no message-level rule failed, and every signer is valid.</summary>
-    public bool IsValid => Signers.Count > 0 && Checks.All(static c => c.Status is not (CmsCheckStatus.Failed or CmsCheckStatus.Unsupported)) && Signers.All(static s => s.IsValid);
+    /// <summary>True when <see cref="Outcome"/> is <see cref="VerificationOutcome.Valid"/>: at least one signer, no rule failed, undecided or left revocation unknown, every signer valid.</summary>
+    public bool IsValid => Outcome == VerificationOutcome.Valid;
+
+    /// <summary>The worst outcome over the message-level rules and every signer; <see cref="VerificationOutcome.Invalid"/> when there is no signer.</summary>
+    public VerificationOutcome Outcome
+    {
+        get
+        {
+            if (Signers.Count == 0)
+            {
+                return VerificationOutcome.Invalid;
+            }
+
+            VerificationOutcome o = VerificationOutcomes.FromChecks(Checks);
+            foreach (SignerReport sr in Signers)
+            {
+                o = VerificationOutcomes.Worst(o, sr.Outcome);
+            }
+
+            return o;
+        }
+    }
 }
 
 /// <summary>Choices for verifying SignedData. The defaults suit signed messages in general.</summary>
@@ -479,7 +587,7 @@ public sealed partial class SignedData
 
         if (counters.Count > 0)
         {
-            checks.Add(new CmsCheck("countersignatures", counters.All(static c => c.IsValid) ? CmsCheckStatus.Passed : CmsCheckStatus.Failed, counters.All(static c => c.IsValid) ? string.Empty : "A countersignature is not valid.", "RFC 5652 §11.4"));
+            checks.Add(new CmsCheck("countersignatures", CountersignaturesSound(counters) ? CmsCheckStatus.Passed : CmsCheckStatus.Failed, CountersignaturesSound(counters) ? string.Empty : "A countersignature is not valid.", "RFC 5652 §11.4"));
         }
 
         return new SignerReport(si, cert, checks, counters, signingTime, policyReport, chainReport);
@@ -714,6 +822,10 @@ public sealed partial class SignedData
             return new CmsCheck("algorithm-protection", CmsCheckStatus.Failed, "The algorithm-protection attribute is malformed.", "RFC 6211 §3");
         }
     }
+
+    // A countersignature whose chain is good but whose revocation is unknown does not fail the rule; it shows in this signer's Outcome through the countersignature's own report.
+    private static bool CountersignaturesSound(IReadOnlyList<SignerReport> counters) =>
+        counters.All(static c => c.Outcome is VerificationOutcome.Valid or VerificationOutcome.RevocationUnknown);
 
     private static CmsCheck CheckKeyUsage(Certificate cert, SignedDataVerifyOptions options)
     {

@@ -232,7 +232,7 @@ public static class PadesVerifier
             RevocationDataTime = revocationDataTime,
         });
         CmsCheck? trust = report.Find("trust");
-        bool trusted = options.TrustAnchors.Count > 0 && report.IsValid && trust is { Status: CmsCheckStatus.Passed or CmsCheckStatus.Warning };
+        bool trusted = options.TrustAnchors.Count > 0 && (report.Outcome is VerificationOutcome.Valid or VerificationOutcome.RevocationUnknown) && trust is { Status: CmsCheckStatus.Passed or CmsCheckStatus.Warning or CmsCheckStatus.RevocationUnknown };
         return (report, report.Checks, trusted);
     }
 
@@ -526,12 +526,12 @@ public static class PadesVerifier
     private static CmsCheck ChainCheck(ValidationReport chain, PadesVerifyOptions options)
     {
         string note = options.TrustAnchors.Count == 0 ? " No trust anchors were given." : string.Empty;
-        return chain.Verdict switch
+        return chain.Outcome switch
         {
-            ValidationVerdict.Valid when chain.RevocationSummary is RevocationStatus.Unknown or RevocationStatus.NotChecked =>
-                new CmsCheck("chain", CmsCheckStatus.Warning, "The signer's certificate chains to a trust anchor; revocation is unknown.", "RFC 5280 §6"),
-            ValidationVerdict.Valid => new CmsCheck("chain", CmsCheckStatus.Passed, string.Empty, "RFC 5280 §6"),
-            ValidationVerdict.Indeterminate => new CmsCheck("chain", CmsCheckStatus.Unsupported, (chain.DecidingRule?.Reason ?? "The chain could not be decided.") + note, "RFC 5280 §6"),
+            VerificationOutcome.Valid => new CmsCheck("chain", CmsCheckStatus.Passed, string.Empty, "RFC 5280 §6"),
+            VerificationOutcome.RevocationUnknown =>
+                new CmsCheck("chain", CmsCheckStatus.RevocationUnknown, "The signer's certificate chains to a trust anchor; revocation is unknown." + note, "RFC 5280 §6"),
+            VerificationOutcome.Indeterminate => new CmsCheck("chain", CmsCheckStatus.Unsupported, (chain.DecidingRule?.Reason ?? "The chain could not be decided.") + note, "RFC 5280 §6"),
             _ => new CmsCheck("chain", CmsCheckStatus.Failed, (chain.DecidingRule?.Reason ?? "No path to a trust anchor.") + note, "RFC 5280 §6"),
         };
     }

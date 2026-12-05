@@ -56,6 +56,10 @@ public class SignedDataChainTests
         UnknownRevocationIsFatal = fatal,
     };
 
+    // These tests are about path building, trust and time. Most give no revocation data, so the best outcome is RevocationUnknown: the signature and the
+    // chain hold and nothing says whether the certificate was revoked. IsValid (outcome Valid) is asserted where revocation data settles it.
+    private static bool Sound(SignedDataReport r) => r.Outcome is VerificationOutcome.Valid or VerificationOutcome.RevocationUnknown;
+
     private static SignedDataReport Verify(SignedData sd, ValidationOptions? chain) => SignedData.Parse(sd.Encoded).Verify(new SignedDataVerifyOptions { Chain = chain });
 
     private static string Why(SignedDataReport r) => string.Join("; ", r.Signers.SelectMany(s => s.Checks).Where(c => c.Status != CmsCheckStatus.Passed && c.Status != CmsCheckStatus.NotApplicable).Select(c => c.Rule + ": " + c.Reason));
@@ -80,7 +84,7 @@ public class SignedDataChainTests
     {
         using var pki = new Pki();
         SignedDataReport r = Verify(pki.Sign(), null);
-        Assert.True(r.IsValid, Why(r));
+        Assert.True(Sound(r), Why(r));
         Assert.Null(r.Signers[0].Chain);
         Assert.Null(r.Signers[0].Find("chain"));
     }
@@ -91,9 +95,9 @@ public class SignedDataChainTests
         using var pki = new Pki();
         // The pool is empty: the CA is found among the message's own certificates.
         SignedDataReport r = Verify(pki.Sign(), Chain(pki.Root));
-        Assert.True(r.IsValid, Why(r));
+        Assert.True(Sound(r), Why(r));
         SignerReport s = r.Signers[0];
-        Assert.Equal(CmsCheckStatus.Passed, s.Find("chain")!.Status);
+        Assert.Equal(CmsCheckStatus.RevocationUnknown, s.Find("chain")!.Status);
         Assert.True(s.Chain!.IsValid);
         Assert.Equal(2, s.Chain.SelectedPath!.Certificates.Length);
         Assert.Equal(pki.Ca.Certificate, s.Chain.SelectedPath.Certificates[0].Certificate);
@@ -107,7 +111,7 @@ public class SignedDataChainTests
 
         // Supplying it through the options completes the path.
         r = Verify(bare, Chain(pki.Root, [pki.Ca.Certificate]));
-        Assert.True(r.IsValid, Why(r));
+        Assert.True(Sound(r), Why(r));
     }
 
     [Fact]
@@ -138,7 +142,7 @@ public class SignedDataChainTests
 
         // Asked about an instant when it was valid (a proven signing time, such as a time-stamp's genTime), the same message is valid.
         r = Verify(sd, Chain(pki.Root, at: Now.AddDays(-60)));
-        Assert.True(r.IsValid, Why(r));
+        Assert.True(Sound(r), Why(r));
     }
 
     [Fact]
@@ -214,12 +218,12 @@ public class SignedDataChainTests
         SignedData sd = pki.Sign();
         SignedDataReport r = Verify(sd, Chain(pki.Root, scope: RevocationScope.EndEntity));
         Assert.False(r.IsValid);
-        Assert.Equal(CmsCheckStatus.Unsupported, r.Signers[0].Find("chain")!.Status);
+        Assert.Equal(CmsCheckStatus.RevocationUnknown, r.Signers[0].Find("chain")!.Status);
         Assert.Equal(ValidationVerdict.Indeterminate, r.Signers[0].Chain!.Verdict);
 
         r = Verify(sd, Chain(pki.Root, scope: RevocationScope.EndEntity, fatal: false));
-        Assert.True(r.IsValid, Why(r));
-        Assert.Equal(CmsCheckStatus.Warning, r.Signers[0].Find("chain")!.Status);
+        Assert.True(Sound(r), Why(r));
+        Assert.Equal(CmsCheckStatus.RevocationUnknown, r.Signers[0].Find("chain")!.Status);
         Assert.Equal(RevocationStatus.Unknown, r.Signers[0].Chain!.RevocationSummary);
     }
 
@@ -248,7 +252,7 @@ public class SignedDataChainTests
         SignedDataReport r = Verify(sd, Chain(pki.Root));
         SignerReport s = r.Signers[0];
         Assert.Equal(substitute, s.Certificate);
-        Assert.Equal(CmsCheckStatus.Passed, s.Find("chain")!.Status); // the substitute chains to the trusted root
+        Assert.Equal(CmsCheckStatus.RevocationUnknown, s.Find("chain")!.Status); // the substitute chains to the trusted root
         Assert.Equal(CmsCheckStatus.Passed, s.Find("signature")!.Status); // and it holds the same key
         Assert.Equal(CmsCheckStatus.Failed, s.Find("signing-certificate")!.Status);
         Assert.False(r.IsValid);
@@ -262,7 +266,7 @@ public class SignedDataChainTests
         SignedData sd = SignedData.Create(Content, [Pki.Spec(pki.Leaf), Pki.Spec(rogue)], new SignedDataOptions { Certificates = [pki.Ca.Certificate] });
         SignedDataReport r = Verify(sd, Chain(pki.Root));
         Assert.False(r.IsValid);
-        Assert.True(r.Signers[0].IsValid, Why(r));
+        Assert.Equal(VerificationOutcome.RevocationUnknown, r.Signers[0].Outcome);
         Assert.False(r.Signers[1].IsValid);
         Assert.Equal(CmsCheckStatus.Passed, r.Signers[1].Find("signature")!.Status);
         Assert.Equal(CmsCheckStatus.Failed, r.Signers[1].Find("chain")!.Status);
@@ -283,8 +287,8 @@ public class SignedDataChainTests
         }
 
         SignedDataReport r = Verify(WithCounter(good), Chain(pki.Root));
-        Assert.True(r.IsValid, Why(r));
-        Assert.Equal(CmsCheckStatus.Passed, r.Signers[0].Countersignatures[0].Find("chain")!.Status);
+        Assert.True(Sound(r), Why(r));
+        Assert.Equal(CmsCheckStatus.RevocationUnknown, r.Signers[0].Countersignatures[0].Find("chain")!.Status);
 
         r = Verify(WithCounter(rogue), Chain(pki.Root));
         Assert.False(r.IsValid);
@@ -309,7 +313,7 @@ public class SignedDataChainTests
         // Look-alikes beside the genuine chain change nothing for the genuine signer.
         SignedData genuine = pki.Sign(new SignedDataOptions { Certificates = [rogueRoot.Certificate, rogueCa.Certificate, pki.Ca.Certificate] });
         r = Verify(genuine, Chain(pki.Root));
-        Assert.True(r.IsValid, Why(r));
+        Assert.True(Sound(r), Why(r));
     }
 
     [Fact]
@@ -320,7 +324,7 @@ public class SignedDataChainTests
         enc[enc.AsSpan().IndexOf(Content)] ^= 1;
         SignedDataReport r = SignedData.Parse(enc).Verify(new SignedDataVerifyOptions { Chain = Chain(pki.Root) });
         Assert.False(r.IsValid);
-        Assert.Equal(CmsCheckStatus.Passed, r.Signers[0].Find("chain")!.Status);
+        Assert.Equal(CmsCheckStatus.RevocationUnknown, r.Signers[0].Find("chain")!.Status);
         Assert.Equal(CmsCheckStatus.Failed, r.Signers[0].Find("message-digest")!.Status);
     }
 
@@ -346,10 +350,10 @@ public class SignedDataChainTests
         SignedData noCa = SignedData.Parse(File.ReadAllBytes(P("no-ca.der")));
 
         // Ours.
-        Assert.True(Verify(withCa, Chain(pki.Root)).IsValid, Why(Verify(withCa, Chain(pki.Root))));
+        Assert.True(Sound(Verify(withCa, Chain(pki.Root))));
         Assert.False(Verify(withCa, Chain(other)).IsValid);
         Assert.False(Verify(noCa, Chain(pki.Root)).IsValid);
-        Assert.True(Verify(noCa, Chain(pki.Root, [pki.Ca.Certificate])).IsValid);
+        Assert.True(Sound(Verify(noCa, Chain(pki.Root, [pki.Ca.Certificate]))));
 
         // openssl's verdicts on the same files (any purpose: the test leaf is a TLS-style certificate).
         string[] common = ["cms", "-verify", "-inform", "DER", "-binary", "-purpose", "any", "-out", P("out.bin")];
@@ -379,7 +383,7 @@ public class SignedDataChainTests
         SignedData sd = pki.Sign();
         SignedData stamped = sd.WithUnsignedAttribute(0, CmsAttributeEntry.Create(CmsOids.SignatureTimeStampToken, converted), [tsa.Certificate]);
         SignedDataReport r = Verify(stamped, Chain(pki.Root));
-        Assert.True(r.IsValid, Why(r));
+        Assert.True(Sound(r), Why(r));
         Assert.True(stamped.Encoded.Span.IndexOf(der) >= 0, "the stamped bytes are embedded verbatim as DER");
     }
 

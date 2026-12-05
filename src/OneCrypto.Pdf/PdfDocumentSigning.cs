@@ -58,14 +58,14 @@ public static class PdfDocumentSigning
 
     /// <summary>
     /// Validates every signature and document time-stamp in the file against the trust anchors you name, at the time you name. Offline: revocation data comes only
-    /// from the file, and a chain without any is reported with unknown revocation, never as good.
+    /// from the file, and a chain without any is reported with <see cref="VerificationOutcome.RevocationUnknown"/>, never as valid.
     /// </summary>
     /// <param name="document">The document.</param>
     /// <param name="trusted">The trust anchors, for example a dev CA's root.</param>
     /// <param name="policy">Judges every algorithm at the instant it is judged at; <see cref="CryptoPolicy.Standard"/> when null.</param>
     /// <param name="time">The clock for the reference time; the system clock when null.</param>
     /// <param name="cancellationToken">Checked between signatures.</param>
-    /// <returns>One report per signature: validity, level, chain, time-stamps and a check per rule.</returns>
+    /// <returns>One report per signature: <see cref="PadesSignatureReport.Outcome"/> (valid only when revocation is settled), level, chain, time-stamps and a check per rule.</returns>
     public static PadesReport Validate(this PdfDocument document, IEnumerable<Certificate> trusted, CryptoPolicy? policy = null, TimeProvider? time = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(trusted);

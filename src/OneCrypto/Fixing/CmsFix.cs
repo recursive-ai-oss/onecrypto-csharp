@@ -102,7 +102,8 @@ public static partial class CmsFix
         }
 
         SignedDataReport before = old.HasEncapsulatedContent ? old.Verify(vo) : old.Verify(content.Span, vo);
-        if (!before.IsValid)
+        // Re-signing replaces algorithms and certificates; it needs a sound signature, not settled revocation of the old certificate.
+        if (before.Outcome is not (VerificationOutcome.Valid or VerificationOutcome.RevocationUnknown))
         {
             string why = Describe(before);
             if (!options.Force)
@@ -147,7 +148,7 @@ public static partial class CmsFix
         // The message we hand back has to verify under our own verifier: the new signer always, the old ones as before.
         SignedData parsed = SignedData.Parse(output);
         SignedDataReport after = parsed.HasEncapsulatedContent ? parsed.Verify(vo) : parsed.Verify(content.Span, vo);
-        if (after.Signers.Count == 0 || !after.Signers[^1].IsValid)
+        if (after.Signers.Count == 0 || after.Signers[^1].Outcome is not (VerificationOutcome.Valid or VerificationOutcome.RevocationUnknown))
         {
             throw new FixException(FixFailure.InvalidOriginal, "The new signature did not verify: " + Describe(after));
         }

@@ -242,7 +242,10 @@ public static class Pki
 
     /// <summary>
     /// Validates a certificate chain (RFC 5280 §6) against the trust anchors you supply, at the time you supply. The result is the validator's full report:
-    /// the verdict, the path, and one result per rule. Without revocation data the report says revocation is unknown; it never calls the chain valid on a guess.
+    /// the verdict, the path, and one result per rule. Without revocation data the report says revocation is unknown: <see cref="ValidationReport.Outcome"/> is
+    /// <see cref="VerificationOutcome.RevocationUnknown"/>, never <see cref="VerificationOutcome.Valid"/>, and <see cref="ValidationReport.RevocationSummary"/> says why.
+    /// <see cref="ValidationReport.IsValid"/> keeps its path-only meaning; use <see cref="ValidationReport.Outcome"/> for the answer.
+    /// Pass CRLs to the overload to settle revocation offline.
     /// </summary>
     /// <param name="certificate">The certificate to check.</param>
     /// <param name="trusted">The trust anchors, for example a dev CA's root. Only these are trusted.</param>
@@ -260,6 +263,34 @@ public static class Pki
             Intermediates = [.. intermediates ?? []],
             ReferenceTime = Now(time),
             Policy = policy ?? CryptoPolicy.Standard,
+        });
+    }
+
+    /// <summary>
+    /// Like <see cref="Validate(Certificate, IEnumerable{Certificate}, IEnumerable{Certificate}?, CryptoPolicy?, TimeProvider?)"/>, with CRLs that settle revocation offline
+    /// (for example from <see cref="Revoke"/>). A certificate on the path that no CRL covers leaves the outcome <see cref="VerificationOutcome.RevocationUnknown"/>.
+    /// </summary>
+    /// <param name="certificate">The certificate to check.</param>
+    /// <param name="trusted">The trust anchors. Only these are trusted.</param>
+    /// <param name="intermediates">Untrusted certificates that may help build the path; may be null.</param>
+    /// <param name="crls">The CRLs to judge revocation by, at the reference time. Nothing is fetched.</param>
+    /// <param name="policy">Judges every algorithm on the path; <see cref="CryptoPolicy.Standard"/> when null.</param>
+    /// <param name="time">The clock for the reference time; the system clock when null.</param>
+    /// <returns>The report.</returns>
+    public static ValidationReport Validate(Certificate certificate, IEnumerable<Certificate> trusted, IEnumerable<Certificate>? intermediates, IEnumerable<CertificateRevocationList> crls, CryptoPolicy? policy = null, TimeProvider? time = null)
+    {
+        ArgumentNullException.ThrowIfNull(certificate);
+        ArgumentNullException.ThrowIfNull(trusted);
+        ArgumentNullException.ThrowIfNull(crls);
+        return PathValidator.Validate(certificate, new ValidationOptions
+        {
+            TrustAnchors = [.. trusted.Select(TrustAnchor.FromCertificate)],
+            Intermediates = [.. intermediates ?? []],
+            ReferenceTime = Now(time),
+            Policy = policy ?? CryptoPolicy.Standard,
+            Revocation = new RevocationData { Crls = [.. crls] },
+            RevocationRequired = RevocationScope.AllCertificates,
+            UnknownRevocationIsFatal = false,
         });
     }
 

@@ -105,7 +105,9 @@ public class CmsTests
             File.WriteAllBytes(pfx, signer.ToPkcs12("pw"));
             byte[] signature = Cms.SignDetached(Data, pfx, "pw", time: time);
             SignedDataReport report = Cms.VerifyDetached(signature, Data, [ca.Certificate], time: time);
-            Assert.True(report.IsValid, Why(report));
+            // A CA-issued signer with no revocation data offline: every rule held, and the outcome says revocation is unknown.
+            Assert.Equal(VerificationOutcome.RevocationUnknown, report.Outcome);
+            Assert.False(report.IsValid, Why(report));
             Assert.Equal(KeyAlgorithm.CompositeMlDsa, signer.Certificate.PublicKey.KeyAlgorithm);
         }
         finally

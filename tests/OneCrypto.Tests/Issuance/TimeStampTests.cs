@@ -120,8 +120,9 @@ public class TimeStampTests
         var anchor = new[] { TrustAnchor.FromCertificate(IssuanceKit.Get().Root.Certificate) };
 
         TimeStampReport ok = TimeStampVerifier.Verify(req, resp.Encoded, new TimeStampVerifyOptions { TrustAnchors = anchor });
-        Assert.True(ok.IsValid, string.Join("; ", ok.Checks.Where(static c => c.Status != CmsCheckStatus.Passed).Select(static c => c.Rule + ":" + c.Reason)));
-        Assert.Equal(CmsCheckStatus.Warning, ok.Find("trust")!.Status); // chains, revocation unknown: never "valid" silently
+        Assert.True(ok.Outcome == VerificationOutcome.RevocationUnknown, string.Join("; ", ok.Checks.Where(static c => c.Status != CmsCheckStatus.Passed).Select(static c => c.Rule + ":" + c.Reason)));
+        Assert.False(ok.IsValid);
+        Assert.Equal(CmsCheckStatus.RevocationUnknown, ok.Find("trust")!.Status); // chains, revocation unknown: never "valid" silently
 
         // A different root is not an anchor for this authority.
         var other = CertificateAuthority.CreateRoot(DistinguishedName.Create((KnownOids.CommonName, "Other Root")), X509Signer.FromECDsa(ECDsa.Create(ECCurve.NamedCurves.nistP256)), IssuanceKit.T0, TimeSpan.FromDays(30));

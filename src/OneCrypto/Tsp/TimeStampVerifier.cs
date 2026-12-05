@@ -105,8 +105,17 @@ public sealed class TimeStampReport
     /// <summary>The time the token states, valid only when <see cref="IsValid"/> and the authority is trusted.</summary>
     public DateTimeOffset? GenTime => Info?.GenTime;
 
-    /// <summary>True when no rule failed or went undecided. It does not mean the authority is trusted; see the <c>trust</c> check.</summary>
-    public bool IsValid => Checks.All(static c => c.Status is not (CmsCheckStatus.Failed or CmsCheckStatus.Unsupported));
+    /// <summary>
+    /// True when <see cref="Outcome"/> is <see cref="VerificationOutcome.Valid"/>: no rule failed, went undecided or left the authority's revocation unknown.
+    /// Without trust anchors the <c>trust</c> check is not evaluated and does not count.
+    /// </summary>
+    public bool IsValid => Outcome == VerificationOutcome.Valid;
+
+    /// <summary>
+    /// The overall answer over every rule. A token whose authority chains to a supplied anchor but whose revocation no data settled is
+    /// <see cref="VerificationOutcome.RevocationUnknown"/>, not valid; the <c>trust</c> check says why.
+    /// </summary>
+    public VerificationOutcome Outcome => VerificationOutcomes.FromChecks(Checks);
 
     /// <summary>The result of the named rule, or null when it did not run.</summary>
     public CmsCheck? Find(string rule) => Checks.FirstOrDefault(c => c.Rule == rule);
@@ -260,11 +269,12 @@ public static class TimeStampVerifier
             RevocationModel = options.RevocationModel,
             RevocationDataTime = options.RevocationDataTime,
         });
-        if (v.IsValid)
+        switch (v.Outcome)
         {
-            return v.RevocationSummary is RevocationStatus.Good
-                ? new CmsCheck("trust", CmsCheckStatus.Passed, string.Empty, clause)
-                : new CmsCheck("trust", CmsCheckStatus.Warning, "The authority's certificate chains to a supplied anchor at genTime; revocation status: " + v.RevocationSummary + ".", clause);
+            case VerificationOutcome.Valid:
+                return new CmsCheck("trust", CmsCheckStatus.Passed, string.Empty, clause);
+            case VerificationOutcome.RevocationUnknown:
+                return new CmsCheck("trust", CmsCheckStatus.RevocationUnknown, "The authority's certificate chains to a supplied anchor at genTime; revocation status: " + v.RevocationSummary + ".", clause);
         }
 
         return new CmsCheck("trust", CmsCheckStatus.Failed, v.DecidingRule?.ToString() ?? v.Verdict.ToString(), clause);

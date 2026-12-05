@@ -14,6 +14,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Changed
 
+- Offline verification is never reported as valid. `VerificationOutcome` (`Valid`, `RevocationUnknown`, `Indeterminate`, `Invalid`) is added to `SignedDataReport`, `SignerReport`, `TimeStampReport`, `ValidationReport`, `PadesSignatureReport` and `PadesReport`; `CmsCheckStatus.RevocationUnknown` is the status of a `chain` or `trust` check whose revocation no data settled. `IsValid` on the CMS, time-stamp and PAdES reports is now true only for `Valid`, so a chain with no revocation data is no longer valid there (it used to pass or warn). `ValidationReport.Verdict` keeps its path-only meaning. `Pki.Validate` gains an overload that takes CRLs.
+- `Pgp.GenerateKey(userId, PgpKeyProfile, ...)` is hidden from IntelliSense (still callable); the one-call path chooses by `CryptoPolicy`, and `PgpKeyGenerator` chooses algorithms.
+- `onecrypto fix` and `CertificateFix.Reissue` refuse a certificate with an unreadable extension with a `FixException` instead of an exception from the parser.
+
 - OpenPGP encryption under `Strict` and `Cnsa2` no longer refuses messages in the AEAD containers (SEIPD v2 and OCB Encrypted Data): the unauthenticated-content rule is asked only of containers without their own authentication.
 - The PDF bridge reserves more room for the signature and the document time-stamp when the signer's key is post-quantum or the policy asks for post-quantum algorithms, so B-LTA signatures with ML-DSA, SLH-DSA or composite keys fit.
 - Post-quantum algorithms run on the library's own implementations on every platform, in X.509, CMS, PKCS#8, `Crypto.Load` and the key interfaces; the platform's ML-KEM, ML-DSA and SLH-DSA are used only in FIPS mode (`CryptoPolicy.FipsMode`) and for keys the operating system, a TPM or an HSM holds. Nothing post-quantum is marked preview.

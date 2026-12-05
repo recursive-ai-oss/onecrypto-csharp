@@ -269,7 +269,8 @@ public sealed class ValidationReport
         ImmutableArray<RuleResult> targetResults,
         bool limitReached,
         DateTimeOffset referenceTime,
-        RevocationStatus revocationSummary)
+        RevocationStatus revocationSummary,
+        RevocationScope revocationScope = RevocationScope.None)
     {
         Verdict = verdict;
         SelectedPath = selectedPath;
@@ -281,6 +282,7 @@ public sealed class ValidationReport
         LimitReached = limitReached;
         ReferenceTime = referenceTime;
         RevocationSummary = revocationSummary;
+        RevocationScope = revocationScope;
     }
 
     /// <summary>The verdict.</summary>
@@ -325,6 +327,51 @@ public sealed class ValidationReport
     /// the path is good but nothing has shown the certificates are not revoked.
     /// </summary>
     public RevocationStatus RevocationSummary { get; }
+
+    /// <summary>The certificates revocation was required for (<see cref="ValidationOptions.RevocationRequired"/>) when the report was made.</summary>
+    public RevocationScope RevocationScope { get; }
+
+    /// <summary>
+    /// True when every certificate whose revocation matters has a good status: the target when <see cref="RevocationScope"/> is
+    /// <see cref="RevocationScope.EndEntity"/>, otherwise every certificate of the selected path except trust anchors (an anchor is trusted by the caller's
+    /// choice, not by a revocation check). False when checking was off or no data settled one of them; a path of anchors alone has nothing to settle.
+    /// </summary>
+    public bool RevocationEstablished
+    {
+        get
+        {
+            if (SelectedPath is not { } p)
+            {
+                return false;
+            }
+
+            // The target is the last certificate of the path (anchor first).
+            for (int i = 0; i < p.Certificates.Length; i++)
+            {
+                CertificateReport c = p.Certificates[i];
+                bool matters = !c.IsTrustAnchor && (RevocationScope != RevocationScope.EndEntity || i == p.Certificates.Length - 1);
+                if (matters && c.Revocation.Status != RevocationStatus.Good)
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// The verdict with revocation folded in, for callers who want one answer: <see cref="VerificationOutcome.Valid"/> only for a valid path whose revocation is
+    /// settled; <see cref="VerificationOutcome.RevocationUnknown"/> for a valid path nothing has shown to be unrevoked, and for an indeterminate one that was
+    /// decided by the revocation rule; <see cref="VerificationOutcome.Indeterminate"/> for other undecided paths; <see cref="VerificationOutcome.Invalid"/> otherwise.
+    /// <see cref="Verdict"/> and <see cref="IsValid"/> keep their path-only meaning.
+    /// </summary>
+    public VerificationOutcome Outcome => Verdict switch
+    {
+        ValidationVerdict.Valid => RevocationEstablished ? VerificationOutcome.Valid : VerificationOutcome.RevocationUnknown,
+        ValidationVerdict.Indeterminate => DecidingRule?.Rule == ValidationRule.Revocation ? VerificationOutcome.RevocationUnknown : VerificationOutcome.Indeterminate,
+        _ => VerificationOutcome.Invalid,
+    };
 
     /// <inheritdoc/>
     public override string ToString() => Verdict == ValidationVerdict.Valid

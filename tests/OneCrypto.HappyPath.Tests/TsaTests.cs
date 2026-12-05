@@ -28,7 +28,7 @@ public class TsaTests
         {
             TimestampResult result = await Tsa.StampAsync(Data, new Uri("https://tsa.example.test/"), [ca.Certificate], fetcher);
             Assert.True(result.IsGranted, result.Reason);
-            Assert.True(result.Report!.IsValid);
+            Assert.Equal(VerificationOutcome.RevocationUnknown, result.Report!.Outcome);
             Assert.Equal(1, transport.Requests);
 
             // The same request through the layered client: SHA-256 under Standard, a nonce, certReq.
@@ -38,14 +38,16 @@ public class TsaTests
             Assert.Equal(result.Request.MessageImprint.ToArray(), layered.Request.MessageImprint.ToArray());
 
             TimeStampReport check = Tsa.Verify(result.Token, Data, [ca.Certificate]);
-            Assert.True(check.IsValid, string.Join("; ", check.Checks.Where(static c => c.Status is CmsCheckStatus.Failed).Select(static c => c.Rule + ": " + c.Reason)));
+            Assert.Equal(VerificationOutcome.RevocationUnknown, check.Outcome);
+            Assert.DoesNotContain(check.Checks, static c => c.Status is CmsCheckStatus.Failed);
+            Assert.True(check.Checks.All(static c => c.Status is not (CmsCheckStatus.Failed or CmsCheckStatus.Unsupported)), string.Join("; ", check.Checks.Where(static c => c.Status is CmsCheckStatus.Failed).Select(static c => c.Rule + ": " + c.Reason)));
             Assert.NotEqual(CmsCheckStatus.Failed, check.Find("trust")!.Status);
             Assert.Contains("revocation", check.Find("trust")!.Reason, StringComparison.OrdinalIgnoreCase);
             Assert.False(Tsa.Verify(result.Token, [.. Data, (byte)'!'], [ca.Certificate]).IsValid);
-            Assert.True((await Tsa.VerifyAsync(result.Token, new MemoryStream(Data), [ca.Certificate])).IsValid);
+            Assert.Equal(VerificationOutcome.RevocationUnknown, (await Tsa.VerifyAsync(result.Token, new MemoryStream(Data), [ca.Certificate])).Outcome);
 
             // A whole response verifies as well as the bare token.
-            Assert.True(Tsa.Verify(result.Response!.Encoded, Data, [ca.Certificate]).IsValid);
+            Assert.Equal(VerificationOutcome.RevocationUnknown, Tsa.Verify(result.Response!.Encoded, Data, [ca.Certificate]).Outcome);
         }
     }
 
@@ -57,7 +59,7 @@ public class TsaTests
         using (tsa)
         {
             TimestampResult result = await Tsa.StampAsync(new MemoryStream(Data), new Uri("https://tsa.example.test/"), [ca.Certificate], fetcher);
-            Assert.True(Tsa.Verify(result.Token, Data, [ca.Certificate]).IsValid);
+            Assert.Equal(VerificationOutcome.RevocationUnknown, Tsa.Verify(result.Token, Data, [ca.Certificate]).Outcome);
         }
     }
 
@@ -71,7 +73,7 @@ public class TsaTests
             TimestampResult result = await Tsa.StampAsync(Data, new Uri("https://tsa.example.test/"), [ca.Certificate], fetcher, CryptoPolicy.Cnsa2);
             Assert.True(result.IsGranted, result.Reason);
             Assert.Equal("2.16.840.1.101.3.4.2.2", result.Request!.HashAlgorithm.Oid);
-            Assert.True(Tsa.Verify(result.Token, Data, [ca.Certificate], CryptoPolicy.Cnsa2).IsValid);
+            Assert.Equal(VerificationOutcome.RevocationUnknown, Tsa.Verify(result.Token, Data, [ca.Certificate], CryptoPolicy.Cnsa2).Outcome);
         }
     }
 
