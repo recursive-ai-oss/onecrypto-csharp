@@ -39,19 +39,27 @@ internal sealed class AdesKit
     {
     }
 
+    /// <summary>A PKI whose certificates point at <paramref name="baseUrl"/> for CRLs, OCSP and nothing else, so a validator that fetches finds them on a local server.</summary>
+    public static AdesKit CreateServing(string baseUrl) => new(rsaOnly: false, baseUrl);
+
     /// <summary>With <paramref name="rsaOnly"/>, every key in the chain (root, intermediate, time-stamp authority) is RSA, so no ECDSA signature appears anywhere in a file signed under it.</summary>
-    private AdesKit(bool rsaOnly)
+    private AdesKit(bool rsaOnly, string? baseUrl = null)
     {
         Now = DateTimeOffset.UtcNow;
         RsaOnly = rsaOnly;
         var rootKey = RSA.Create(3072);
-        var opts = new CertificateAuthorityOptions { CrlUrls = ["http://pki.example.test/ca.crl"], OcspUrls = ["http://ocsp.example.test/"] };
-        Root = CertificateAuthority.CreateRoot(DistinguishedName.Create((KnownOids.CommonName, "Test Root")), X509Signer.FromRsa(rootKey, HashAlgorithmName.SHA256), Now.AddDays(-900), TimeSpan.FromDays(3650), opts);
+        var opts = baseUrl is null
+            ? new CertificateAuthorityOptions { CrlUrls = ["http://pki.example.test/ca.crl"], OcspUrls = ["http://ocsp.example.test/"] }
+            : new CertificateAuthorityOptions { CrlUrls = [baseUrl + "/inter.crl"], OcspUrls = [baseUrl + "/ocsp"] };
+        var rootOpts = baseUrl is null ? opts : new CertificateAuthorityOptions { CrlUrls = [baseUrl + "/root.crl"] };
+        Root = CertificateAuthority.CreateRoot(DistinguishedName.Create((KnownOids.CommonName, "Test Root")), X509Signer.FromRsa(rootKey, HashAlgorithmName.SHA256), Now.AddDays(-900), TimeSpan.FromDays(3650), rootOpts);
         AsymmetricAlgorithm interKey = rsaOnly ? RSA.Create(3072) : ECDsa.Create(ECCurve.NamedCurves.nistP384);
         InterSigner = rsaOnly ? X509Signer.FromRsa((RSA)interKey, HashAlgorithmName.SHA256) : X509Signer.FromECDsa((ECDsa)interKey);
         Certificate inter = Root.Issue(PublicKeyInfo.FromAsymmetricAlgorithm(interKey), DistinguishedName.Create((KnownOids.CommonName, "Test Intermediate")),
             new CertificateIssueOptions { Profile = CertificateProfile.Intermediate, NotBefore = Now.AddDays(-800), Validity = TimeSpan.FromDays(1800) });
         Intermediate = new CertificateAuthority(inter, InterSigner, opts);
+        LiveSource = new InMemoryRevocationSource(TimeSpan.FromDays(2));
+        LiveResponder = new OcspResponder(new OcspResponderOptions { Issuer = Intermediate.Certificate, ResponderCertificate = Intermediate.Certificate, Signer = InterSigner, Source = LiveSource });
         AsymmetricAlgorithm tsaKey = rsaOnly ? RSA.Create(2048) : ECDsa.Create(ECCurve.NamedCurves.nistP256);
         TsaSigner = rsaOnly ? X509Signer.FromRsa((RSA)tsaKey, HashAlgorithmName.SHA256) : X509Signer.FromECDsa((ECDsa)tsaKey);
         TsaCertificate = Intermediate.Issue(PublicKeyInfo.FromAsymmetricAlgorithm(tsaKey), DistinguishedName.Create((KnownOids.CommonName, "Test Time-Stamp Authority")),
@@ -64,6 +72,12 @@ internal sealed class AdesKit
             ChainCertificates = [inter],
         }, new CounterTimeStampSerialSource(1000));
     }
+
+    /// <summary>The OCSP responder behind <see cref="LiveSource"/>, for a local server.</summary>
+    public OcspResponder LiveResponder { get; }
+
+    /// <summary>Serial numbers the live responder answers "good" for; register each certificate a test issues.</summary>
+    public InMemoryRevocationSource LiveSource { get; }
 
     public static AdesKit Shared => Instance.Value;
 
@@ -173,8 +187,9 @@ internal sealed class AdesKit
         Revocation = revocation,
     };
 
-    public CadesVerifyOptions Verify(DateTimeOffset at, RevocationData? revocation = null) => new()
+    public CadesVerifyOptions Verify(DateTimeOffset at, RevocationData? revocation = null, byte[]? detached = null) => new()
     {
+        DetachedContent = detached ?? default,
         TrustAnchors = [Anchor],
         Intermediates = Chain,
         ReferenceTime = at,

@@ -132,7 +132,7 @@ public class CadesOpenSslTests
         Assert.True(code == 0, "openssl cms -verify of the augmented message: " + output);
         Assert.Equal(Content, File.ReadAllBytes(Path.Combine(dir, "out.bin")));
 
-        CadesReport report = CadesVerifier.Verify(lta, Kit.Verify(Kit.Now.AddDays(1)));
+        CadesReport report = CadesVerifier.Verify(lta, Kit.Verify(Kit.Now.AddDays(1), detached: Content));
         Assert.True(report.Verdict == CadesVerdict.Valid, Describe.Why(report));
     }
 }

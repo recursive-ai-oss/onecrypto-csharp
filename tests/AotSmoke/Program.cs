@@ -552,5 +552,11 @@ if (!await OneCrypto.Smoke.HappyPathSmoke.Run())
     return 1;
 }
 
+if (!await OneCrypto.Smoke.CadesAsicSmoke.Run())
+{
+    Console.Error.WriteLine("the CAdES and ASiC smoke failed");
+    return 1;
+}
+
 Console.WriteLine("OneCrypto AOT smoke: ok");
 return 0;

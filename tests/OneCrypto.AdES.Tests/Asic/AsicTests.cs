@@ -198,4 +198,26 @@ public class AsicTests
         Assert.True(AsicManifest.TryParse(System.Text.Encoding.UTF8.GetBytes(Wrap("/my%20file.txt")), out AsicManifest? ok, out _));
         Assert.Equal("my file.txt", ok!.DataObjects[0].Name);
     }
+
+    [Fact]
+    public async Task XadesSignatureFilesAreHandedToTheAdapterAndItsInputsAreReported()
+    {
+        AsicContainer c = await AsicSigner.SignExtendedAsync([new("a.txt", "alpha"u8.ToArray())], CadesRoundTripTests.Spec(KeyKind.P256), Basic());
+        c = c.With(new AsicEntry("META-INF/signatures.xml", "<xa:XAdESSignatures xmlns:xa=\"http://uri.etsi.org/02918/v1.2.1#\"/>"u8.ToArray()));
+        var seen = new List<string>();
+        AsicXadesReader stub = (container, file, ct) =>
+        {
+            seen.Add(file.Name);
+            return ValueTask.FromResult<IReadOnlyList<SignatureValidationInput>>([]);
+        };
+
+        AsicReport withAdapter = await AsicVerifier.VerifyAsync(c.Write(), new AsicVerifyOptions { TrustAnchors = [Kit.Anchor], Intermediates = Kit.Chain, ReferenceTime = Kit.Now.AddDays(1), RequireRevocation = false, XadesReader = stub });
+        Assert.Equal(["META-INF/signatures.xml"], seen);
+        Assert.Contains(withAdapter.Signatures, x => x.Kind == AsicEvidenceKind.XadesSignatures);
+
+        AsicReport without = await AsicVerifier.VerifyAsync(c.Write(), new AsicVerifyOptions { TrustAnchors = [Kit.Anchor], Intermediates = Kit.Chain, ReferenceTime = Kit.Now.AddDays(1), RequireRevocation = false });
+        AsicSignatureReport x = Assert.Single(without.Signatures, static x => x.Kind == AsicEvidenceKind.XadesSignatures);
+        Assert.Equal(CadesVerdict.Indeterminate, x.Verdict);
+        Assert.Contains(x.Findings, static f => f.Issue == AsicIssue.UnsupportedEvidence);
+    }
 }
