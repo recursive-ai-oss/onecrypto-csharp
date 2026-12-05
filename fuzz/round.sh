@@ -8,7 +8,7 @@ mkdir -p .cache/rfc9980seed; cp testdata/openpgp/rfc9980/* .cache/rfc9980seed/ 2
 mkdir -p results/fuzz
 for t in "$@"; do
   (
-    export ONECRYPTO_ARTIFACTS=$PWD/.cache/art-$t ONECRYPTO_FUZZ_WORK=$PWD/.cache/fuzz-$t TMPDIR=$PWD/.cache/tmp-$t
+    export ONECRYPTO_ARTIFACTS=$HOME/onecrypto/u62/art-$t ONECRYPTO_FUZZ_WORK=$HOME/onecrypto/u62/fuzz-$t TMPDIR=$PWD/.cache/tmp-$t
     mkdir -p $TMPDIR
     extra=""
     case $t in pgppacket|pgpkey) extra=$PWD/.cache/rfc9980seed ;; esac
@@ -19,7 +19,7 @@ for t in "$@"; do
 done
 wait
 for t in "$@"; do
-  echo "== $t: $(tail -1 results/fuzz/$t.log); crashes=$(ls .cache/fuzz-$t/findings/$t 2>/dev/null | wc -l)"
+  echo "== $t: $(tail -1 results/fuzz/$t.log); crashes=$(ls $HOME/onecrypto/u62/fuzz-$t/findings/$t 2>/dev/null | wc -l)"
   grep -E 'stat::number_of_executed_units|stat::average_exec_per_sec|^#[0-9]+.*(DONE|pulse)' results/fuzz/$t.log | tail -3
   grep -E 'ft: [0-9]+' results/fuzz/$t.log | tail -1
 done

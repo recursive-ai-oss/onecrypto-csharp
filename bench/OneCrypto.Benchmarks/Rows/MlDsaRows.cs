@@ -81,6 +81,11 @@ public class MlDsaKeyGenRows
     public byte Platform()
     {
 #pragma warning disable SYSLIB5006
+        if (!MLDsa.IsSupported)
+        {
+            return 0;
+        }
+
         using MLDsa key = MLDsa.GenerateKey(MlDsaBenchSets.Platform(Set));
         return key.ExportMLDsaPublicKey()[0];
 #pragma warning restore SYSLIB5006
@@ -158,6 +163,11 @@ public class MlDsaSignRows : IDisposable
     public int Platform()
     {
 #pragma warning disable SYSLIB5006
+        if (!MLDsa.IsSupported)
+        {
+            return 0;
+        }
+
         _platform ??= MLDsa.ImportMLDsaPrivateSeed(MlDsaBenchSets.Platform(Set), new byte[32]);
         int n = 0;
         for (int i = 0; i < 100; i++)
@@ -226,6 +236,11 @@ public class MlDsaVerifyRows
     public bool Platform()
     {
 #pragma warning disable SYSLIB5006
+        if (!MLDsa.IsSupported)
+        {
+            return false;
+        }
+
         _platform ??= MLDsa.ImportMLDsaPublicKey(MlDsaBenchSets.Platform(Set), _ours.ToArray());
         return _platform.VerifyData(_message, _sig);
 #pragma warning restore SYSLIB5006
