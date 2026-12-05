@@ -1,15 +1,20 @@
 #:project ../src/OneCrypto.Pdf/OneCrypto.Pdf.csproj
 #:project ../src/OneCrypto.Online/OneCrypto.Online.csproj
+#:project ../src/OneCrypto.AdES/OneCrypto.AdES.csproj
 
-// Task 6: sign a PDF at PAdES B-LTA (signature, time-stamp, validation data, document time-stamp) and validate it.
+// Task 6: sign a PDF at PAdES B-LTA (signature, time-stamp, validation data, document time-stamp), validate it, and say whether the signer's certificate is qualified.
 // Usage: dotnet run samples/06-pdf-lta.cs -- [--pq | --cnsa2]
 // The default keys are classical, because no PDF reader reads post-quantum signatures yet. --pq (hybrid) and --cnsa2 (ML-DSA-87) sign the same way; OnePDF's own
 // check does not know those algorithms in the version this library builds on, so it is the one rule that reports failed there, and the exit code allows for it.
+// The qualified status comes from the EU Trusted Lists; the sample reads the lists recorded in testdata/tl (run it from the repository root), a real program fetches them
+// with TrustedListSet.LoadAsync. The sample's throwaway CA is on no list, so its answer is "not qualified".
 // It makes a one-page PDF, a dev CA, a signer and a local time-stamp authority, so it needs no network. With a real signer and authority, pass them to SignLta the same way.
 using System.Linq;
 using System.Text;
 using OnePdf;
 using RecursiveAI.OneCrypto;
+using RecursiveAI.OneCrypto.AdES.Qualification;
+using RecursiveAI.OneCrypto.AdES.TrustedLists;
 using RecursiveAI.OneCrypto.Online;
 using RecursiveAI.OneCrypto.Pdf;
 using RecursiveAI.OneCrypto.Policy;
@@ -57,7 +62,12 @@ foreach (PadesSignatureReport s in report.Signatures)
 }
 
 string[] failedRules = [.. report.Signatures.SelectMany(s => s.Checks).Where(c => c.Status is CmsCheckStatus.Failed or CmsCheckStatus.Unsupported).Select(c => c.Rule)];
-Console.WriteLine($"{report.Summary} Qualified status is not decided here: it needs the EU Trusted Lists (the AdES package).");
+Console.WriteLine(report.Summary);
+
+// The qualified status: the signer's certificate against the Trusted Lists, at the time the signature is proven to have existed.
+PadesSignatureReport first = report.Signatures[0];
+CertificateQualification qualified = Qualifier.Determine(first.Cms!.Signers[0].Certificate!, RecordedTrustedLists(), first.ProofOfExistence ?? first.ValidationTime);
+Console.WriteLine($"Qualified status: {(qualified.IsQualified ? "qualified" : "not qualified")} (e-signature: {qualified.ForESignature}, QSCD: {qualified.IsQscd}).");
 if (failedRules.Length > 0)
 {
     Console.WriteLine($"rules that failed: {string.Join(", ", failedRules.Distinct())}");
@@ -65,6 +75,25 @@ if (failedRules.Length > 0)
 
 bool classical = policy == CryptoPolicy.Permissive;
 return classical ? (report.AllValid && report.Signatures.Any(s => s.Level == PadesLevel.LongTermArchive) ? 0 : 1) : (failedRules.All(r => r == "onepdf") ? 0 : 1);
+
+static TrustedListSet RecordedTrustedLists()
+{
+    string dir = Path.Combine(Directory.GetCurrentDirectory(), "testdata", "tl");
+    byte[] lotl = File.ReadAllBytes(Path.Combine(dir, "eu-lotl.xml"));
+    // The list of lists is signed with the certificates the Official Journal publishes; the recording names the same ones for itself.
+    Certificate[] signers = [.. TrustedListParser.Parse(lotl).Pointers.First(p => p.Location.EndsWith("eu-lotl.xml", StringComparison.Ordinal)).SigningCertificates];
+    var members = new Dictionary<string, ReadOnlyMemory<byte>>();
+    foreach (OtherTrustedListPointer p in TrustedListParser.Parse(lotl).Pointers)
+    {
+        string file = Path.Combine(dir, "tl-" + p.Territory.ToLowerInvariant() + ".xml");
+        if (File.Exists(file))
+        {
+            members[p.Location] = File.ReadAllBytes(file);
+        }
+    }
+
+    return TrustedListSet.Load(lotl, members, new TrustedListOptions { ListOfListsSigners = signers, Verifier = new TrustedListXmlSignatureVerifier(DateTimeOffset.UtcNow) });
+}
 
 static byte[] OnePagePdf(string text)
 {

@@ -10,7 +10,7 @@ using RecursiveAI.OneCrypto.Keys;
 using RecursiveAI.OneCrypto.Tsp;
 using RecursiveAI.OneCrypto.Validation;
 using RecursiveAI.OneCrypto.X509;
-using static RecursiveAI.OneCrypto.AdES.Tests.Validation.AdesKit;
+using static RecursiveAI.OneCrypto.AdES.Tests.Validation.ProcessKit;
 
 namespace RecursiveAI.OneCrypto.AdES.Tests.Qualification;
 
@@ -18,7 +18,7 @@ namespace RecursiveAI.OneCrypto.AdES.Tests.Qualification;
 public class QualificationTests
 {
     private const string QcPolicy = "1.3.6.1.4.1.99999.1.1";
-    private static readonly AdesKit Kit = Shared;
+    private static readonly ProcessKit Kit = Shared;
     private static readonly Lazy<CertificateAuthority> QcCa = new(MakeQcCa);
 
     private static CertificateAuthority MakeQcCa()

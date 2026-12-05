@@ -15,7 +15,7 @@ namespace RecursiveAI.OneCrypto.AdES.Tests.Cades;
 
 /// <summary>
 /// Black-box comparison with the EU DSS release libraries, driven through <c>tools/dss</c>. The tests run only when
-/// <c>ONECRYPTO_DSS_HOME</c> names the directory <c>tools/oracles/eu-dss-cades.sh</c> prints; a java program must be on the path.
+/// <c>ONECRYPTO_DSS_HOME</c> names the directory <c>tools/oracles/eu-dss.sh</c> prints; a java program must be on the path.
 /// A local server plays the time-stamp authority, the OCSP responder and the CRL distribution point of a throwaway PKI, so both
 /// sides can fetch what they need and nothing leaves the machine.
 /// </summary>

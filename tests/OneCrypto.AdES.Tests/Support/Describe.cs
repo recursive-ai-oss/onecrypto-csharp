@@ -12,13 +12,11 @@ internal static class Describe
     {
         var lines = new List<string> { $"signer {s.Index}: {s.Verdict}" };
         lines.AddRange(s.Checks.Where(static c => c.Status != CmsCheckStatus.Passed).Select(static c => $"{c.Rule}:{c.Status}:{c.Reason}"));
-        if (s.Signature is { } sr)
+        lines.Add("process " + s.Validation + ": " + s.Validation.Reason);
+        lines.AddRange(s.Validation.BuildingBlocks.Where(static b => b.Indication != RecursiveAI.OneCrypto.AdES.Validation.ValidationIndication.TotalPassed).Select(static b => $"{b.Name}:{b.Indication}/{b.SubIndication}:{b.Reason}"));
+        if (s.Validation.Chain is { } chain)
         {
-            lines.AddRange(sr.Checks.Where(static c => c.Status != CmsCheckStatus.Passed && c.Status != CmsCheckStatus.NotApplicable).Select(static c => $"sig.{c.Rule}:{c.Status}:{c.Reason}"));
-            if (sr.Chain is { } chain)
-            {
-                lines.Add("chain " + chain.Verdict + " " + chain.DecidingRule + " rev=" + chain.RevocationSummary);
-            }
+            lines.Add("chain " + chain.Verdict + " " + chain.DecidingRule + " rev=" + chain.RevocationSummary);
         }
 
         foreach (CadesTimeStampReport t in s.TimeStamps)

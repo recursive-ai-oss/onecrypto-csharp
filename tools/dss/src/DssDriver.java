@@ -38,7 +38,7 @@ import eu.europa.esig.dss.validation.reports.Reports;
  * sign|extend with --xades: XAdES (enveloped|enveloping|detached by --packaging) instead of CAdES; levels B|T|LT|LTA as below
  * validate --tl TL.xml[,TL2.xml] --tl-signer SIGNER.cer: trust the services of the given Trusted Lists (granted status) beside --anchor
  * sign     --in FILE --out FILE --p12 FILE --pass PW --level B|T|LT|LTA --anchor ROOT.cer --tsa URL
- *          [--detached] [--asic S|E]
+ *          [--detached] [--asic S|E]   (with --xades and --asic: ASiC with XAdES signatures)
  * extend   --in FILE --out FILE --level T|LT|LTA --anchor ROOT.cer --tsa URL [--content FILE] [--asic S|E]
  * </pre>
  */
@@ -58,8 +58,8 @@ public final class DssDriver {
 
         switch (args[0]) {
             case "validate" -> validate(a);
-            case "sign" -> { if (a.containsKey("xades")) { signXades(a); } else { sign(a); } }
-            case "extend" -> { if (a.containsKey("xades")) { extendXades(a); } else { extend(a); } }
+            case "sign" -> { if (a.containsKey("xades") && a.containsKey("asic")) { signAsicXades(a); } else if (a.containsKey("xades")) { signXades(a); } else { sign(a); } }
+            case "extend" -> { if (a.containsKey("xades") && a.containsKey("asic")) { extendAsicXades(a); } else if (a.containsKey("xades")) { extendXades(a); } else { extend(a); } }
             default -> throw new IllegalArgumentException(args[0]);
         }
     }
@@ -208,6 +208,39 @@ public final class DssDriver {
             case "LTA" -> SignatureLevel.XAdES_BASELINE_LTA;
             default -> throw new IllegalArgumentException("XAdES " + l);
         };
+    }
+
+    private static void signAsicXades(java.util.Map<String, String> a) throws Exception {
+        DSSDocument doc = new FileDocument(a.get("in"));
+        try (Pkcs12SignatureToken token = new Pkcs12SignatureToken(a.get("p12"), new PasswordProtection(a.get("pass").toCharArray()))) {
+            DSSPrivateKeyEntry key = token.getKeys().get(0);
+            eu.europa.esig.dss.asic.xades.ASiCWithXAdESSignatureParameters p = new eu.europa.esig.dss.asic.xades.ASiCWithXAdESSignatureParameters();
+            p.setSignatureLevel(xadesLevel(a.get("level")));
+            p.aSiC().setContainerType("S".equals(a.get("asic")) ? ASiCContainerType.ASiC_S : ASiCContainerType.ASiC_E);
+            p.setSigningCertificate(key.getCertificate());
+            p.setCertificateChain(key.getCertificateChain());
+            p.setDigestAlgorithm(DigestAlgorithm.SHA256);
+            eu.europa.esig.dss.asic.xades.signature.ASiCWithXAdESService svc = new eu.europa.esig.dss.asic.xades.signature.ASiCWithXAdESService(verifier(a));
+            if (a.containsKey("tsa")) {
+                svc.setTspSource(new OnlineTSPSource(a.get("tsa")));
+            }
+
+            ToBeSigned d = svc.getDataToSign(List.of(doc), p);
+            SignatureValue sv = token.sign(d, DigestAlgorithm.SHA256, key);
+            svc.signDocument(List.of(doc), p, sv).save(a.get("out"));
+            System.out.println("signed ASiC-" + a.get("asic") + " XAdES " + a.get("level") + " -> " + a.get("out"));
+        }
+    }
+
+    private static void extendAsicXades(java.util.Map<String, String> a) throws Exception {
+        DSSDocument doc = new FileDocument(a.get("in"));
+        eu.europa.esig.dss.asic.xades.ASiCWithXAdESSignatureParameters p = new eu.europa.esig.dss.asic.xades.ASiCWithXAdESSignatureParameters();
+        p.setSignatureLevel(xadesLevel(a.get("level")));
+        p.aSiC().setContainerType("S".equals(a.get("asic")) ? ASiCContainerType.ASiC_S : ASiCContainerType.ASiC_E);
+        eu.europa.esig.dss.asic.xades.signature.ASiCWithXAdESService svc = new eu.europa.esig.dss.asic.xades.signature.ASiCWithXAdESService(verifier(a));
+        svc.setTspSource(new OnlineTSPSource(a.get("tsa")));
+        svc.extendDocument(doc, p).save(a.get("out"));
+        System.out.println("extended ASiC-" + a.get("asic") + " XAdES " + a.get("level") + " -> " + a.get("out"));
     }
 
     private static void signXades(java.util.Map<String, String> a) throws Exception {

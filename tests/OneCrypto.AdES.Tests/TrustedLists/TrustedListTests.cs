@@ -47,24 +47,19 @@ public class TrustedListTests
         Assert.Null(svc.StateAt(DateTimeOffset.MinValue));
     }
 
-    private static (TrustedListSet Set, PinnedHashVerifier Pins, Dictionary<string, ReadOnlyMemory<byte>> Files) Build(bool pin = true, string? tamper = null)
+    private static readonly DateTimeOffset s_now = new(2026, 12, 5, 0, 0, 0, TimeSpan.Zero);
+
+    // The list of lists is signed by the certificates it names for itself; this test has no Official Journal to read them from. In use the caller supplies them from the Journal.
+    private static Certificate[] LotlSigners(byte[] lotl) =>
+        [.. TrustedListParser.Parse(lotl).Pointers.First(static p => p.Location.EndsWith("eu-lotl.xml", StringComparison.Ordinal)).SigningCertificates];
+
+    private static (TrustedListSet Set, Dictionary<string, ReadOnlyMemory<byte>> Files) Build(bool trustLotl = true, string? tamper = null)
     {
-        var pins = new PinnedHashVerifier();
         var files = new Dictionary<string, ReadOnlyMemory<byte>>();
         byte[] lotl = Recorded.Read("eu-lotl.xml");
-        if (pin)
-        {
-            pins.Pin(lotl);
-        }
-
         foreach (var (file, url) in Recorded.Members)
         {
             byte[] b = Recorded.Read(file);
-            if (pin)
-            {
-                pins.Pin(b);
-            }
-
             if (file == tamper)
             {
                 b[b.Length / 2] ^= 0x01;
@@ -73,17 +68,40 @@ public class TrustedListTests
             files[url] = b;
         }
 
-        // The list of lists is signed by the certificates it names for itself; in use the caller takes them from the Official Journal.
-        TrustedList parsed = TrustedListParser.Parse(lotl);
-        Certificate[] signers = [.. parsed.Pointers.First(static p => p.Location.EndsWith("eu-lotl.xml", StringComparison.Ordinal)).SigningCertificates];
-        var set = TrustedListSet.Load(lotl, files, new TrustedListOptions { ListOfListsSigners = signers, Verifier = pins, Territories = ["LU", "EE", "MT", "IS", "LI"] });
-        return (set, pins, files);
+        Certificate[] signers = trustLotl ? LotlSigners(lotl) : [];
+        var set = TrustedListSet.Load(lotl, files, new TrustedListOptions { ListOfListsSigners = signers, Verifier = new TrustedListXmlSignatureVerifier(s_now), Territories = ["LU", "EE", "MT", "IS", "LI"] });
+        return (set, files);
+    }
+
+    [Fact]
+    public void EveryRecordedListVerifiesForRealAndAChangeThatKeepsItWellFormedBreaksIt()
+    {
+        var verifier = new TrustedListXmlSignatureVerifier(s_now);
+        byte[] lotl = Recorded.Read("eu-lotl.xml");
+        Certificate[] lotlSigners = LotlSigners(lotl);
+        TrustedListSignatureResult lotlResult = verifier.Verify(lotl, lotlSigners);
+        Assert.True(lotlResult.Status == TrustedListSignatureStatus.Valid, lotlResult.Reason);
+        var (set, _) = Build();
+        foreach (TrustedListEntry e in set.MemberLists)
+        {
+            Assert.True(e.Used, e.Source!.Territory + ": " + e.Signature.Reason + e.Problem);
+            Assert.Equal(TrustedListSignatureStatus.Valid, e.Signature.Status);
+        }
+
+        byte[] changed = System.Text.Encoding.UTF8.GetBytes(System.Text.Encoding.UTF8.GetString(Recorded.Read("tl-is.xml")).Replace("<TSLSequenceNumber>41<", "<TSLSequenceNumber>42<", StringComparison.Ordinal));
+        TrustedListSignatureResult r = verifier.Verify(changed, [.. set.MemberLists.First(static x => x.Source!.Territory == "IS").Source!.SigningCertificates]);
+        Assert.Equal(TrustedListSignatureStatus.Invalid, r.Status);
+        Assert.Contains("does not verify", r.Reason, StringComparison.Ordinal);
+
+        // The signature is checked only against the certificates the caller trusts, not the one the document carries.
+        Assert.Equal(TrustedListSignatureStatus.Invalid, verifier.Verify(Recorded.Read("tl-is.xml"), lotlSigners).Status);
+        Assert.Equal(TrustedListSignatureStatus.Invalid, verifier.Verify(Recorded.Read("tl-is.xml"), []).Status);
     }
 
     [Fact]
     public void ASetOfVerifiedListsIsUsedAndGivesAnchorsThatFollowStatusHistory()
     {
-        var (set, _, _) = Build();
+        var (set, _) = Build();
         Assert.True(set.ListOfLists.Used);
         Assert.Equal(5, set.MemberLists.Count(static e => e.Used));
         var source = new TrustedListTrustSource(set);
@@ -96,7 +114,7 @@ public class TrustedListTests
     [Fact]
     public void ATamperedListIsRefusedAndTheOthersStillUsed()
     {
-        var (set, _, _) = Build(tamper: "tl-lu.xml");
+        var (set, _) = Build(tamper: "tl-lu.xml");
         TrustedListEntry lu = set.MemberLists.First(static e => e.Source!.Territory == "LU");
         Assert.False(lu.Used);
         Assert.Equal(TrustedListSignatureStatus.Invalid, lu.Signature.Status);
@@ -118,7 +136,7 @@ public class TrustedListTests
     [Fact]
     public void AListOfListsThatIsNotVerifiedDoesNotLetItsPointersVouchForMemberLists()
     {
-        var (set, _, _) = Build(pin: false);
+        var (set, _) = Build(trustLotl: false);
         Assert.Empty(set.UsedLists);
     }
 
@@ -127,13 +145,12 @@ public class TrustedListTests
     {
         var asked = new List<string>();
         byte[] lotl = Recorded.Read("eu-lotl.xml");
-        var pins = new PinnedHashVerifier();
-        pins.Pin(lotl);
+        var verifier = new TrustedListXmlSignatureVerifier(s_now);
         TrustedListSet set = await TrustedListSet.LoadAsync((u, _) =>
         {
             asked.Add(u.AbsoluteUri);
             return ValueTask.FromResult<byte[]?>(u.AbsoluteUri.EndsWith("eu-lotl.xml", StringComparison.Ordinal) ? lotl : null);
-        }, new Uri("https://ec.europa.eu/tools/lotl/eu-lotl.xml"), new TrustedListOptions { ListOfListsSigners = [], Verifier = pins, Territories = ["LU"], MaxLists = 3 });
+        }, new Uri("https://ec.europa.eu/tools/lotl/eu-lotl.xml"), new TrustedListOptions { ListOfListsSigners = LotlSigners(lotl), Verifier = verifier, Territories = ["LU"], MaxLists = 3 });
         Assert.All(asked, static a => Assert.StartsWith("http", a, StringComparison.Ordinal));
         Assert.Equal("https://ec.europa.eu/tools/lotl/eu-lotl.xml", asked[0]);
         Assert.Contains("https://trusted-list.lu/tsl.xml", asked);

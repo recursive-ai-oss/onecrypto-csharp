@@ -185,7 +185,7 @@ public static class CadesReader
             Id = id,
             ClaimedLevel = counter ? null : Name(level),
             References = references,
-            Signature = new SignatureCrypto { SignedBytes = signedBytes, Algorithm = si.SignatureAlgorithm, Value = si.Signature },
+            Signature = new SignatureCrypto { SignedBytes = signedBytes, Algorithm = SignedData.EffectiveSignatureAlgorithm(si), Value = si.Signature },
             Signer = new SignerIdentifier
             {
                 Issuer = si.Identifier.Issuer.IsEmpty ? null : DistinguishedName.Parse(si.Identifier.Issuer),

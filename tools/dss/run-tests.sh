@@ -7,7 +7,7 @@ export TMPDIR=${TMPDIR:-$PWD/.cache/tmp}
 mkdir -p "$TMPDIR"
 rm -rf "$TMPDIR/onecrypto-dss"
 eval "$(tools/oracles/openssl.sh --env)" >/dev/null 2>&1
-ONECRYPTO_DSS_HOME=$(tools/oracles/eu-dss-cades.sh 2>/dev/null | tail -1)
+ONECRYPTO_DSS_HOME=$(tools/oracles/eu-dss.sh 2>/dev/null | tail -1)
 export ONECRYPTO_DSS_HOME
 log="$TMPDIR/dss-test.log"
 dotnet test --no-build tests/OneCrypto.AdES.Tests/OneCrypto.AdES.Tests.csproj --filter-class '*DssInteropTests' > "$log" 2>&1

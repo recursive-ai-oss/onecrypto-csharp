@@ -11,14 +11,14 @@ using RecursiveAI.OneCrypto.X509;
 namespace RecursiveAI.OneCrypto.AdES.Tests.Validation;
 
 /// <summary>A throwaway PKI for the validation tests: root, intermediate, a time-stamp authority and signers with chosen validity. Keys are generated per run; every instant is explicit.</summary>
-internal sealed class AdesKit
+internal sealed class ProcessKit
 {
     internal static readonly DateTimeOffset Base = new(2024, 1, 1, 0, 0, 0, TimeSpan.Zero);
-    private static readonly Lazy<AdesKit> Instance = new(() => new AdesKit());
+    private static readonly Lazy<ProcessKit> Instance = new(() => new ProcessKit());
 
     private readonly RSA _tsaKey;
 
-    private AdesKit()
+    private ProcessKit()
     {
         var rootKey = RSA.Create(2048);
         var opts = new CertificateAuthorityOptions { CrlUrls = ["http://pki.example.test/ca.crl"] };
@@ -37,7 +37,7 @@ internal sealed class AdesKit
         Trust = StaticTrustSource.FromCertificates("kit root", [Root.Certificate]);
     }
 
-    internal static AdesKit Shared => Instance.Value;
+    internal static ProcessKit Shared => Instance.Value;
 
     internal CertificateAuthority Root { get; }
 

@@ -45,7 +45,7 @@ public sealed class AsicVerifyOptions
     /// <summary>Accept data files that no signature, time-stamp or manifest covers (default false: they are reported and the verdict is Indeterminate).</summary>
     public bool AllowUncoveredDataObjects { get; init; }
 
-    /// <summary>The XAdES adapter. Null reports every <c>signatures*.xml</c> as <see cref="AsicIssue.UnsupportedEvidence"/> and never validates it.</summary>
+    /// <summary>The adapter that turns a <c>signatures*.xml</c> file into validation views. Null uses <see cref="AsicXades.ReadAsync"/>, which resolves references against the container's own entries.</summary>
     public AsicXadesReader? XadesReader { get; init; }
 }
 
@@ -53,7 +53,7 @@ public sealed class AsicVerifyOptions
 public sealed class AsicSignatureReport
 {
     internal AsicSignatureReport(string file, AsicEvidenceKind kind, string? manifest, IReadOnlyList<string> covered, CadesReport? cades, CadesTimeStampReport? timeStamp,
-        IReadOnlyList<AsicFinding> findings, CadesVerdict verdict, IReadOnlyList<SignatureValidationInput> inputs)
+        IReadOnlyList<AsicFinding> findings, CadesVerdict verdict, IReadOnlyList<SignatureValidationInput> inputs, IReadOnlyList<SignatureValidationResult>? validations = null)
     {
         File = file;
         Kind = kind;
@@ -64,6 +64,7 @@ public sealed class AsicSignatureReport
         Findings = findings;
         Verdict = verdict;
         Inputs = inputs;
+        Validations = validations ?? [];
     }
 
     /// <summary>The signature or time-stamp file.</summary>
@@ -93,8 +94,11 @@ public sealed class AsicSignatureReport
     /// <summary>The format-neutral views, one per signature, for the validation process.</summary>
     public IReadOnlyList<SignatureValidationInput> Inputs { get; }
 
+    /// <summary>For a file of XAdES signatures, the validation process's result per signature, in file order; empty for the other kinds (CAdES results are in <see cref="Cades"/>).</summary>
+    public IReadOnlyList<SignatureValidationResult> Validations { get; }
+
     internal AsicSignatureReport AddInputFindings(List<AsicFinding> extra) => new(File, Kind, Manifest, CoveredDataObjects, Cades, TimeStamp, Findings, Verdict,
-        [.. Inputs.Select(i => AsicVerifier.WithFindings(i, extra))]);
+        [.. Inputs.Select(i => AsicVerifier.WithFindings(i, extra))], Validations);
 }
 
 /// <summary>The result of verifying a container.</summary>
@@ -195,6 +199,15 @@ public static class AsicVerifier
             }
         }
 
+        // XAdES signatures are judged by the validation process on views that already carry the container's findings.
+        for (int i = 0; i < signatures.Count; i++)
+        {
+            if (signatures[i].Kind == AsicEvidenceKind.XadesSignatures && signatures[i].Inputs.Count > 0)
+            {
+                signatures[i] = ValidateXades(signatures[i], options);
+            }
+        }
+
         if (signatures.Count == 0)
         {
             findings.Add(new AsicFinding(AsicIssue.NoSignatureFile, string.Empty, "The container holds no signature or time-stamp file.", Asic + " §4.3.3.2"));
@@ -289,6 +302,12 @@ public static class AsicVerifier
 
         foreach ((AsicEntry file, AsicEvidenceKind kind) in evidenceFiles)
         {
+            if (kind == AsicEvidenceKind.XadesSignatures)
+            {
+                signatures.Add(await Xades(container, file, options, covered, ct).ConfigureAwait(false));
+                continue;
+            }
+
             covered.Add(data[0].Name);
             signatures.Add(await Evidence(container, file, kind, null, data[0].Content, [data[0].Name], [], options, ct).ConfigureAwait(false));
         }
@@ -363,7 +382,7 @@ public static class AsicVerifier
         {
             if (kind == AsicEvidenceKind.XadesSignatures)
             {
-                signatures.Add(await Xades(container, file, options, ct).ConfigureAwait(false));
+                signatures.Add(await Xades(container, file, options, covered, ct).ConfigureAwait(false));
             }
             else if (!referenced.Contains(file.Name))
             {
@@ -372,16 +391,51 @@ public static class AsicVerifier
         }
     }
 
-    private static async ValueTask<AsicSignatureReport> Xades(AsicContainer container, AsicEntry file, AsicVerifyOptions options, CancellationToken ct)
+    private static AsicSignatureReport ValidateXades(AsicSignatureReport report, AsicVerifyOptions options)
     {
-        if (options.XadesReader is null)
+        var policy = new ValidationPolicy
         {
-            var f = new AsicFinding(AsicIssue.UnsupportedEvidence, file.Name, "No XAdES adapter was given, so the signatures in this file are not validated.", Asic + " §4.4.3.2", Fatal: false);
-            return new AsicSignatureReport(file.Name, AsicEvidenceKind.XadesSignatures, null, [], null, null, [f], CadesVerdict.Indeterminate, []);
+            Name = "ASiC verify options",
+            TrustSource = new StaticTrustSource("verify options", options.TrustAnchors),
+            Crypto = options.Policy,
+            Revocation = options.RequireRevocation ? RevocationScope.AllCertificates : RevocationScope.None,
+            ExtraCertificates = options.Intermediates,
+            ExtraRevocation = options.Revocation,
+        };
+        var results = new List<SignatureValidationResult>();
+        CadesVerdict verdict = CadesVerdict.Valid;
+        foreach (SignatureValidationInput input in report.Inputs)
+        {
+            SignatureValidationResult r = SignatureValidator.Validate(input, policy, options.ReferenceTime);
+            results.Add(r);
+            CadesVerdict v = r.Indication switch
+            {
+                ValidationIndication.TotalPassed => CadesVerdict.Valid,
+                ValidationIndication.TotalFailed => CadesVerdict.Invalid,
+                _ => CadesVerdict.Indeterminate,
+            };
+            verdict = (CadesVerdict)Math.Max((int)verdict, (int)v);
         }
 
-        IReadOnlyList<SignatureValidationInput> inputs = await options.XadesReader(container, file, ct).ConfigureAwait(false);
-        return new AsicSignatureReport(file.Name, AsicEvidenceKind.XadesSignatures, null, [], null, null, [], CadesVerdict.Indeterminate, inputs);
+        if (report.Findings.Any(static f => f.Fatal))
+        {
+            verdict = CadesVerdict.Invalid;
+        }
+
+        return new AsicSignatureReport(report.File, report.Kind, report.Manifest, report.CoveredDataObjects, null, null, report.Findings, verdict, report.Inputs, results);
+    }
+
+    private static async ValueTask<AsicSignatureReport> Xades(AsicContainer container, AsicEntry file, AsicVerifyOptions options, HashSet<string> covered, CancellationToken ct)
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        IReadOnlyList<SignatureValidationInput> inputs = options.XadesReader is { } reader
+            ? await reader(container, file, ct).ConfigureAwait(false)
+            : AsicXades.Read(container, file, names);
+        covered.UnionWith(names);
+        AsicFinding[] findings = inputs.Count == 0
+            ? [new AsicFinding(AsicIssue.NoSignatureFile, file.Name, "The file holds no ds:Signature, so it signs nothing.", Asic + " §6.2.2")]
+            : [];
+        return new AsicSignatureReport(file.Name, AsicEvidenceKind.XadesSignatures, null, [.. names], null, null, findings, findings.Length > 0 ? CadesVerdict.Invalid : CadesVerdict.Indeterminate, inputs);
     }
 
     // ---- one signature or time-stamp file -----------------------------------------------------------------------------------

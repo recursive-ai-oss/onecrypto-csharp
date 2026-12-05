@@ -23,7 +23,7 @@ internal static class Recorded
     ];
 }
 
-/// <summary>Stands in for the XML signature layer: a list verifies when its SHA-256 is one the test pinned, which a changed byte breaks the same way a signature would.</summary>
+/// <summary>For the synthetic lists the tests build, which carry no signature: a list verifies when its SHA-256 is one the test pinned, which a changed byte breaks the same way a signature would.</summary>
 internal sealed class PinnedHashVerifier : ITrustedListSignatureVerifier
 {
     private readonly HashSet<string> _pins = [];

@@ -60,13 +60,13 @@ public sealed record CadesTimeStampReport(string Name, TimeStampKind Kind, DateT
 /// <summary>The result for one signer of a CAdES message.</summary>
 public sealed class CadesSignerReport
 {
-    internal CadesSignerReport(int index, CadesLevel level, CadesVerdict verdict, SignerReport? signature, IReadOnlyList<CadesTimeStampReport> timeStamps,
+    internal CadesSignerReport(int index, CadesLevel level, CadesVerdict verdict, SignatureValidationResult validation, IReadOnlyList<CadesTimeStampReport> timeStamps,
         IReadOnlyList<CmsCheck> checks, IReadOnlyList<FormatFinding> findings, SignatureValidationInput input)
     {
         Index = index;
         Level = level;
         Verdict = verdict;
-        Signature = signature;
+        Validation = validation;
         TimeStamps = timeStamps;
         Checks = checks;
         Findings = findings;
@@ -82,8 +82,8 @@ public sealed class CadesSignerReport
     /// <summary>The verdict.</summary>
     public CadesVerdict Verdict { get; }
 
-    /// <summary>The core report on the signature and the signer's certificate path, or null when the check could not run.</summary>
-    public SignerReport? Signature { get; }
+    /// <summary>The EN 319 102-1 validation result for this signer: indication, sub-indication, building blocks, constraints and the certificate path.</summary>
+    public SignatureValidationResult Validation { get; }
 
     /// <summary>One report per time-stamp token.</summary>
     public IReadOnlyList<CadesTimeStampReport> TimeStamps { get; }
@@ -156,39 +156,23 @@ public static class CadesVerifier
 
         var revocation = new RevocationData { Crls = crls, OcspResponses = ocsp };
 
-        // Time-stamps first: a valid signature time-stamp proves the signature existed at its time, which is when the signer's path is judged (EN 319 102-1 §5.6.2.3).
         var stampReports = new List<CadesTimeStampReport>();
-        DateTimeOffset? proven = null;
         foreach (TimeStampEvidence evidence in input.TimeStamps)
         {
-            CadesTimeStampReport r = VerifyTimeStamp(evidence, pool, revocation, options);
-            stampReports.Add(r);
-            if (evidence.Kind == TimeStampKind.Signature && r.IsValid && r.GenTime is { } t && (proven is null || t < proven))
-            {
-                proven = t;
-            }
+            stampReports.Add(VerifyTimeStamp(evidence, pool, revocation, options));
         }
 
-        bool past = proven is not null;
-        DateTimeOffset at = proven ?? options.ReferenceTime;
-        var verifyOptions = new SignedDataVerifyOptions
+        // The verdict is the EN 319 102-1 process's, run over the format-neutral view of this signer; the checks and time-stamp reports here are the CAdES-specific detail beside it.
+        var policy = new ValidationPolicy
         {
-            ExtraCertificates = pool,
-            Policy = options.Policy,
-            ReferenceTime = at,
-            Chain = new ValidationOptions
-            {
-                TrustAnchors = options.TrustAnchors,
-                Intermediates = pool,
-                ReferenceTime = at,
-                Revocation = revocation,
-                RevocationRequired = options.RequireRevocation ? RevocationScope.AllCertificates : RevocationScope.None,
-                RevocationModel = past ? RevocationModel.PastTime : RevocationModel.Current,
-                Policy = options.Policy,
-            },
+            Name = "CAdES verify options",
+            TrustSource = new StaticTrustSource("verify options", options.TrustAnchors),
+            Crypto = options.Policy,
+            Revocation = options.RequireRevocation ? RevocationScope.AllCertificates : RevocationScope.None,
+            ExtraCertificates = options.Intermediates,
+            ExtraRevocation = options.Revocation,
         };
-        SignedDataReport report = cms.HasEncapsulatedContent ? cms.Verify(verifyOptions) : cms.Verify(options.DetachedContent.Span, verifyOptions);
-        SignerReport? sr = index < report.Signers.Count ? report.Signers[index] : null;
+        SignatureValidationResult validation = SignatureValidator.Validate(input, policy, options.ReferenceTime);
 
         CadesLevel level = CadesReader.LevelOf(cms, si);
         if (level == CadesLevel.None)
@@ -206,45 +190,22 @@ public static class CadesVerifier
             checks.Add(new CmsCheck("content", CmsCheckStatus.Warning, input.References.First(static r => r.UnresolvedReason is not null).UnresolvedReason!, "RFC 5652 §5.2"));
         }
 
-        CadesVerdict verdict = Decide(sr, stampReports, checks, options.RequireRevocation);
-        return new CadesSignerReport(index, level, verdict, sr, stampReports, checks, input.FormatFindings, input);
+        CadesVerdict verdict = Decide(validation, checks);
+        return new CadesSignerReport(index, level, verdict, validation, stampReports, checks, input.FormatFindings, input);
     }
 
-    private static CadesVerdict Decide(SignerReport? sr, List<CadesTimeStampReport> stamps, List<CmsCheck> checks, bool requireRevocation)
+    private static CadesVerdict Decide(SignatureValidationResult validation, List<CmsCheck> checks)
     {
-        if (checks.Any(static c => c.Rule == "content") && !checks.Any(static c => c.Status is CmsCheckStatus.Failed or CmsCheckStatus.Unsupported))
-        {
-            // Without the signed data nothing can be said about the signature: the answer is not "invalid", it is "cannot decide".
-            return CadesVerdict.Indeterminate;
-        }
-
-        if (sr is null || checks.Any(static c => c.Status is CmsCheckStatus.Failed or CmsCheckStatus.Unsupported) || stamps.Any(static s => !s.IsValid))
+        if (checks.Any(static c => c.Status is CmsCheckStatus.Failed or CmsCheckStatus.Unsupported))
         {
             return CadesVerdict.Invalid;
         }
 
-        if (sr.Checks.Any(static c => c.Status is CmsCheckStatus.Failed or CmsCheckStatus.Unsupported))
+        return validation.Indication switch
         {
-            // Revocation that could not be decided is reported by the chain check; it is not a broken signature.
-            bool onlyChain = sr.Checks.Where(static c => c.Status is CmsCheckStatus.Failed or CmsCheckStatus.Unsupported).All(static c => c.Rule == "chain");
-            if (!onlyChain || sr.Chain is null || sr.Chain.Verdict == ValidationVerdict.Invalid)
-            {
-                return CadesVerdict.Invalid;
-            }
-
-            return CadesVerdict.Indeterminate;
-        }
-
-        if (sr.Chain is null)
-        {
-            return CadesVerdict.Indeterminate;
-        }
-
-        return sr.Chain.Verdict switch
-        {
-            ValidationVerdict.Valid => requireRevocation && sr.Chain.RevocationSummary != RevocationStatus.Good ? CadesVerdict.Indeterminate : CadesVerdict.Valid,
-            ValidationVerdict.Indeterminate => CadesVerdict.Indeterminate,
-            _ => CadesVerdict.Invalid,
+            ValidationIndication.TotalPassed => CadesVerdict.Valid,
+            ValidationIndication.TotalFailed => CadesVerdict.Invalid,
+            _ => CadesVerdict.Indeterminate,
         };
     }
 

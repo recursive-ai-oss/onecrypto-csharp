@@ -3,7 +3,7 @@ using System.Xml.Linq;
 using System.Xml.Schema;
 using RecursiveAI.OneCrypto.AdES.Qualification;
 using RecursiveAI.OneCrypto.AdES.Validation;
-using static RecursiveAI.OneCrypto.AdES.Tests.Validation.AdesKit;
+using static RecursiveAI.OneCrypto.AdES.Tests.Validation.ProcessKit;
 
 namespace RecursiveAI.OneCrypto.AdES.Tests.Validation;
 
@@ -11,7 +11,7 @@ namespace RecursiveAI.OneCrypto.AdES.Tests.Validation;
 public class ValidationReportTests
 {
     private static readonly XNamespace Vr = ValidationReportWriter.Namespace;
-    private static readonly AdesKit Kit = Shared;
+    private static readonly ProcessKit Kit = Shared;
     private static readonly byte[] Content = "the signed document"u8.ToArray();
 
     private static SignatureValidationResult Passed(DateTimeOffset now)

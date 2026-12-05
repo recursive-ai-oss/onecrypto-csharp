@@ -1,0 +1,89 @@
+using RecursiveAI.OneCrypto.AdES.Asic;
+using RecursiveAI.OneCrypto.AdES.Cades;
+using RecursiveAI.OneCrypto.AdES.Validation;
+using RecursiveAI.OneCrypto.AdES.Xades;
+
+namespace RecursiveAI.OneCrypto.AdES.Tests.Asic;
+
+public class AsicXadesTests
+{
+    private static readonly XadesKit s_kit = XadesKit.Shared;
+    private static readonly byte[] s_a = "first data object"u8.ToArray();
+    private static readonly byte[] s_b = "second data object"u8.ToArray();
+
+    private static XadesSignOptions Sign(TestIdentity id) => new() { SigningTime = s_kit.Now, SignerCertificate = id.Certificate, Chain = s_kit.Chain };
+
+    private static XadesAugmentOptions Augment() => new()
+    {
+        Timestamp = s_kit.Tsa(s_kit.Now.AddMinutes(5)),
+        ValidationData = new XadesValidationData { TrustAnchors = [s_kit.Anchor], Intermediates = s_kit.Chain, Revocation = s_kit.Crls(s_kit.Now.AddMinutes(10)), ReferenceTime = s_kit.Now.AddHours(2) },
+    };
+
+    private static AsicVerifyOptions Verify() => new()
+    {
+        TrustAnchors = [s_kit.Anchor],
+        Intermediates = s_kit.Chain,
+        Revocation = s_kit.Crls(s_kit.Now.AddMinutes(10)),
+        ReferenceTime = s_kit.Now.AddHours(2),
+    };
+
+    private static string Why(AsicReport r) => string.Join(" | ", r.Findings.Select(static f => f.Issue + ":" + f.Message)) + " || "
+        + string.Join(" | ", r.Signatures.SelectMany(static s => s.Validations.Select(static v => v + " " + v.Reason)));
+
+    [Theory]
+    [InlineData(false, XadesLevel.Basic)]
+    [InlineData(false, XadesLevel.LongTermArchive)]
+    [InlineData(true, XadesLevel.Timestamped)]
+    [InlineData(true, XadesLevel.LongTermArchive)]
+    public async Task OurAsicContainersWithXadesSignaturesValidateThroughTheProcess(bool extended, XadesLevel level)
+    {
+        using TestIdentity id = s_kit.Signer();
+        (string, byte[])[] files = extended ? [("a.txt", s_a), ("dir/b b.txt", s_b)] : [("a.txt", s_a)];
+        AsicContainer c = await AsicXadesMaker.MakeAsync(extended, files, id.Key, Sign(id), level, Augment());
+        AsicReport report = await AsicVerifier.VerifyAsync(c.Write(), Verify());
+        Assert.Equal(extended ? AsicKind.Extended : AsicKind.Simple, report.Kind);
+        AsicSignatureReport sigs = Assert.Single(report.Signatures);
+        Assert.Equal(files.Length, sigs.Inputs.Count);
+        Assert.Empty(report.UncoveredDataObjects);
+        // Without revocation proof for a signature that has no validation data the process says Indeterminate; with it, and a time-stamp, it passes.
+        if (level == XadesLevel.LongTermArchive)
+        {
+            Assert.True(report.Verdict == CadesVerdict.Valid, Why(report));
+            Assert.All(sigs.Validations, static v => Assert.True(v.IsValid, v + " " + v.Reason));
+        }
+        else
+        {
+            Assert.NotEqual(CadesVerdict.Invalid, report.Verdict);
+        }
+    }
+
+    [Fact]
+    public async Task ATamperedDataObjectOrAMissingOneFailsClosed()
+    {
+        using TestIdentity id = s_kit.Signer();
+        AsicContainer good = await AsicXadesMaker.MakeAsync(true, [("a.txt", s_a), ("b.txt", s_b)], id.Key, Sign(id), XadesLevel.LongTermArchive, Augment());
+        Assert.Equal(CadesVerdict.Valid, (await AsicVerifier.VerifyAsync(good.Write(), Verify())).Verdict);
+
+        AsicReport tampered = await AsicVerifier.VerifyAsync(good.With(new AsicEntry("b.txt", "second data objecT"u8.ToArray())).Write(), Verify());
+        Assert.Equal(CadesVerdict.Invalid, tampered.Verdict);
+
+        AsicContainer missing = new(good.Entries.Where(static e => e.Name != "b.txt"));
+        Assert.Equal(CadesVerdict.Invalid, (await AsicVerifier.VerifyAsync(missing.Write(), Verify())).Verdict);
+
+        // A data object no signature covers is reported, and the verdict is not Valid.
+        AsicContainer extra = good.With(new AsicEntry("c.txt", "unsigned"u8.ToArray()));
+        AsicReport uncovered = await AsicVerifier.VerifyAsync(extra.Write(), Verify());
+        Assert.Contains("c.txt", uncovered.UncoveredDataObjects);
+        Assert.NotEqual(CadesVerdict.Valid, uncovered.Verdict);
+    }
+
+    [Fact]
+    public async Task AHostileSignaturesFileIsAFindingNotAnException()
+    {
+        using TestIdentity id = s_kit.Signer();
+        AsicContainer good = await AsicXadesMaker.MakeAsync(false, [("a.txt", s_a)], id.Key, Sign(id), XadesLevel.Basic, null);
+        byte[] dtd = "<!DOCTYPE x [<!ENTITY e 'boom'>]><asic:XAdESSignatures xmlns:asic=\"http://uri.etsi.org/02918/v1.2.1#\">&e;</asic:XAdESSignatures>"u8.ToArray();
+        AsicReport r = await AsicVerifier.VerifyAsync(good.With(new AsicEntry("META-INF/signatures.xml", dtd)).Write(), Verify());
+        Assert.Equal(CadesVerdict.Invalid, r.Verdict);
+    }
+}

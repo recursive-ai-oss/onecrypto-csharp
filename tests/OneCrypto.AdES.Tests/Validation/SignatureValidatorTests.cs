@@ -4,7 +4,7 @@ using RecursiveAI.OneCrypto.Policy;
 using RecursiveAI.OneCrypto.Tsp;
 using RecursiveAI.OneCrypto.Validation;
 using RecursiveAI.OneCrypto.X509;
-using static RecursiveAI.OneCrypto.AdES.Tests.Validation.AdesKit;
+using static RecursiveAI.OneCrypto.AdES.Tests.Validation.ProcessKit;
 
 namespace RecursiveAI.OneCrypto.AdES.Tests.Validation;
 
@@ -12,7 +12,7 @@ namespace RecursiveAI.OneCrypto.AdES.Tests.Validation;
 public class SignatureValidatorTests
 {
     private static readonly byte[] Content = "the signed document"u8.ToArray();
-    private static readonly AdesKit Kit = Shared;
+    private static readonly ProcessKit Kit = Shared;
 
     private static ValidationPolicy Policy(CryptoPolicy? crypto = null) => new() { TrustSource = Kit.Trust, Crypto = crypto ?? CryptoPolicy.Standard };
 

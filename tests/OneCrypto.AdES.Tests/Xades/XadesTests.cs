@@ -1,4 +1,5 @@
 using System.Text;
+using AdesValidation = RecursiveAI.OneCrypto.AdES.Validation;
 
 using RecursiveAI.OneCrypto.AdES.Xades;
 using RecursiveAI.OneCrypto.Validation;
@@ -291,5 +292,35 @@ public class XadesTests
         XadesReport r = VerifyDssSample(xml.Replace(from, to, StringComparison.Ordinal));
         Assert.False(r.Signature.IsValid);
         Assert.Contains(r.Signature.Checks, static c => c.Status == XmlCheckStatus.Failed && c.Reason.Contains("XPath Filter 2.0", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task TheValidationProcessReadsXadesSignaturesAtEachLevel()
+    {
+        using TestIdentity id = s_kit.Signer();
+        XadesAugmentOptions aug = new()
+        {
+            Timestamp = s_kit.Tsa(s_kit.Now.AddMinutes(5)),
+            ValidationData = new XadesValidationData { TrustAnchors = [s_kit.Anchor], Intermediates = s_kit.Chain, Revocation = s_kit.Crls(s_kit.Now.AddMinutes(10)), ReferenceTime = s_kit.Now.AddHours(2) },
+        };
+        byte[] bb = SignEnveloped(id);
+        byte[] t = await XadesAugmenter.AugmentAsync(bb, XadesLevel.Timestamped, aug);
+        byte[] lt = await XadesAugmenter.AugmentAsync(t, XadesLevel.LongTerm, aug);
+        byte[] lta = await XadesAugmenter.AugmentAsync(lt, XadesLevel.LongTermArchive, new XadesAugmentOptions { Timestamp = s_kit.Tsa(s_kit.Now.AddMinutes(30)), ValidationData = aug.ValidationData });
+        AdesValidation.ValidationPolicy policy = new() { TrustSource = AdesValidation.StaticTrustSource.FromCertificates("test", [s_kit.Root.Certificate]), ExtraCertificates = s_kit.Chain, ExtraRevocation = s_kit.Crls(s_kit.Now.AddMinutes(10)) };
+        DateTimeOffset at = s_kit.Now.AddHours(2);
+
+        // Without a time-stamp the basic process can only say the signature is cryptographically fine and the chain holds; the status of the signature itself is not final.
+        AdesValidation.SignatureValidationResult b = Assert.Single(XadesValidator.ValidateAll(bb, policy, at));
+        Assert.Equal(AdesValidation.ValidationProcess.Basic, b.Process);
+        AdesValidation.SignatureValidationResult l = Assert.Single(XadesValidator.ValidateAll(lta, policy, at));
+        Assert.Equal(AdesValidation.ValidationProcess.LongTerm, l.Process);
+        Assert.True(l.IsValid, l.Indication + " " + l.SubIndication);
+
+        // A byte changed under the signature is a failure the process reports, not an exception.
+        string text = Encoding.UTF8.GetString(lta).Replace("100.00", "900.00", StringComparison.Ordinal);
+        AdesValidation.SignatureValidationResult bad = Assert.Single(XadesValidator.ValidateAll(Encoding.UTF8.GetBytes(text), policy, at));
+        Assert.False(bad.IsValid);
+        Assert.Throws<XmlSignatureParseException>(() => XadesValidator.ValidateAll("<!DOCTYPE a [<!ENTITY e 'x'>]><a>&e;</a>"u8.ToArray(), policy, at));
     }
 }
