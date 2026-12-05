@@ -221,6 +221,45 @@ public class PqIntegrationReviewTests
         Assert.False(p.TryComplete(foreign, out _, out _));
     }
 
+    // ---- PKCS#8 ----
+
+    [Fact]
+    public void DamagedPostQuantumPkcs8KeysAreTypedFailuresOrStillAValidKey()
+    {
+        using MlDsaPrivateKey dsa = MlDsaPrivateKey.Generate(MlDsaParameterSet.MlDsa44);
+        using MlKemDecapsulationKey kem = MlKemDecapsulationKey.Generate(MlKemSet.MlKem512);
+        using CompositeMlKemPrivateKey ck = CompositeMlKemPrivateKey.Generate(CompositeMlKemSet.MlKem768X25519);
+        var forms = new List<(byte[] Der, Action<RecursiveAI.OneCrypto.Pkcs.PrivateKeyInfo> Use)>();
+        foreach (RecursiveAI.OneCrypto.Pkcs.PqKeyForm form in new[] { RecursiveAI.OneCrypto.Pkcs.PqKeyForm.Seed, RecursiveAI.OneCrypto.Pkcs.PqKeyForm.Expanded, RecursiveAI.OneCrypto.Pkcs.PqKeyForm.Both })
+        {
+            forms.Add((RecursiveAI.OneCrypto.Pkcs.PrivateKeyInfo.FromMlDsaPrivateKey(dsa, form).ExportEncoded(), k => k.ToMlDsaPrivateKey().Dispose()));
+            forms.Add((RecursiveAI.OneCrypto.Pkcs.PrivateKeyInfo.FromMlKemDecapsulationKey(kem, form).ExportEncoded(), k => k.ToMlKemDecapsulationKey().Dispose()));
+        }
+
+        forms.Add((RecursiveAI.OneCrypto.Pkcs.PrivateKeyInfo.FromCompositeMlKemPrivateKey(ck).ExportEncoded(), k => k.ToCompositeMlKemPrivateKey().Dispose()));
+        foreach ((byte[] der, Action<RecursiveAI.OneCrypto.Pkcs.PrivateKeyInfo> use) in forms)
+        {
+            use(RecursiveAI.OneCrypto.Pkcs.PrivateKeyInfo.Parse(der));
+            for (int i = 0; i < der.Length; i += Sweep ? 1 : 3)
+            {
+                byte[] bad = (byte[])der.Clone();
+                bad[i] ^= 0x01;
+                try
+                {
+                    use(RecursiveAI.OneCrypto.Pkcs.PrivateKeyInfo.Parse(bad));
+                }
+                catch (Exception e) when (e is FormatException or CryptographicException or NotSupportedException or ArgumentException or InvalidOperationException)
+                {
+                }
+            }
+
+            foreach (int cut in new[] { 0, 1, der.Length / 2, der.Length - 1 })
+            {
+                Assert.False(RecursiveAI.OneCrypto.Pkcs.PrivateKeyInfo.TryParse(der.AsSpan(0, cut), out _));
+            }
+        }
+    }
+
     // ---- FIPS mode ----
 
     [Fact]

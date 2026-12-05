@@ -23,6 +23,14 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Faster Keccak (SHA-3 and SHAKE): an incremental sponge and a four-way permutation on x64.
 - `onecrypto scan`: inventories the cryptography in files, directories, archives, mail stores, signed PDFs, OpenPGP and OpenSSH material, classifies each asset for post-quantum readiness, writes a CycloneDX 1.6 CBOM and a fix list with the fix verb and command for each finding, and with `--tls` probes endpoints for hybrid post-quantum key exchange. Library entry points: `CryptoInventory.Scan`, `InventoryScanner`, `CbomWriter`, `TlsEndpointProbe`. `Pkcs12File.Outline` reads a PKCS #12 file's outer algorithms without a password. See `docs/scan.md`.
 
+### Fixed
+
+- Security: FIPS mode now reaches the certificate, CRL and OCSP signature checks made by the path validator; before, the validator verified post-quantum signatures with the library's own code even when `CryptoPolicy.FipsMode` was set. Composite ML-DSA signature checks and composite ML-KEM recipients are refused in FIPS mode (the platform has no composite) instead of running on the library's own ML-DSA and ML-KEM.
+- Security: OpenPGP post-quantum algorithms are bound to key versions (RFC 9980 §3.5): ML-DSA, SLH-DSA and ML-KEM-1024 + X448 are accepted only in version 6 keys, ML-KEM-768 + X25519 in version 4 and 6 keys, for signatures, encryption and decryption.
+- A truncated signature state file is reported as damage (`SignatureStateException`) instead of an end-of-stream error, and an in-memory state store started beyond the key's capacity is refused instead of making the remaining-signature count wrap around.
+- `PostQuantumMode.Off` now makes OpenPGP encryption prefer a recipient's classical encryption subkey, as documented for the per-recipient opt-out; a recipient with only a post-quantum key still gets it.
+- The KEM secret of a KEMRecipientInfo and the hedging randomness of ML-DSA signing are wiped on every path.
+
 ### Known limitations
 
 - SLH-DSA with the SHA2 parameter sets takes about 1.3 to 1.45 times as long as BouncyCastle in our measurements. OneCrypto takes SHA-2 from the platform, whose one-shot hash cannot resume from a stored state, so each internal hash costs two compression calls instead of one. The SHAKE parameter sets are faster than BouncyCastle.

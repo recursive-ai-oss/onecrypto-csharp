@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using OneCrypto.Tests.Support;
 using RecursiveAI.OneCrypto.Primitives;
+using RecursiveAI.OneCrypto.Primitives.Fallback;
 
 namespace OneCrypto.Tests.Primitives;
 
@@ -95,5 +96,46 @@ public class PqReviewStateTests
         public ulong NextUnreserved(ulong capacity) => inner.NextUnreserved(capacity);
 
         public void AdvanceTo(ulong capacity, ulong minimum) => inner.AdvanceTo(capacity, minimum);
+    }
+}
+
+/// <summary>The incremental SHAKE sponge against the platform's one-shot SHAKE at every block boundary (the post-quantum algorithms depend on both squeezing and absorbing across blocks).</summary>
+public class PqReviewKeccakTests
+{
+    [Fact]
+    public void IncrementalAbsorbAndSqueezeMatchTheOneShotAtBlockBoundaries()
+    {
+        Assert.SkipUnless(System.Security.Cryptography.Shake128.IsSupported && System.Security.Cryptography.Shake256.IsSupported, "the platform has no SHAKE");
+        var rng = new Random(20261205);
+        foreach ((int rate, bool is128) in new[] { (Keccak.RateShake128, true), (Keccak.RateShake256, false) })
+        {
+            foreach (int length in new[] { 0, 1, rate - 1, rate, rate + 1, (2 * rate) - 1, 2 * rate, (2 * rate) + 1, (3 * rate) + 5 })
+            {
+                byte[] input = new byte[length];
+                rng.NextBytes(input);
+                foreach (int outLength in new[] { 1, rate - 1, rate, rate + 1, (2 * rate) + 3, 5 * rate })
+                {
+                    byte[] expected = is128 ? System.Security.Cryptography.Shake128.HashData(input, outLength) : System.Security.Cryptography.Shake256.HashData(input, outLength);
+                    var xof = new KeccakXof(rate, Keccak.SuffixShake);
+                    for (int at = 0; at < length;)
+                    {
+                        int n = Math.Min(length - at, 1 + rng.Next(rate + 3));
+                        xof.Absorb(input.AsSpan(at, n));
+                        at += n;
+                    }
+
+                    byte[] got = new byte[outLength];
+                    for (int at = 0; at < outLength;)
+                    {
+                        int n = Math.Min(outLength - at, 1 + rng.Next(rate + 3));
+                        xof.Squeeze(got.AsSpan(at, n));
+                        at += n;
+                    }
+
+                    Assert.Equal(expected, got);
+                    xof.Clear();
+                }
+            }
+        }
     }
 }
