@@ -97,6 +97,9 @@ public sealed class AsicSignatureReport
     /// <summary>For a file of XAdES signatures, the validation process's result per signature, in file order; empty for the other kinds (CAdES results are in <see cref="Cades"/>).</summary>
     public IReadOnlyList<SignatureValidationResult> Validations { get; }
 
+    internal AsicSignatureReport AddArchiveTimeStamps(IReadOnlyList<TimeStampEvidence> stamps) => new(File, Kind, Manifest, CoveredDataObjects, Cades, TimeStamp, Findings, Verdict,
+        [.. Inputs.Select(i => AsicVerifier.WithFindings(i, [], stamps, stamps.Select(static t => t.Token).ToList()))], Validations);
+
     internal AsicSignatureReport AddInputFindings(List<AsicFinding> extra) => new(File, Kind, Manifest, CoveredDataObjects, Cades, TimeStamp, Findings, Verdict,
         [.. Inputs.Select(i => AsicVerifier.WithFindings(i, extra))], Validations);
 }
@@ -104,8 +107,10 @@ public sealed class AsicSignatureReport
 /// <summary>The result of verifying a container.</summary>
 public sealed class AsicReport
 {
-    internal AsicReport(AsicKind kind, IReadOnlyList<AsicFinding> findings, IReadOnlyList<AsicSignatureReport> signatures, IReadOnlyList<string> uncovered, CadesVerdict verdict)
+    internal AsicReport(AsicKind kind, IReadOnlyList<AsicFinding> findings, IReadOnlyList<AsicSignatureReport> signatures, IReadOnlyList<string> uncovered, CadesVerdict verdict,
+        IReadOnlyList<AsicArchiveTimeStampReport>? archive = null)
     {
+        ArchiveTimeStamps = archive ?? [];
         Kind = kind;
         Findings = findings;
         Signatures = signatures;
@@ -124,6 +129,9 @@ public sealed class AsicReport
 
     /// <summary>Data files outside META-INF that nothing covers.</summary>
     public IReadOnlyList<string> UncoveredDataObjects { get; }
+
+    /// <summary>The archive time-stamps of the container's ASiCArchiveManifest chain, oldest first (EN 319 162-1 §A.7); empty when there is none.</summary>
+    public IReadOnlyList<AsicArchiveTimeStampReport> ArchiveTimeStamps { get; }
 
     /// <summary>The weakest of the signature verdicts, or Invalid when a fatal finding or no signature exists; Indeterminate when data files are uncovered.</summary>
     public CadesVerdict Verdict { get; }
@@ -173,7 +181,17 @@ public static class AsicVerifier
         AsicKind kind = container.Kind;
         CheckMimeType(container, kind, findings);
 
-        List<(AsicEntry Entry, AsicEvidenceKind Kind)> evidence = [.. container.EvidenceFiles];
+        // The archive time-stamp tokens belong to the ASiCArchiveManifest chain (§A.7), not to the signatures a manifest names.
+        ArchiveChain? chain = ArchiveChain.Read(container, options.Limits.MaxMetadataBytes, findings);
+        List<AsicArchiveTimeStampReport> archiveReports = [];
+        bool archiveUnsettled = false;
+        if (chain is not null)
+        {
+            archiveUnsettled = CheckArchiveTimeStamps(chain, options, findings, archiveReports);
+        }
+
+        HashSet<string> archiveTokens = chain?.TokenNames ?? [];
+        List<(AsicEntry Entry, AsicEvidenceKind Kind)> evidence = [.. container.EvidenceFiles.Where(e => !archiveTokens.Contains(e.Entry.Name))];
         if (kind == AsicKind.Simple)
         {
             await VerifySimple(container, evidence, options, findings, signatures, covered, cancellationToken).ConfigureAwait(false);
@@ -199,10 +217,30 @@ public static class AsicVerifier
             }
         }
 
+        // A signature an archive manifest digests gets the archive time-stamps as evidence (§A.7, EN 319 102-1 §5.6.3), so it is judged by the process at the proven time.
+        var archived = new HashSet<int>();
+        if (chain is not null)
+        {
+            for (int i = 0; i < signatures.Count; i++)
+            {
+                if (signatures[i].Kind is not (AsicEvidenceKind.CadesSignature or AsicEvidenceKind.XadesSignatures) || signatures[i].Inputs.Count == 0)
+                {
+                    continue;
+                }
+
+                List<TimeStampEvidence> stamps = chain.EvidenceFor(signatures[i].File);
+                if (stamps.Count > 0)
+                {
+                    signatures[i] = signatures[i].AddArchiveTimeStamps(stamps);
+                    archived.Add(i);
+                }
+            }
+        }
+
         // XAdES signatures are judged by the validation process on views that already carry the container's findings.
         for (int i = 0; i < signatures.Count; i++)
         {
-            if (signatures[i].Kind == AsicEvidenceKind.XadesSignatures && signatures[i].Inputs.Count > 0)
+            if ((signatures[i].Kind == AsicEvidenceKind.XadesSignatures || archived.Contains(i)) && signatures[i].Inputs.Count > 0)
             {
                 signatures[i] = ValidateXades(signatures[i], options);
             }
@@ -223,7 +261,80 @@ public static class AsicVerifier
             verdict = CadesVerdict.Indeterminate;
         }
 
-        return new AsicReport(kind, findings, signatures, uncovered, verdict);
+        if (archiveUnsettled && verdict == CadesVerdict.Valid)
+        {
+            verdict = CadesVerdict.Indeterminate;
+        }
+
+        return new AsicReport(kind, findings, signatures, uncovered, verdict, archiveReports);
+    }
+
+    /// <summary>
+    /// Verifies every archive time-stamp of the chain (EN 319 162-1 §A.7): the imprint is over the manifest as stored, the authority is judged at the token's own time,
+    /// and a newer token is not older than the one before. Returns true when a token is good but its authority's trust or revocation is unsettled.
+    /// </summary>
+    private static DateTimeOffset? ArchiveGenTime(ArchiveStep step) =>
+        SignedData.TryParse(step.Token.Content, out SignedData? cms, null, allowTrailingZeros: true) && cms is not null && cms.HasEncapsulatedContent
+        && TstInfo.TryParse(cms.EncapsulatedContent, out TstInfo? info) && info is not null ? info.GenTime : null;
+
+    private static bool CheckArchiveTimeStamps(ArchiveChain chain, AsicVerifyOptions options, List<AsicFinding> findings, List<AsicArchiveTimeStampReport> reports)
+    {
+        bool unsettled = false;
+        DateTimeOffset? last = null;
+        for (int i = 0; i < chain.Steps.Count; i++)
+        {
+            ArchiveStep step = chain.Steps[i];
+            ReadOnlyMemory<byte> manifest = step.ManifestEntry.Content;
+            var evidence = new TimeStampEvidence
+            {
+                Name = step.Token.Name,
+                Kind = TimeStampKind.Archive,
+                Token = step.Token.Content,
+                ComputeImprint = alg => CryptographicOperations.HashData(alg, manifest.Span),
+            };
+            // §A.7 point 2: the token carries the data to validate it; it is used besides what the caller supplies.
+            (List<Certificate> embeddedCerts, RevocationData embedded) = ArchiveChain.EmbeddedValidationData(step.Token.Content);
+            RevocationData revocation = options.Revocation is null ? embedded : new RevocationData { Crls = [.. options.Revocation.Crls, .. embedded.Crls], OcspResponses = [.. options.Revocation.OcspResponses, .. embedded.OcspResponses] };
+            // Revocation data is judged fresh at the time it is proven to exist: what a later token carries, at that token's time; what the caller supplies, at the
+            // validation time (EN 319 102-1 §5.6.2.1). Both are tried and the best answer stands.
+            DateTimeOffset? nextTime = i + 1 < chain.Steps.Count ? ArchiveGenTime(chain.Steps[i + 1]) : null;
+            CadesTimeStampReport ts = CadesVerifier.VerifyTimeStamp(evidence, [.. options.Intermediates, .. embeddedCerts], revocation, CadesOptions(options, manifest));
+            foreach (DateTimeOffset? at in new DateTimeOffset?[] { nextTime, options.ReferenceTime })
+            {
+                if (ts.IsValid && !ts.Checks.Any(static c => c.Rule == "trust" && c.Status != CmsCheckStatus.Passed))
+                {
+                    break;
+                }
+
+                CadesTimeStampReport retry = CadesVerifier.VerifyTimeStamp(evidence, [.. options.Intermediates, .. embeddedCerts], revocation, CadesOptions(options, manifest), at);
+                if (retry.IsValid && !retry.Checks.Any(static c => c.Rule == "trust" && c.Status != CmsCheckStatus.Passed))
+                {
+                    ts = retry;
+                }
+            }
+
+            reports.Add(new AsicArchiveTimeStampReport(step.ManifestEntry.Name, step.Token.Name, ts.GenTime, [.. step.Manifest.DataObjects.Select(static d => d.Name)], ts));
+            if (!ts.IsValid)
+            {
+                string why = ts.Checks.FirstOrDefault(static c => c.Status is CmsCheckStatus.Failed or CmsCheckStatus.Unsupported)?.Reason ?? "the token does not verify";
+                findings.Add(new AsicFinding(AsicIssue.ArchiveChainBroken, step.Token.Name, $"The archive time-stamp {step.Token.Name} does not hold: {why}.", Asic + " §A.7 point 1 c"));
+                continue;
+            }
+
+            if (ts.Checks.Any(static c => c.Rule == "trust" && c.Status != CmsCheckStatus.Passed))
+            {
+                unsettled = true;
+            }
+
+            if (last is { } before && ts.GenTime is { } now && now < before)
+            {
+                findings.Add(new AsicFinding(AsicIssue.ArchiveChainBroken, step.Token.Name, "An archive time-stamp is older than the one on the manifest before it.", Asic + " §A.7 point 2"));
+            }
+
+            last = ts.GenTime ?? last;
+        }
+
+        return unsettled;
     }
 
     /// <summary>
@@ -422,7 +533,7 @@ public static class AsicVerifier
             verdict = CadesVerdict.Invalid;
         }
 
-        return new AsicSignatureReport(report.File, report.Kind, report.Manifest, report.CoveredDataObjects, null, null, report.Findings, verdict, report.Inputs, results);
+        return new AsicSignatureReport(report.File, report.Kind, report.Manifest, report.CoveredDataObjects, report.Cades, report.TimeStamp, report.Findings, verdict, report.Inputs, results);
     }
 
     private static async ValueTask<AsicSignatureReport> Xades(AsicContainer container, AsicEntry file, AsicVerifyOptions options, HashSet<string> covered, CancellationToken ct)
@@ -525,7 +636,24 @@ public static class AsicVerifier
         FormatFindings = [.. findings.Select(static f => new FormatFinding(f.Issue.ToString(), f.Message, f.Reference, f.Fatal))],
     };
 
-    internal static SignatureValidationInput WithFindings(SignatureValidationInput i, List<AsicFinding> findings) => new()
+    // The archive tokens' own certificates and revocation values join the pool the process draws on (EN 319 102-1 §5.1.4).
+    private static ValidationMaterial WithTokenData(ValidationMaterial have, IReadOnlyList<ReadOnlyMemory<byte>> tokens)
+    {
+        var certs = new List<Certificate>(have.Certificates);
+        var crls = new List<CertificateRevocationList>(have.Revocation?.Crls ?? []);
+        var ocsp = new List<OcspBasicResponse>(have.Revocation?.OcspResponses ?? []);
+        foreach (ReadOnlyMemory<byte> t in tokens)
+        {
+            (List<Certificate> c, RevocationData r) = ArchiveChain.EmbeddedValidationData(t);
+            certs.AddRange(c);
+            crls.AddRange(r.Crls);
+            ocsp.AddRange(r.OcspResponses);
+        }
+
+        return new ValidationMaterial { Certificates = certs, Revocation = new RevocationData { Crls = crls, OcspResponses = ocsp } };
+    }
+
+    internal static SignatureValidationInput WithFindings(SignatureValidationInput i, List<AsicFinding> findings, IReadOnlyList<TimeStampEvidence>? more = null, IReadOnlyList<ReadOnlyMemory<byte>>? tokens = null) => new()
     {
         Format = i.Format,
         Id = i.Id,
@@ -538,8 +666,8 @@ public static class AsicVerifier
         ClaimedSigningTime = i.ClaimedSigningTime,
         SignaturePolicy = i.SignaturePolicy,
         Attributes = i.Attributes,
-        TimeStamps = i.TimeStamps,
-        ValidationData = i.ValidationData,
+        TimeStamps = more is null ? i.TimeStamps : [.. i.TimeStamps, .. more],
+        ValidationData = tokens is null ? i.ValidationData : WithTokenData(i.ValidationData, tokens),
         ExternalProofs = i.ExternalProofs,
         CounterSignatures = i.CounterSignatures,
         FormatFindings = [.. i.FormatFindings, .. findings.Select(static f => new FormatFinding(f.Issue.ToString(), f.Message, f.Reference, f.Fatal))],

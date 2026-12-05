@@ -209,7 +209,7 @@ public static class CadesVerifier
         };
     }
 
-    internal static CadesTimeStampReport VerifyTimeStamp(TimeStampEvidence evidence, List<Certificate> pool, RevocationData revocation, CadesVerifyOptions options)
+    internal static CadesTimeStampReport VerifyTimeStamp(TimeStampEvidence evidence, List<Certificate> pool, RevocationData revocation, CadesVerifyOptions options, DateTimeOffset? revocationDataTime = null)
     {
         var checks = new List<CmsCheck>();
         if (!SignedData.TryParse(evidence.Token, out SignedData? token, null, allowTrailingZeros: true) || token is null || !token.HasEncapsulatedContent
@@ -241,6 +241,7 @@ public static class CadesVerifier
             TrustAnchors = options.TrustAnchors,
             Revocation = revocation,
             RevocationModel = RevocationModel.PastTime,
+            RevocationDataTime = revocationDataTime,
             RevocationRequired = options.RequireRevocation ? RevocationScope.AllCertificates : RevocationScope.None,
         });
         checks.AddRange(report.Checks);

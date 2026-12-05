@@ -97,4 +97,34 @@ public class AsicXadesTests
         Assert.Contains(r.Signatures.SelectMany(static s => s.Findings), static f => f.Issue == AsicIssue.ManifestXmlMissing);
         Assert.Equal(CadesVerdict.Invalid, r.Verdict);
     }
+
+    [Fact]
+    public async Task ABasicContainerIsRaisedInPlaceToLongTermArchiveAndASecondSignatureFileIsAdded()
+    {
+        using TestIdentity id = s_kit.Signer();
+        AsicContainer basic = await AsicXadesSigner.SignExtendedAsync([new("a.txt", s_a), new("b.txt", s_b)], Sign(id), id.Key);
+
+        AsicContainer lta = await AsicXadesSigner.AugmentAsync(basic, XadesLevel.LongTermArchive, Augment());
+        Assert.Equal(basic.Find("a.txt")!.Content.ToArray(), lta.Find("a.txt")!.Content.ToArray());
+        AsicReport raised = await AsicVerifier.VerifyAsync(lta.Write(), Verify());
+        Assert.True(raised.Verdict == CadesVerdict.Valid, Why(raised));
+        Assert.All(Assert.Single(raised.Signatures).Inputs, static i => Assert.Equal(SignatureFormat.XAdES, i.Format));
+
+        AsicContainer two = await AsicXadesSigner.AddSignatureAsync(lta, ["b.txt"], Sign(id), id.Key, XadesLevel.LongTermArchive, Augment());
+        Assert.NotNull(two.Find("META-INF/signatures001.xml"));
+        AsicReport both = await AsicVerifier.VerifyAsync(two.Write(), Verify());
+        Assert.True(both.Verdict == CadesVerdict.Valid, Why(both));
+        Assert.Equal(2, both.Signatures.Count);
+        Assert.All(both.Signatures.SelectMany(static s => s.Validations), static v => Assert.Equal(SignatureLevel.BaselineLTA, v.Level));
+    }
+
+    [Fact]
+    public async Task TheWriterRefusesWhatTheReaderWouldRefuse()
+    {
+        using TestIdentity id = s_kit.Signer();
+        await Assert.ThrowsAsync<ArgumentException>(async () => await AsicXadesSigner.SignSimpleAsync("dir/a.txt", s_a, Sign(id), id.Key));
+        await Assert.ThrowsAsync<ArgumentException>(async () => await AsicXadesSigner.SignExtendedAsync([new("META-INF/x", s_a)], Sign(id), id.Key));
+        await Assert.ThrowsAsync<ArgumentException>(async () => await AsicXadesSigner.SignExtendedAsync([new("../x", s_a)], Sign(id), id.Key));
+        await Assert.ThrowsAsync<ArgumentException>(async () => await AsicXadesSigner.SignSimpleAsync("a.txt", s_a, Sign(id), id.Key, XadesLevel.LongTerm));
+    }
 }

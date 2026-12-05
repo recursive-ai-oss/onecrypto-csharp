@@ -218,7 +218,37 @@ public static class CadesAugmenter
         }
 
         targets.Insert(0, (signerCert, signerAt, false));
+        return await CollectTargetsAsync(targets, pool, vd, ct).ConfigureAwait(false);
+    }
 
+    /// <summary>
+    /// Makes a stand-alone time-stamp token carry what is needed to validate it: its authority's chain and the revocation values for that chain at the token's own
+    /// time, in the SignedData <c>certificates</c> and <c>crls</c> fields (EN 319 162-1 §A.7 point 2: the token applied to the last ASiCArchiveManifest
+    /// "shall include the full information required for its validation"). The signed part is untouched, so the token stays valid.
+    /// </summary>
+    internal static async ValueTask<SignedData> CompleteTokenAsync(SignedData token, CadesValidationData vd, CancellationToken ct)
+    {
+        if (vd.TrustAnchors.Count == 0)
+        {
+            throw new CadesException(CadesError.NoChain, "Collecting validation data needs trust anchors: the chain of each certificate is found from them.");
+        }
+
+        var pool = new List<Certificate>(vd.Intermediates);
+        pool.AddRange(token.Certificates);
+        if (TokenInfo(token, pool) is not { } t)
+        {
+            throw new CadesException(CadesError.NoChain, "The time-stamp token's authority certificate cannot be found.");
+        }
+
+        Needs needs = await CollectTargetsAsync([(t.Cert, t.GenTime, true)], pool, vd, ct).ConfigureAwait(false);
+        var revocation = new List<ReadOnlyMemory<byte>>();
+        revocation.AddRange(needs.Crls.Select(static c => c.Encoded));
+        revocation.AddRange(needs.Ocsp.Select(static o => (ReadOnlyMemory<byte>)CadesAttributes.OcspRevocationChoice(o)));
+        return token.WithValidationData(needs.Certificates, revocation);
+    }
+
+    private static async ValueTask<Needs> CollectTargetsAsync(List<(Certificate Cert, DateTimeOffset At, bool Tsa)> targets, List<Certificate> pool, CadesValidationData vd, CancellationToken ct)
+    {
         var needs = new Needs();
         foreach ((Certificate cert, DateTimeOffset at, bool tsa) in targets)
         {
