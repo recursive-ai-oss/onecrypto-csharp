@@ -77,6 +77,29 @@ public sealed class CmsSignerSpec
 
     /// <summary>Unsigned attributes to include.</summary>
     public IReadOnlyList<CmsAttributeEntry> UnsignedAttributes { get; init; } = [];
+
+    /// <summary>A copy of this spec with another signing time and more signed attributes, sharing the same certificate, key and signer.</summary>
+    /// <param name="signingTime">The signing-time attribute, or null for none.</param>
+    /// <param name="additionalSignedAttributes">Signed attributes written after the standard ones (replacing the current additional ones).</param>
+    public CmsSignerSpec With(DateTimeOffset? signingTime, IReadOnlyList<CmsAttributeEntry> additionalSignedAttributes)
+    {
+        ArgumentNullException.ThrowIfNull(additionalSignedAttributes);
+        var copy = new CmsSignerSpec
+        {
+            Certificate = Certificate,
+            Key = Key,
+            SignatureSpec = SignatureSpec,
+            Identifier = Identifier,
+            DigestAlgorithm = DigestAlgorithm,
+            SignedAttributes = SignedAttributes,
+            SigningTime = signingTime,
+            SigningCertificate = SigningCertificate,
+            AdditionalSignedAttributes = additionalSignedAttributes,
+            UnsignedAttributes = UnsignedAttributes,
+        };
+        copy._signer = _signer;
+        return copy;
+    }
 }
 
 /// <summary>Choices for building a SignedData.</summary>

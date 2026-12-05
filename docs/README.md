@@ -24,7 +24,12 @@ Normative, language-neutral notes on behaviour: verification semantics, policy p
 - [openpgp.md](openpgp.md): the OpenPGP packet layer: what is read and preserved, armor, transferable keys, limits, streaming.
 - [openpgp-trust.md](openpgp-trust.md): the flow-based web of trust and the classic GnuPG trust model: rules, settled behaviour, limits and checks.
 - [pdf.md](pdf.md): the PDF bridge: PAdES signing from B-B to B-LTA, augmentation, two-step signing, the verifier's rules and time model, and how Adobe Reader treats the files.
+- [ades.md](ades.md): the `.AdES` package in one page: formats, the one validation process, Trusted Lists and qualification, what was checked against EU DSS and the real certificate.
+- [ades-validation.md](ades-validation.md): EN 319 102-1 validation (basic, with time, long-term), the input every format adapter fills, qualification and the TS 119 102-2 report.
+- [trusted-lists.md](trusted-lists.md): EU Trusted Lists and the list of lists, signature checking seam, history-aware trust sources.
 - [policy.md](policy.md): `CryptoPolicy`, the reference-time contract, the dated rules and the presets.
 - [fix.md](fix.md): `onecrypto fix`: reissue, re-sign, re-encrypt and rotate, what each keeps and changes, and the limits.
 - [scan.md](scan.md): `onecrypto scan`: the inventory, its classification and fix list, the CycloneDX CBOM mapping, the TLS probe and the limits.
 - [sop.md](sop.md): the `onecrypto sop` command, the interoperability scoreboard and how to run it.
+- [xmldsig.md](xmldsig.md): the hardened XML-DSig layer: parser limits, Canonical XML 1.0/1.1 and Exclusive, references and transforms, the wrapping defence, signing.
+- [xades.md](xades.md): XAdES B-B to B-LTA: signing, augmentation, verification, and the EU DSS 6.5.1 black-box comparison.

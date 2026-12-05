@@ -130,6 +130,10 @@ public static class KnownOids
     // Extensions (RFC 5280 §4.2.1, §5.2, RFC 6960).
     /// <summary>subjectKeyIdentifier.</summary>
     public const string SubjectKeyIdentifier = "2.5.29.14";
+
+    /// <summary>qcStatements, id-pe-qcStatements (RFC 3739 §3.2.6).</summary>
+    public const string QcStatements = "1.3.6.1.5.5.7.1.3";
+
     /// <summary>keyUsage.</summary>
     public const string KeyUsage = "2.5.29.15";
     /// <summary>subjectAltName.</summary>

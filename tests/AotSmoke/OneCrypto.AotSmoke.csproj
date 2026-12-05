@@ -28,6 +28,7 @@
     <Compile Include="../Common/LoadSmoke.cs" Link="LoadSmoke.cs" />
     <Compile Include="../Common/ValidationSmoke.cs" Link="ValidationSmoke.cs" />
     <Compile Include="../Common/PdfSmoke.cs" Link="PdfSmoke.cs" />
+    <Compile Include="../Common/CadesAsicSmoke.cs" Link="CadesAsicSmoke.cs" />
     <!-- The PDF smoke signs with the PKI of the bridge's tests. -->
     <Compile Include="../OneCrypto.Pdf.Tests/PadesKit.cs" Link="Support/PadesKit.cs" />
     <Compile Include="../Common/OnlineSmoke.cs" Link="OnlineSmoke.cs" />
@@ -42,15 +43,21 @@
     <Compile Include="../Common/FixSmoke.cs" Link="FixSmoke.cs" />
     <Compile Include="../Common/HappyPathSmoke.cs" Link="HappyPathSmoke.cs" />
     <Compile Include="../Common/FilesSmoke.cs" Link="FilesSmoke.cs" />
+    <Compile Include="../Common/XadesSmoke.cs" Link="XadesSmoke.cs" />
+    <!-- The XAdES smoke signs with the PKI of the AdES tests. -->
+    <Compile Include="../OneCrypto.AdES.Tests/Support/XadesKit.cs" Link="Support/XadesKit.cs" />
+    <Compile Include="../OneCrypto.AdES.Tests/Support/TestPki.cs" Link="Support/AdesTestPki.cs" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="../../src/OneCrypto/OneCrypto.csproj" />
     <ProjectReference Include="../../src/OneCrypto.Pdf/OneCrypto.Pdf.csproj" />
+    <ProjectReference Include="../../src/OneCrypto.AdES/OneCrypto.AdES.csproj" />
     <ProjectReference Include="../../src/OneCrypto.Online/OneCrypto.Online.csproj" />
     <ProjectReference Include="../../src/OneCrypto.OpenPgp/OneCrypto.OpenPgp.csproj" />
     <ProjectReference Include="../../src/OneCrypto.Keys/OneCrypto.Keys.csproj" />
     <ProjectReference Include="../../src/OneCrypto.Files/OneCrypto.Files.csproj" />
+    <ProjectReference Include="../../src/OneCrypto.AdES/OneCrypto.AdES.csproj" />
   </ItemGroup>
 
 </Project>

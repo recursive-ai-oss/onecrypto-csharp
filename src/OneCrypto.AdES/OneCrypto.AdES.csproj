@@ -4,4 +4,19 @@
     <Description>CAdES, XAdES, XML-DSig, ASiC and ETSI validation for OneCrypto. Cryptography (not cryptocurrency); unaffiliated with other products named OneCrypto.</Description>
   </PropertyGroup>
 
+  <ItemGroup>
+    <Using Include="System.Linq" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="$(LibName).AdES.Tests" />
+    <InternalsVisibleTo Include="$(LibName).AotSmoke" />
+    <InternalsVisibleTo Include="$(LibName).Fuzz" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../OneCrypto/OneCrypto.csproj" />
+    <PackageReference Include="RecursiveAI.OneArchive" />
+  </ItemGroup>
+
 </Project>

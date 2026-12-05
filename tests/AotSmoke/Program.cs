@@ -564,5 +564,17 @@ if (!OneCrypto.Smoke.FilesSmoke.Run())
     return 1;
 }
 
+if (!OneCrypto.Smoke.XadesSmoke.Run())
+{
+    Console.Error.WriteLine("the XML signatures failed");
+    return 1;
+}
+
+if (!await OneCrypto.Smoke.CadesAsicSmoke.Run())
+{
+    Console.Error.WriteLine("the CAdES and ASiC smoke failed");
+    return 1;
+}
+
 Console.WriteLine("OneCrypto AOT smoke: ok");
 return 0;
