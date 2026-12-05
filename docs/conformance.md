@@ -85,12 +85,14 @@ The skips: one test that needs a mechanism the token lacks (SoftHSM2 has them al
 
 | `OneCrypto.AzureKeyVault.Tests` | total / passed / failed / skipped |
 |---|---|
-| No credentials in the environment (stand-in service and recorded session) | 108 / 85 / 0 / 23 |
-| Sandbox vault settings present (one RSA 2048 key, one P-256 key) | 108 / 107 / 0 / 1 |
+| No credentials in the environment (stand-in service and recorded session) | 127 / 86 / 0 / 41 |
+| Sandbox vault settings present (RSA 2048 and P-256 keys, plus created P-384, P-521, RSA 3072 and RSA 4096 keys) | 127 / 126 / 0 / 1 |
 
 The one skip is the recorder, which runs only when a target file is named. Live: RSA PKCS #1 v1.5 and PSS and ECDSA signatures with SHA-256, SHA-384 and SHA-512 (both encodings for ECDSA) verified by the library, the platform and `openssl dgst`; RSAES-OAEP (SHA-1, SHA-256) and PKCS #1 v1.5 decryption of messages made by the platform and by `openssl pkeyutl`; CMS SignedData (verified by `openssl cms`), EnvelopedData opened in the vault (OpenSSL-made messages included); a CA key in the vault issuing a leaf (checked by `openssl verify`), also in two phases; PAdES (report valid); OpenPGP signatures (checked by GnuPG) and message decryption; a two-phase signature whose second phase ran in a separate process. The stand-in service adds RSA 3072 and P-384/P-521 keys, every error outcome, retry on throttling and a vault returning a bad signature. The recorded session replays through the SDK's pipeline in order, and a test proves it carries no token, secret or account identifier.
 
-Gaps: the sandbox principal cannot create keys, so P-384, P-521, RSA 3072/4096, Managed HSM and secp256k1 were not tried against the real service; no key agreement or post-quantum key type exists in the service; no Sequoia `sq` check of the OpenPGP signature; the tool `onecrypto` does not open vault keys; no arm64 run.
+The 18 live cases of `LiveSizesTests` (P-384, P-521, RSA 3072, RSA 4096) cover signatures with every hash and padding or encoding (library, platform and `openssl dgst`), RSA OAEP SHA-1/SHA-256 and PKCS #1 decryption (platform and `openssl pkeyutl` ciphertexts), CMS SignedData, a vault CA with leaf issuance in one and two phases, and a two-phase signature with the second phase in a separate process; the keys are created per run and deleted and purged afterwards.
+
+Gaps: Managed HSM, HSM-protected keys and secp256k1 were not tried against the real service; no key agreement or post-quantum key type exists in the service; no Sequoia `sq` check of the OpenPGP signature; the tool `onecrypto` does not open vault keys; no arm64 run.
 
 The NativeAOT smoke app for the package (`tests/AzureAotSmoke`) publishes for linux-x64 with warnings as errors and no trim or AOT warning, and runs.
 

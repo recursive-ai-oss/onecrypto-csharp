@@ -24,7 +24,7 @@ public class LiveTests
         return (rsa, ec);
     }
 
-    private static void OpenSslVerify(AzureKeyVaultKey key, SignatureSpec spec, byte[] signature, string label)
+    internal static void OpenSslVerify(AzureKeyVaultKey key, SignatureSpec spec, byte[] signature, string label)
     {
         if (!OpenSslTool.Available)
         {
