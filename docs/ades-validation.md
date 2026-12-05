@@ -27,6 +27,7 @@ Verdicts are `TOTAL-PASSED`, `TOTAL-FAILED` and `INDETERMINATE` with the sub-ind
 
 Behaviour the standard leaves open, and what we do:
 - **Missing revocation data is `INDETERMINATE/TRY_LATER`**, never a pass. Offline validation cannot reach `TOTAL-PASSED` for a chain that needs revocation checks (`ValidationPolicy.Revocation` defaults to all certificates).
+- A revoked signing certificate is `INDETERMINATE/REVOKED_NO_POE` even when a signature time-stamp is dated after the revocation: a time-stamp bounds the signing time from above only. It becomes `TOTAL-FAILED/REVOKED` when a valid content time-stamp is dated after the revocation (EN 319 102-1 §5.2.6 and §5.3.4 step 2). DSS 6.5.1 answers the same way for the signature time-stamp case.
 - Revocation after a POE: a certificate revoked after the signature's POE does not fail it, except `keyCompromise`, which never relies on an earlier POE (§5.2.5, core's past-time model).
 - Expired signer certificate and no POE: `OUT_OF_BOUNDS_NO_POE`, or `OUT_OF_BOUNDS_NOT_REVOKED` only when revocation data issued after the expiry shows it good (§5.2.6.4 step 7, NOTE 8).
 - Validation material that no time-stamp covers is accepted as of the validation time (a simplification of §5.6.2.2, documented here).

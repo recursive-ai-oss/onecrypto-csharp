@@ -22,23 +22,9 @@ XAdES baseline signatures (ETSI EN 319 132-1 and -2) from B-B to B-LTA over the 
 
 ## Checked against EU DSS 6.5.1 (black box)
 
-DSS demonstration bundle 6.5.1 (sha256 `f0e10bb2…cb37`, Temurin JRE 21.0.13.1_2), REST validation and signature services, installed by `tools/oracles/eu-dss.sh`, driven by `dss-validate.py` and `dss-sign.py`. Our corpus is exported by the `ExportOracleCorpus` test (`ONECRYPTO_ADES_EXPORT=<dir>`).
+The DSS 6.5.1 release libraries (Maven Central, run through the public API by our driver, `tools/dss`, entry `tools/oracles/eu-dss.sh`), with our throwaway test root given to DSS as its trust anchor, so verdicts reach `TOTAL_PASSED` instead of stopping at no trusted chain. Every XAdES level, ours verified by DSS and DSS-made verified by ours, plus a tampered and a revoked-signer case, are compared by indication (`DssInteropTests`, see `docs/ades.md` for the counts).
 
-| Ours, verified by DSS | DSS detects | Signature, references, time-stamps |
-|---|---|---|
-| enveloped B-B (P-256 and RSA), enveloping B-B, detached B-B | XAdES-BASELINE-B | intact; references 2/2 |
-| enveloped B-T | XAdES-BASELINE-T | signature time-stamp intact |
-| enveloped B-LT | XAdES-BASELINE-LT | as above, plus certificate and revocation values read |
-| enveloped B-LTA, B-LTA renewed | XAdES-BASELINE-LTA | one and two archive time-stamps intact |
-
-The overall indication is INDETERMINATE / NO_CERTIFICATE_CHAIN_FOUND for all of them: the demonstration webapp trusts only the EU Trusted Lists, and our test root is not on them, so DSS cannot take the verdict further; the comparison is of the cryptographic and structural findings (and of the level it assigns). For B-LT DSS finds the chain only when the root is present in `CertificateValues`, so the exported corpus puts it there; our augmenter omits trust anchors.
-
-| DSS-made, verified by ours | Result |
-|---|---|
-| enveloped B-B (XPath Filter 2.0 subtract), enveloping B-B, detached B-B | signature valid, 3/3 |
-| enveloped B-T (DSS's configured time-stamp source) | signature valid; the time-stamp's path is not anchored in our test, so the report says so |
-
-One DSS-made signature is committed as a fixture (`testdata/xades/eu-dss-6.5.1/`). Not run: DSS B-LT and B-LTA producers (they need revocation sources reachable from the webapp); the full differential batch and plugtest sets belong to the 1.0 gate.
+One DSS-made signature made by an earlier run (the DSS demonstration webapp, 6.5.1) is kept as a fixture in `testdata/xades/eu-dss-6.5.1/`; its README gives its provenance. DSS writes the enveloped form with an XPath Filter 2.0 `subtract` of the signature where our signer writes the enveloped-signature transform; the verifier reads both.
 
 ## Limits and known gaps
 
