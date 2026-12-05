@@ -84,6 +84,9 @@ public enum AsicIssue
 
     /// <summary>The signature file is a type this build does not validate (XAdES without an adapter, an evidence record).</summary>
     UnsupportedEvidence,
+
+    /// <summary>An ASiC-E container with XAdES signatures lacks META-INF/manifest.xml, which EN 319 162-1 requires for that combination.</summary>
+    ManifestXmlMissing,
 }
 
 /// <summary>A structural finding about a container: what, where and the clause it comes from.</summary>
@@ -236,8 +239,13 @@ public sealed class AsicContainer
     /// <summary>The data files: every file outside the root META-INF folder, excluding <c>mimetype</c> and directories.</summary>
     public IEnumerable<AsicEntry> DataFiles => Entries.Where(static e => !e.IsDirectory && !e.IsMetadata && e.Name != "mimetype");
 
-    /// <summary>Which type the structure says this is: ASiC-E when an ASiCManifest is present or there is more than one data file, else ASiC-S.</summary>
-    public AsicKind Kind => Entries.Any(static e => AsicNames.IsManifest(e.Name)) || DataFiles.Count() != 1 ? AsicKind.Extended : AsicKind.Simple;
+    /// <summary>
+    /// Which type the structure says this is: ASiC-E when an ASiCManifest is present, there is more than one data file, or the media type says ASiC-E and the only
+    /// evidence is XAdES signatures (which need no manifest, so an ASiC-E with one data file looks like this); otherwise ASiC-S.
+    /// </summary>
+    public AsicKind Kind => Entries.Any(static e => AsicNames.IsManifest(e.Name)) || DataFiles.Count() != 1 || XadesOnlyExtended ? AsicKind.Extended : AsicKind.Simple;
+
+    private bool XadesOnlyExtended => MimeType == ExtendedMimeType && EvidenceFiles.Any() && EvidenceFiles.All(static e => e.Kind == AsicEvidenceKind.XadesSignatures);
 
     /// <summary>The evidence files in META-INF with their kinds.</summary>
     public IEnumerable<(AsicEntry Entry, AsicEvidenceKind Kind)> EvidenceFiles

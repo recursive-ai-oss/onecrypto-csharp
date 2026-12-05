@@ -432,10 +432,18 @@ public static class AsicVerifier
             ? await reader(container, file, ct).ConfigureAwait(false)
             : AsicXades.Read(container, file, names);
         covered.UnionWith(names);
-        AsicFinding[] findings = inputs.Count == 0
-            ? [new AsicFinding(AsicIssue.NoSignatureFile, file.Name, "The file holds no ds:Signature, so it signs nothing.", Asic + " §6.2.2")]
-            : [];
-        return new AsicSignatureReport(file.Name, AsicEvidenceKind.XadesSignatures, null, [.. names], null, null, findings, findings.Length > 0 ? CadesVerdict.Invalid : CadesVerdict.Indeterminate, inputs);
+        var findings = new List<AsicFinding>();
+        if (inputs.Count == 0)
+        {
+            findings.Add(new AsicFinding(AsicIssue.NoSignatureFile, file.Name, "The file holds no ds:Signature, so it signs nothing.", Asic + " §6.2.2"));
+        }
+
+        // EN 319 162-1, the table of ASiC-E with XAdES: META-INF/manifest.xml shall be present.
+        if (container.Kind == AsicKind.Extended && container.Find("META-INF/manifest.xml") is null)
+        {
+            findings.Add(new AsicFinding(AsicIssue.ManifestXmlMissing, "META-INF/manifest.xml", "An ASiC-E container with XAdES signatures carries META-INF/manifest.xml; this one does not.", Asic + " §4.4.3.2 item 5b"));
+        }
+        return new AsicSignatureReport(file.Name, AsicEvidenceKind.XadesSignatures, null, [.. names], null, null, findings, findings.Count > 0 ? CadesVerdict.Invalid : CadesVerdict.Indeterminate, inputs);
     }
 
     // ---- one signature or time-stamp file -----------------------------------------------------------------------------------

@@ -86,4 +86,15 @@ public class AsicXadesTests
         AsicReport r = await AsicVerifier.VerifyAsync(good.With(new AsicEntry("META-INF/signatures.xml", dtd)).Write(), Verify());
         Assert.Equal(CadesVerdict.Invalid, r.Verdict);
     }
+
+    [Fact]
+    public async Task AnExtendedContainerWithXadesNeedsTheOpenDocumentManifest()
+    {
+        using TestIdentity id = s_kit.Signer();
+        AsicContainer good = await AsicXadesMaker.MakeAsync(true, [("a.txt", s_a), ("b.txt", s_b)], id.Key, Sign(id), XadesLevel.Basic, null);
+        AsicContainer without = new(good.Entries.Where(static e => e.Name != "META-INF/manifest.xml"));
+        AsicReport r = await AsicVerifier.VerifyAsync(without.Write(), Verify());
+        Assert.Contains(r.Signatures.SelectMany(static s => s.Findings), static f => f.Issue == AsicIssue.ManifestXmlMissing);
+        Assert.Equal(CadesVerdict.Invalid, r.Verdict);
+    }
 }

@@ -141,7 +141,7 @@ public class SignatureValidatorTests
     }
 
     [Fact]
-    public void ARevokedCertificateIsNoPoeWithoutATimeStampPassesBeforeTheRevocationAndFailsAfterIt()
+    public void ARevokedCertificateIsNoPoeWithoutATimeStampPassesBeforeTheRevocationAndFailsOnlyWithAContentTimeStampAfterIt()
     {
         var (cert, key) = Kit.Signer(At(2024, 5, 1), TimeSpan.FromDays(825));
         DateTimeOffset now = At(2026, 6, 1);
@@ -154,10 +154,17 @@ public class SignatureValidatorTests
         SignatureValidationInput before = Signature(cert, key, Content, Chain, revocation: crls, stampsFor: v => [Kit.Stamp("sigts", TimeStampKind.Signature, v, At(2024, 6, 2))]);
         Assert.Equal(ValidationIndication.TotalPassed, SignatureValidator.Validate(before, Policy(), now).Indication);
 
+        // A signature time-stamp only bounds the signing time from above, so one dated after the revocation does not prove the signature is later than it (EN 319 102-1 section 5.3.4 step 2).
         SignatureValidationInput after = Signature(cert, key, Content, Chain, revocation: crls, stampsFor: v => [Kit.Stamp("sigts", TimeStampKind.Signature, v, At(2025, 6, 2))]);
         SignatureValidationResult f = SignatureValidator.Validate(after, Policy(), now);
-        Assert.Equal(ValidationIndication.TotalFailed, f.Indication);
-        Assert.Equal(ValidationSubIndication.Revoked, f.SubIndication);
+        Assert.Equal(ValidationIndication.Indeterminate, f.Indication);
+        Assert.Equal(ValidationSubIndication.RevokedNoPoe, f.SubIndication);
+
+        // A content time-stamp precedes the signing, so one dated after the revocation does prove it.
+        SignatureValidationInput content = Signature(cert, key, Content, Chain, revocation: crls, stampsFor: v => [Kit.Stamp("contentts", TimeStampKind.Content, v, At(2025, 6, 2), coversSignature: false)]);
+        SignatureValidationResult c = SignatureValidator.Validate(content, Policy(), now);
+        Assert.Equal(ValidationIndication.TotalFailed, c.Indication);
+        Assert.Equal(ValidationSubIndication.Revoked, c.SubIndication);
     }
 
     [Fact]

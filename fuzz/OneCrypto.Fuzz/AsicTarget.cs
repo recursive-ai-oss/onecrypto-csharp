@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using RecursiveAI.OneCrypto;
 using RecursiveAI.OneCrypto.AdES.Asic;
 using RecursiveAI.OneCrypto.AdES.Cades;
+using RecursiveAI.OneCrypto.AdES.Xades;
 using RecursiveAI.OneCrypto.Keys;
 using RecursiveAI.OneCrypto.X509;
 
@@ -61,5 +62,16 @@ internal static class AsicTarget
 
         yield return AsicSigner.SignSimpleAsync("doc.txt", doc, spec, options).AsTask().GetAwaiter().GetResult().Write();
         yield return AsicSigner.SignExtendedAsync([new("a.txt", doc), new("dir/b.txt", doc)], spec, options).AsTask().GetAwaiter().GetResult().Write();
+
+        // The same document under a XAdES signature, so mutations reach the signatures file reader as well.
+        byte[] xades = XadesSigner.Sign(XadesSignRequest.Detached("doc.txt", doc, "text/plain"), new XadesSignOptions { SigningTime = At, SignerCertificate = cert, Chain = [cert] }, key);
+        string xml = System.Text.Encoding.UTF8.GetString(xades);
+        xml = xml.StartsWith("<?xml", StringComparison.Ordinal) ? xml[(xml.IndexOf("?>", StringComparison.Ordinal) + 2)..] : xml;
+        yield return new AsicContainer(
+        [
+            new AsicEntry("mimetype", System.Text.Encoding.ASCII.GetBytes(AsicContainer.SimpleMimeType)),
+            new AsicEntry("doc.txt", doc),
+            new AsicEntry("META-INF/signatures.xml", System.Text.Encoding.UTF8.GetBytes("<asic:XAdESSignatures xmlns:asic=\"http://uri.etsi.org/02918/v1.2.1#\">" + xml + "</asic:XAdESSignatures>")),
+        ]).Write();
     }
 }

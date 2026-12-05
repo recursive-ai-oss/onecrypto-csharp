@@ -20,7 +20,7 @@ namespace RecursiveAI.OneCrypto.AdES.Tests.Cades;
 /// sides can fetch what they need and nothing leaves the machine.
 /// </summary>
 [Collection("dss")]
-public sealed class DssInteropTests : IDisposable
+public sealed partial class DssInteropTests : IDisposable
 {
     private static readonly byte[] Content = "The quick brown fox signs a document for DSS.\n"u8.ToArray();
     private static readonly string? Home = Environment.GetEnvironmentVariable("ONECRYPTO_DSS_HOME");
@@ -33,6 +33,7 @@ public sealed class DssInteropTests : IDisposable
     private readonly RSA _rsa = RSA.Create(2048);
     private readonly ISigningKey _key;
     private readonly Certificate _cert;
+    private readonly Certificate _revoked;
 
     public DssInteropTests()
     {
@@ -43,6 +44,7 @@ public sealed class DssInteropTests : IDisposable
             _kit = AdesKit.Shared;
             _key = null!;
             _cert = null!;
+            _revoked = null!;
             return;
         }
 
@@ -58,6 +60,12 @@ public sealed class DssInteropTests : IDisposable
             Profile = CertificateProfile.SMime, NotBefore = _kit.Now.AddDays(-30), Validity = TimeSpan.FromDays(300), SubjectAlternativeNames = [GeneralName.Email("dss@example.test")],
         });
         _kit.LiveSource.SetGood(_cert.SerialNumber.Span);
+        // A second certificate for the same key, revoked a day ago on the live responder and in the live CRL, for the revoked-signer cases.
+        _revoked = _kit.Intermediate.Issue(_key.PublicKey, DistinguishedName.Create((KnownOids.CommonName, "DSS interop revoked signer")), new CertificateIssueOptions
+        {
+            Profile = CertificateProfile.SMime, NotBefore = _kit.Now.AddDays(-30), Validity = TimeSpan.FromDays(300), SubjectAlternativeNames = [GeneralName.Email("revoked@example.test")],
+        });
+        _kit.LiveSource.SetRevoked(_revoked.SerialNumber.Span, DateTimeOffset.UtcNow.AddDays(-1));
         _kit.LiveSource.SetGood(_kit.TsaCertificate.SerialNumber.Span);
         _dir = Path.Combine(Environment.GetEnvironmentVariable("TMPDIR") ?? Path.GetTempPath(), "onecrypto-dss", Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(_dir);
@@ -133,7 +141,7 @@ public sealed class DssInteropTests : IDisposable
                 {
                     "/tsa" => (_kit.Authority.Handle(body, now).Encoded.ToArray(), "application/timestamp-reply"),
                     "/ocsp" => (_kit.LiveResponder.Handle(body, now).Encoded.ToArray(), "application/ocsp-response"),
-                    "/inter.crl" => (_kit.Crls(now.AddMinutes(-5)).Crls[0].Encoded.ToArray(), "application/pkix-crl"),
+                    "/inter.crl" => (_kit.Crls(now.AddMinutes(-5), _revoked).Crls[0].Encoded.ToArray(), "application/pkix-crl"),
                     "/root.crl" => (_kit.Crls(now.AddMinutes(-5)).Crls[1].Encoded.ToArray(), "application/pkix-crl"),
                     _ => ([], "text/plain"),
                 };

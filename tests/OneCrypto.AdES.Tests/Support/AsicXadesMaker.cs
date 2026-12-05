@@ -35,6 +35,15 @@ internal static class AsicXadesMaker
         string signatures = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<asic:XAdESSignatures xmlns:asic=\"http://uri.etsi.org/02918/v1.2.1#\">" + parts + "</asic:XAdESSignatures>";
         var entries = new List<AsicEntry> { new("mimetype", Encoding.ASCII.GetBytes(extended ? AsicContainer.ExtendedMimeType : AsicContainer.SimpleMimeType)) };
         entries.AddRange(files.Select(static f => new AsicEntry(f.Name, f.Data)));
+        if (extended)
+        {
+            // EN 319 162-1: an ASiC-E container with XAdES signatures carries the OpenDocument manifest of its files.
+            string listed = string.Concat(files.Select(static f => "<manifest:file-entry manifest:full-path=\"" + f.Name + "\" manifest:media-type=\"application/octet-stream\"/>"));
+            string manifest = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><manifest:manifest xmlns:manifest=\"urn:oasis:names:tc:opendocument:xmlns:manifest:1.0\" manifest:version=\"1.2\">"
+                + "<manifest:file-entry manifest:full-path=\"/\" manifest:media-type=\"" + AsicContainer.ExtendedMimeType + "\"/>" + listed + "</manifest:manifest>";
+            entries.Add(new AsicEntry("META-INF/manifest.xml", Encoding.UTF8.GetBytes(manifest)));
+        }
+
         entries.Add(new AsicEntry("META-INF/signatures.xml", Encoding.UTF8.GetBytes(signatures)));
         return new AsicContainer(entries);
     }

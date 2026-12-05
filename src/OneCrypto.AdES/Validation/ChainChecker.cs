@@ -25,7 +25,8 @@ internal static class ChainChecker
         DateTimeOffset controlTime,
         DateTimeOffset validationTime,
         bool controlTimeIsProven,
-        string? requiredEku)
+        string? requiredEku,
+        DateTimeOffset? contentTimeStamp = null)
     {
         var options = new ValidationOptions
         {
@@ -82,7 +83,9 @@ internal static class ChainChecker
             if (f.Result.Rule == ValidationRule.Revocation && f.Cert.Revocation.Status == RevocationStatus.Revoked)
             {
                 DateTimeOffset? at = f.Cert.Revocation.RevocationTime;
-                bool proven = controlTimeIsProven && at is not null && at.Value <= controlTime;
+                // EN 319 102-1 section 5.2.8.4.2 step 4a and 5.3.4: a revocation before the control time proves nothing, because a time-stamp only bounds the signing time from above.
+                // The signature fails only when a content time-stamp, which precedes the signing, is itself later than the revocation; otherwise it stays *_NO_POE.
+                bool proven = contentTimeStamp is { } content && at is not null && at.Value < content;
                 if (f.Index == targetIndex)
                 {
                     return proven

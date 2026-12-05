@@ -160,6 +160,7 @@ public static class SignatureValidator
         private readonly ValidationProcess _process;
         private readonly IReadOnlyList<Certificate> _pool;
         private readonly Poe _poe;
+        private DateTimeOffset? _contentTime;
 
         internal Context(SignatureValidationInput input, ValidationPolicy policy, DateTimeOffset validationTime, ValidationProcess process)
         {
@@ -354,7 +355,7 @@ public static class SignatureValidator
             Constraint("TrustAnchors", _policy.TrustSource.Name, ValidationIndication.TotalPassed, string.Empty, "EN 319 102-1 §5.1.4.2");
             Block("ValidationContextInitialization", ValidationIndication.TotalPassed, ValidationSubIndication.None, $"Control time {control.ToString("u", CultureInfo.InvariantCulture)}; trust source {_policy.TrustSource.Name}.", "EN 319 102-1 §5.2.4");
 
-            ChainOutcome chain = ChainChecker.Check(cert, _policy, _pool, Revocation, control, _validationTime, proven, null);
+            ChainOutcome chain = ChainChecker.Check(cert, _policy, _pool, Revocation, control, _validationTime, proven, null, _contentTime);
             Block("X509CertificateValidation", chain.Indication, chain.Sub, chain.Reason, "EN 319 102-1 §5.2.6");
             Constraint("RevocationFreshness", _policy.Revocation.ToString(), chain.Sub == ValidationSubIndication.TryLater ? ValidationIndication.Indeterminate : ValidationIndication.TotalPassed, chain.Sub == ValidationSubIndication.TryLater ? chain.Reason : string.Empty, "EN 319 102-1 §5.2.5");
 
@@ -529,6 +530,11 @@ public static class SignatureValidator
                 if (!r.IsValid || r.GenerationTime is not { } gen)
                 {
                     continue;
+                }
+
+                if (ts.Kind == TimeStampKind.Content)
+                {
+                    _contentTime = _contentTime is null || gen > _contentTime ? gen : _contentTime;
                 }
 
                 if (ts.CoversSignature)
