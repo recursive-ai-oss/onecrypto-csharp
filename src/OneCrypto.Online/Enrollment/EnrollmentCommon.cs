@@ -136,6 +136,19 @@ internal static class JsonIn
 
     internal static EnrollmentException Bad(string message) => new(EnrollmentFailure.MalformedResponse, message);
 
+    // A server can put bytes that are not UTF-8 inside a JSON string; the reader only notices when the text is read out.
+    internal static string Text(JsonElement stringValue)
+    {
+        try
+        {
+            return stringValue.GetString() ?? string.Empty;
+        }
+        catch (InvalidOperationException)
+        {
+            throw Bad("a JSON string is not valid UTF-8");
+        }
+    }
+
     internal static string? String(JsonElement o, string name)
     {
         if (!o.TryGetProperty(name, out JsonElement v) || v.ValueKind == JsonValueKind.Null)
@@ -143,7 +156,7 @@ internal static class JsonIn
             return null;
         }
 
-        return v.ValueKind == JsonValueKind.String ? v.GetString() : throw Bad($"\"{name}\" is not a string");
+        return v.ValueKind == JsonValueKind.String ? Text(v) : throw Bad($"\"{name}\" is not a string");
     }
 
     internal static string RequiredString(JsonElement o, string name) =>
@@ -191,7 +204,7 @@ internal static class JsonIn
 
     /// <summary>An absolute URI of any scheme, or null when absent or not a URI. For fields that are shown to people and never fetched.</summary>
     internal static Uri? AnyUri(JsonElement o, string name) =>
-        o.TryGetProperty(name, out JsonElement v) && v.ValueKind == JsonValueKind.String && Uri.TryCreate(v.GetString(), UriKind.Absolute, out Uri? u) ? u : null;
+        o.TryGetProperty(name, out JsonElement v) && v.ValueKind == JsonValueKind.String && Uri.TryCreate(Text(v), UriKind.Absolute, out Uri? u) ? u : null;
 
     /// <summary>A bounded array of strings, or empty when the member is absent.</summary>
     internal static List<string> Strings(JsonElement o, string name, int max = 100)
@@ -214,7 +227,7 @@ internal static class JsonIn
                 throw new EnrollmentException(EnrollmentFailure.LimitExceeded, $"\"{name}\" has more than {max} entries");
             }
 
-            list.Add(e.ValueKind == JsonValueKind.String ? e.GetString()! : throw Bad($"\"{name}\" holds a non-string"));
+            list.Add(e.ValueKind == JsonValueKind.String ? Text(e) : throw Bad($"\"{name}\" holds a non-string"));
         }
 
         return list;

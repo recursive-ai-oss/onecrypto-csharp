@@ -79,4 +79,14 @@ public sealed class EnrollmentGuardTests
         var client = new EstClient(new Uri("https://est.test/.well-known/est"), new EstOptions { Fetcher = fetcher });
         await Fails(async () => await client.GetCaCertificatesAsync());
     }
+
+    [Fact]
+    public void BytesThatAreNotUtf8InsideAJsonStringAreATypedErrorNotAnInvalidOperation()
+    {
+        // Found by fuzzing: System.Text.Json only complains when the string is read out, and then with InvalidOperationException.
+        byte[] directory = [.. "{\"newNonce\":\"https://a.test/"u8.ToArray(), 0xBA, .. "\"}"u8.ToArray()];
+        Assert.Throws<EnrollmentException>(() => AcmeDirectory.Parse(directory));
+        byte[] problem = [.. "{\"type\":\"urn:ietf:params"u8.ToArray(), 0xBA, .. "acme:error:malformed\",\"subproblems\":[{\"type\":\"x"u8.ToArray(), 0xFF, .. "\"}]}"u8.ToArray()];
+        Assert.NotNull(AcmeProblem.Read(problem));
+    }
 }
