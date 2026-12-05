@@ -9,8 +9,8 @@ One package for XML, CMS and container signatures, where every format is judged 
 | XML-DSig | enveloped, enveloping, detached; C14N 1.0/1.1 and exclusive C14N | hardened parser (limits, no DTDs or entities, references by `Id` only), reports which nodes were signed | [xmldsig.md](xmldsig.md) |
 | XAdES | B-B, B-T, B-LT, B-LTA, archive time-stamp renewal, two-phase signing | `XadesVerifier` (signature level), `XadesValidator` (the process, `ValidateAll` for every signature) | [xades.md](xades.md) |
 | CAdES | B-B to B-LTA, attached and detached, other producers' signatures can be augmented | `CadesVerifier` takes its verdict from the process | [cades.md](cades.md) |
-| ASiC-S / ASiC-E | CAdES or XAdES signatures over OneArchive's zip | XAdES references resolve against the container's own entries; ASiC-E with XAdES needs `META-INF/manifest.xml` | [asic.md](asic.md) |
-| PAdES | in `.Pdf` | `.Pdf` report maps onto the same process input | [pdf.md](pdf.md) |
+| ASiC-S / ASiC-E | CAdES or XAdES signatures, time-stamp tokens and archive manifests (long-term chains, EN 319 162-1 §A.7) over OneArchive's zip | XAdES references resolve against the container's own entries; ASiC-E with XAdES needs `META-INF/manifest.xml`; archive chains are checked and feed the process as archive evidence | [asic.md](asic.md) |
+| PAdES | signing and augmentation in `.Pdf` | `PadesMapper` and `PadesValidator` here take a PDF-neutral `PadesSignatureView` per signature and run the same process; `.Pdf` fills the views from OnePDF (`PdfDocument.ValidateEtsi`) | [pdf.md](pdf.md) |
 
 ## One validation process
 
@@ -36,7 +36,7 @@ Rules worth knowing:
 
 ## Not covered
 
-JAdES, Evidence Records and the ETSI plugtest sets. ASiC archive manifests are not written. The PAdES mapper stays beside the tests because this package cannot reference `.Pdf`.
+JAdES, Evidence Records and the ETSI plugtest sets. ASiC-S and ASiC-E archive chains are checked on their own evidence (token, digests and linkage); the signatures a chain covers are judged by the process with the archive tokens as archive evidence.
 
 ## Running the oracle
 

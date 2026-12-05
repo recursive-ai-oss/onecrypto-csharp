@@ -52,6 +52,12 @@ The imprint of an `archive-time-stamp-v3` is (EN 319 122-1 §5.5.3):
 
 `CadesReader.ToValidationInputs` returns the imprint input for each archive time-stamp. When it cannot be rebuilt (content missing, the index names a value that is gone, or a different hash algorithm) the input carries no imprint and the verifier reports the time-stamp as failed, never as valid.
 
+## Streaming and hostile input
+
+`CadesSigner.SignDetachedAsync`, `CadesVerifier.VerifyDetachedAsync` and `CadesAugmenter.AugmentDetachedAsync` take the content as a `Stream`. The content is read once for each hash (the signer digest and the time-stamp hash are computed in the same pass) and never held, so memory does not grow with its size; `tools/ades-stream-1gib.sh` measures the peak resident set of sign, verify and augment at 1 GiB. A missing, shorter or changed stream is never `Valid`.
+
+The signature is checked over the signed attributes exactly as sent: a BER long-form encoding signed as sent is valid, one signed in DER form but sent in BER form is invalid. A signed attribute that must occur once (content type, signing time, signing-certificate and -v2, signature policy identifier, content hints, mime type) and occurs twice is a fatal `cms.duplicate-attribute` finding, because a verifier and a signer could pick different ones. An issuer name in the signer identifier that cannot be read is a fatal finding, not an exception. The signer is identified through the signing certificate attribute, so a changed unsigned identifier does not alter the result.
+
 ## Augmentation and renewal
 
 `CadesAugmenter.AugmentAsync` raises an existing signature, including one made by another product, step by step B-B → B-T → B-LT → B-LTA with the original signed attributes and signature bytes untouched (the test suite checks both are equal after augmentation, and `openssl cms -verify` still accepts the result). `RenewArchiveTimeStamp` adds one more archive time-stamp over the existing ones, with a new hash index, before the algorithm or the authority's certificate weakens (EN 319 122-1 §5.5.3, ETSI TS 119 511 clause on preservation). Detached signatures take `DetachedContent`.
