@@ -466,6 +466,12 @@ public sealed class CompositeMlDsaPrivateKey : IDisposable
 
                         return new(set, ml, null, ec, null, null);
                     }
+                    catch (PlatformNotSupportedException e)
+                    {
+                        // The platform's key import refuses curves it lacks (Brainpool on macOS); say so by name rather than leak its exception.
+                        ec.Dispose();
+                        throw Platform.CurveNotSupported("Composite ML-DSA", e);
+                    }
                     catch
                     {
                         ec.Dispose();

@@ -334,6 +334,11 @@ public sealed class CompositeMlKemPrivateKey : IDisposable
 
                         return new CompositeMlKemPrivateKey(set, kem, null, null, ecdh);
                     }
+                    catch (PlatformNotSupportedException e)
+                    {
+                        ecdh.Dispose();
+                        throw Platform.CurveNotSupported("Composite ML-KEM ECDH", e);
+                    }
                     catch
                     {
                         ecdh.Dispose();

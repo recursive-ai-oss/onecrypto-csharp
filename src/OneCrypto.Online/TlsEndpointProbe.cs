@@ -205,7 +205,7 @@ public static class TlsEndpointProbe
         }
         catch (Exception e) when (e is IOException or SocketException or AuthenticationException or OperationCanceledException or InvalidOperationException or UnauthorizedAccessException)
         {
-            result.Error = "handshake: " + (e is OperationCanceledException ? "timed out or cancelled" : e.Message);
+            result.Error = "handshake: " + (e is OperationCanceledException ? "timed out or cancelled" : e.InnerException is { } inner ? e.Message + " (" + inner.Message + ")" : e.Message);
             result.Certificates = chain;
         }
     }

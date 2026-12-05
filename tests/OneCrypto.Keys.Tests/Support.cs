@@ -14,6 +14,12 @@ internal static class Tools
     public static string ShortTemp(string name)
     {
         string root = Environment.GetEnvironmentVariable("ONECRYPTO_SHORT_TMP") ?? Environment.GetEnvironmentVariable("TMPDIR") ?? Path.GetTempPath();
+        // A socket path of about 100 characters or more cannot be bound; a long scratch root falls back to the system's short one.
+        if (root.Length > 40 && !OperatingSystem.IsWindows())
+        {
+            root = "/tmp";
+        }
+
         string dir = Path.Combine(root, "oca-" + name + "-" + Guid.NewGuid().ToString("N")[..6]);
         Directory.CreateDirectory(dir);
         return dir;

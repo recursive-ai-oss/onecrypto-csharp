@@ -80,7 +80,19 @@ public class CompositeMlDsaTests
         bad[5] ^= 1;
         Assert.False(pub.Verify(m, default, bad));
 
-        using CompositeMlDsaPrivateKey priv = CompositeMlDsaPrivateKey.FromBytes(set, sk);
+        CompositeMlDsaPrivateKey priv;
+        try
+        {
+            priv = CompositeMlDsaPrivateKey.FromBytes(set, sk);
+        }
+        catch (AlgorithmNotSupportedException e) when (tcId.Contains("brainpool", StringComparison.Ordinal))
+        {
+            // The platform has no Brainpool curves (macOS): the typed refusal names the algorithm and the platform.
+            Assert.False(string.IsNullOrEmpty(e.Platform));
+            return;
+        }
+
+        using CompositeMlDsaPrivateKey _ = priv;
         Assert.Equal(pk, priv.PublicKey.ToArray());
         byte[] mine = priv.Sign(m, ctx);
         Assert.True(pub.Verify(m, ctx, mine));
