@@ -480,6 +480,12 @@ if (!await OneCrypto.Smoke.OnlineSmoke.Run())
     return 1;
 }
 
+if (!await OneCrypto.Smoke.EnrollmentSmoke.Run())
+{
+    Console.Error.WriteLine("enrolment (ACME account, SCEP answer) gave a wrong result");
+    return 1;
+}
+
 if (!await OneCrypto.Smoke.DiscoverySmoke.Run())
 {
     Console.Error.WriteLine("key discovery or Autocrypt gave a wrong result");
