@@ -57,7 +57,9 @@ def compare(a, b, label, judged):
         elif ka[key][:2] != kb[key][:2]:
             notes.append((key, f"{a}: {ka[key][0]} {ka[key][1]}", f"{b}: {kb[key][0]} {kb[key][1]}"))
     # ML-DSA certificates need a platform with ML-DSA; where it is missing the signature cannot be checked and the path is refused.
-    judged_notes = [n for n in notes if judged(n[0][0]) and not n[0][1].startswith("rfc9881::")]
+    judged_notes = [n for n in notes if judged(n[0][0]) and not n[0][1].startswith("rfc9881::")
+                    # The browser has no AES: it must report AlgorithmNotSupported after the KEM step, where a native run decrypts.
+                    and n[0][1] != "pqcms-kemri-mlkem768.der"]
     out.append(f"\n## {label}: {len(set(ka) & set(kb))} shared cases, {len(notes)} differences ({len(judged_notes)} in judged areas)\n")
     for key, x, y in sorted(notes)[:80]:
         out.append(f"- `{key[0]}` {key[1]}: {x} | {y}" + ("" if judged(key[0]) else "  *(platform probe, expected)*"))
