@@ -16,6 +16,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../OneCrypto/OneCrypto.csproj" />
+    <PackageReference Include="RecursiveAI.OneArchive" />
   </ItemGroup>
 
 </Project>

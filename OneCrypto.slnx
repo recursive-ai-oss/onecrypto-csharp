@@ -16,6 +16,7 @@
     <Project Path="tests/OneCrypto.Tests/OneCrypto.Tests.csproj" />
     <Project Path="tests/OneCrypto.AdES.Tests/OneCrypto.AdES.Tests.csproj" />
     <Project Path="tests/OneCrypto.Pdf.Tests/OneCrypto.Pdf.Tests.csproj" />
+    <Project Path="tests/OneCrypto.AdES.Tests/OneCrypto.AdES.Tests.csproj" />
     <Project Path="tests/OneCrypto.Online.Tests/OneCrypto.Online.Tests.csproj" />
     <Project Path="tests/OneCrypto.Keys.Tests/OneCrypto.Keys.Tests.csproj" />
     <Project Path="tests/OneCrypto.Scan.Tests/OneCrypto.Scan.Tests.csproj" />
