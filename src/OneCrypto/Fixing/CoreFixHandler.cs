@@ -87,7 +87,12 @@ internal sealed class CoreFixHandler : IFixHandler
 
     private static FixTarget DefaultFor(Certificate old, CryptoPolicy policy)
     {
-        KeyUsages ku = old.KeyUsage?.Usages ?? KeyUsages.None;
+        if (!old.TryGetExtension(out KeyUsageExtension? kuExt))
+        {
+            throw new FixException(FixFailure.UnsupportedInput, "The certificate's keyUsage extension cannot be read, so its purpose is unknown; name the target algorithm.");
+        }
+
+        KeyUsages ku = kuExt?.Usages ?? KeyUsages.None;
         bool encryption = ku != KeyUsages.None && (ku & (KeyUsages.DigitalSignature | KeyUsages.NonRepudiation | KeyUsages.KeyCertSign | KeyUsages.CrlSign)) == 0;
         return encryption ? FixTarget.DefaultEncryption(policy) : FixTarget.DefaultSignature(policy);
     }
@@ -134,7 +139,7 @@ internal sealed class CoreFixHandler : IFixHandler
         }
 
         FixTarget target = r.Target is { IsSignature: true } t ? t : FixTarget.DefaultSignature(r.Policy ?? CryptoPolicy.Standard);
-        Certificate? prior = old.Certificates.FirstOrDefault(static c => c.BasicConstraints?.IsCA != true);
+        Certificate? prior = old.Certificates.FirstOrDefault(static c => !(c.TryGetExtension(out BasicConstraints? bc) && bc?.IsCA == true));
         using FixSignerIdentity identity = FixSignerIdentity.Resolve(r, target, prior);
         ReadOnlyMemory<byte> detached = default;
         if (!old.HasEncapsulatedContent)

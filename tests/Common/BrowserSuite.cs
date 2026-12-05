@@ -490,7 +490,8 @@ internal static class BrowserSuite
                 SignedDataReport report = sd.Verify(new SignedDataVerifyOptions { ReferenceTime = FixtureTime, Chain = TrustCa() });
                 string checks = string.Join(",", report.Signers.SelectMany(s => s.Checks).Concat(report.Checks).Select(c => $"{c.Rule}:{c.Status}"));
                 bool contentOk = sd.EncapsulatedContent.Span.SequenceEqual(Fixtures["content.txt"]);
-                return (report.IsValid && contentOk, (report.IsValid ? "valid|" : "invalid|") + checks, sd.Signers[0].SignatureAlgorithm.Oid);
+                bool sound = report.Outcome is VerificationOutcome.Valid or VerificationOutcome.RevocationUnknown;
+                return (sound && contentOk, (sound ? "valid|" : "invalid|") + checks, sd.Signers[0].SignatureAlgorithm.Oid);
             });
             Guard("cms", name + " (tampered content)", () =>
             {
@@ -514,7 +515,8 @@ internal static class BrowserSuite
                 TrustAnchors = [TrustAnchor.FromCertificate(Certificate.FromPem(Encoding.ASCII.GetString(Fixtures["ca-cert.pem"])))],
             });
             string checks = string.Join(",", report.Checks.Select(c => $"{c.Rule}:{c.Status}"));
-            return (report.IsValid, (report.IsValid ? "valid|" : "invalid|") + checks, report.GenTime?.ToString("O", CultureInfo.InvariantCulture) ?? "");
+            bool sound = report.Outcome is VerificationOutcome.Valid or VerificationOutcome.RevocationUnknown;
+            return (sound, (sound ? "valid|" : "invalid|") + checks, report.GenTime?.ToString("O", CultureInfo.InvariantCulture) ?? "");
         });
         Guard("timestamp", "ts.tsr (different request)", () =>
         {
@@ -680,7 +682,8 @@ internal static class BrowserSuite
                     Chain = new ValidationOptions { TrustAnchors = [TrustAnchor.FromCertificate(signer)], ReferenceTime = PqTime },
                 });
                 bool contentOk = sd.EncapsulatedContent.Span.SequenceEqual(Fixtures["content.txt"]);
-                return (report.IsValid && contentOk, report.IsValid ? "valid" : "invalid", sd.Signers[0].SignatureAlgorithm.Oid);
+                bool sound = report.Outcome is VerificationOutcome.Valid or VerificationOutcome.RevocationUnknown;
+                return (sound && contentOk, sound ? "valid" : "invalid", sd.Signers[0].SignatureAlgorithm.Oid);
             });
             Guard("post-quantum", name + " (tampered content)", () =>
             {

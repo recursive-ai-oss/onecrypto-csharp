@@ -52,7 +52,7 @@ public class PadesTwoPhaseTests
         PadesTwoPhase.Complete(file, again, signer.Key);
 
         PadesReport report = PadesRoundTripTests.Verify(file.ToArray(), VerifyOptions);
-        Assert.True(report.AllValid, report.Summary);
+        Assert.True(report.AllSound(), report.Summary);
         Assert.Equal(PadesLevel.Basic, report.Signatures[0].Level);
 
         byte[] lta = PadesAugmenter.Augment(file.ToArray(), new PadesAugmentOptions
@@ -62,7 +62,7 @@ public class PadesTwoPhaseTests
             ValidationData = Kit.Validation(Kit.Now, PadesKit.Merge(Kit.Crls(Kit.Now), Kit.Ocsp(Kit.Now, signer.Certificate, Kit.TsaCertificate))),
         });
         PadesReport upgraded = PadesRoundTripTests.Verify(lta, VerifyOptions);
-        Assert.True(upgraded.AllValid, upgraded.Summary);
+        Assert.True(upgraded.AllSound(), upgraded.Summary);
         Assert.Equal(PadesLevel.LongTermArchive, upgraded.Signatures.Single(static s => s.Kind == PadesSignatureKind.Signature).Level);
     }
 
@@ -142,7 +142,7 @@ public class PadesTwoPhaseTests
 
             byte[] filled = File.ReadAllBytes(pdfPath);
             PadesReport report = PadesRoundTripTests.Verify(filled, VerifyOptions);
-            Assert.True(report.AllValid, report.Summary);
+            Assert.True(report.AllSound(), report.Summary);
         }
         finally
         {

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Text;
 using RecursiveAI.OneCrypto.OpenPgp;
 using RecursiveAI.OneCrypto.Policy;
@@ -13,8 +14,8 @@ public static partial class Pgp
     /// <summary>
     /// Generates a key for one User ID with the default profile, <see cref="PgpKeyGenerator.StandardProfile"/>: a version 4 Ed25519 key that
     /// certifies and signs, with a Curve25519 subkey for encryption, protected by <paramref name="password"/> when it is given. GnuPG 2.4, RNP and
-    /// OpenPGP.js all read this form; pass <see cref="PgpKeyProfile.Rfc9580"/> to <see cref="GenerateKey(string, PgpKeyProfile, string?, TimeProvider?)"/>
-    /// for a version 6 key.
+    /// OpenPGP.js all read this form. For another key version or other algorithms use <see cref="PgpKeyGenerator"/>, or pass a stricter policy to
+    /// <see cref="GenerateKey(string, CryptoPolicy, string?, TimeProvider?)"/>.
     /// </summary>
     /// <param name="userId">The User ID, for example <c>Alice &lt;alice@example.org&gt;</c>.</param>
     /// <param name="password">The password, or null to leave the key unprotected.</param>
@@ -22,15 +23,19 @@ public static partial class Pgp
     public static PgpCertificate GenerateKey(string userId, string? password = null, TimeProvider? time = null) =>
         GenerateKey(userId, DefaultProfile, password, time);
 
-    
     private const PgpKeyProfile DefaultProfile = PgpKeyGenerator.StandardProfile;
 
-    /// <summary>Generates a key for one User ID with the algorithms and key version of <paramref name="profile"/>, protected by <paramref name="password"/> when it is given.</summary>
+    /// <summary>
+    /// Generates a key for one User ID with the algorithms and key version of <paramref name="profile"/>, protected by <paramref name="password"/> when it is given.
+    /// This overload predates the one-call API and is hidden from it: choosing algorithms belongs to <see cref="PgpKeyGenerator"/> (with <see cref="PgpKeyGenerationOptions"/>),
+    /// and the one-call path chooses through <see cref="GenerateKey(string, CryptoPolicy, string?, TimeProvider?)"/>. It stays callable so existing code keeps working.
+    /// </summary>
     /// <param name="userId">The User ID, for example <c>Alice &lt;alice@example.org&gt;</c>.</param>
     /// <param name="profile">Which algorithms and key version; for example <see cref="PgpKeyProfile.Rfc9580"/> (version 6) or <see cref="PgpKeyProfile.Rfc4880Curve25519"/> (version 4).</param>
     /// <param name="password">The password, or null to leave the key unprotected.</param>
     /// <param name="time">The clock for the creation time. <see cref="TimeProvider.System"/> when null.</param>
     /// <exception cref="AlgorithmNotSupportedException">The platform lacks an algorithm the profile needs (the post-quantum profiles).</exception>
+    [EditorBrowsable(EditorBrowsableState.Never)]
     public static PgpCertificate GenerateKey(string userId, PgpKeyProfile profile, string? password = null, TimeProvider? time = null) =>
         PgpKeyGenerator.Generate(new PgpKeyGenerationOptions
         {

@@ -6,7 +6,7 @@ namespace RecursiveAI.OneCrypto.Online;
 /// <summary>How a time-stamp request ended.</summary>
 public enum TimestampOutcome
 {
-    /// <summary>The authority granted the request and every check of <see cref="TimeStampVerifier"/> passed (nonce, imprint, token structure and signature, algorithm policy; trust only if anchors were supplied).</summary>
+    /// <summary>The authority granted the request and every check of <see cref="TimeStampVerifier"/> passed (nonce, imprint, token structure and signature, algorithm policy; trust only if anchors were supplied). When anchors were supplied but no revocation data settled the authority's certificate, the token is still granted and <see cref="TimestampResult.Report"/> has <see cref="VerificationOutcome.RevocationUnknown"/>.</summary>
     Granted = 0,
 
     /// <summary>The authority answered with a rejection status (RFC 3161 §2.4.2); <see cref="TimestampResult.Response"/> says which.</summary>
@@ -246,7 +246,8 @@ public sealed class TsaClient
             return new TimestampResult(TimestampOutcome.Rejected, $"the authority answered {response.Status} (failure info {response.FailureInfo}){strings}", request, fetch, response, report, typeOk);
         }
 
-        if (!report.IsValid)
+        // A token whose authority chains to the anchor but whose revocation is unknown is still the authority's granted token; the report says so (Outcome).
+        if (report.Outcome is not (VerificationOutcome.Valid or VerificationOutcome.RevocationUnknown))
         {
             CmsFirstFailure(report, out string why);
             return new TimestampResult(TimestampOutcome.InvalidToken, why, request, fetch, response, report, typeOk);

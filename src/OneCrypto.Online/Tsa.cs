@@ -63,7 +63,7 @@ public static class Tsa
     /// <param name="data">The data that was time-stamped, byte for byte.</param>
     /// <param name="trusted">The authority's trust anchors. Empty leaves the authority's trust unevaluated and the report says so.</param>
     /// <param name="policy">Judges the token's algorithms as of the time the token states; <see cref="CryptoPolicy.Standard"/> when null.</param>
-    /// <returns>One check per rule; <see cref="TimeStampReport.IsValid"/> is true when none failed, and <see cref="TimeStampReport.GenTime"/> is the time proven when the authority is trusted.</returns>
+    /// <returns>One check per rule. <see cref="TimeStampReport.Outcome"/> is <see cref="VerificationOutcome.Valid"/> only when none failed and, if <paramref name="trusted"/> was given, the authority's certificate is settled as unrevoked; this call has no revocation source, so with anchors the outcome is <see cref="VerificationOutcome.RevocationUnknown"/>; give <see cref="TimeStampVerifyOptions.Revocation"/> to the layer below to settle it. <see cref="TimeStampReport.GenTime"/> is the time the token states.</returns>
     /// <exception cref="TimeStampParseException">The input is neither a token nor a response that holds one.</exception>
     public static TimeStampReport Verify(ReadOnlyMemory<byte> token, ReadOnlySpan<byte> data, IEnumerable<Certificate>? trusted = null, CryptoPolicy? policy = null)
     {

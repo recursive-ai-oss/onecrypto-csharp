@@ -222,7 +222,8 @@ internal sealed partial class Engine
             targetResults,
             _limit,
             _o.ReferenceTime,
-            summary);
+            summary,
+            _o.RevocationRequired);
     }
 
     private static RevocationStatus Summarise(PathReport p)

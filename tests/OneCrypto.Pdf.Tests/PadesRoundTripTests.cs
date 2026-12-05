@@ -63,12 +63,12 @@ public class PadesRoundTripTests
             byte[] pdf = Sign(signer, Options(level, at, FreshRevocation(at, signer), pss));
             PadesReport report = Verify(pdf, Kit.Verify(later));
             PadesSignatureReport sig = report.Signatures.Single(static s => s.Kind == PadesSignatureKind.Signature);
-            Assert.True(sig.IsValid, $"{kind} {level}: " + string.Join("; ", sig.Checks.Where(static c => c.Status is CmsCheckStatus.Failed or CmsCheckStatus.Unsupported).Select(static c => c.Rule + ": " + c.Reason)));
+            Assert.True(sig.IsSound(), $"{kind} {level}: " + string.Join("; ", sig.Checks.Where(static c => c.Status is CmsCheckStatus.Failed or CmsCheckStatus.Unsupported).Select(static c => c.Rule + ": " + c.Reason)));
             Assert.Equal(level, sig.Level);
             Assert.True(sig.OnePdf.IsValid);
             Assert.Equal(level >= PadesLevel.Timestamped, sig.ProofOfExistence is not null);
             Assert.Equal(level == PadesLevel.LongTermArchive ? 2 : 1, report.Signatures.Count);
-            Assert.True(report.AllValid, report.Summary);
+            Assert.True(report.AllSound(), report.Summary);
 
             // OnePDF's own verifier accepts what the bridge wrote.
             using PdfDocument doc = PdfDocument.Open(pdf);
@@ -90,10 +90,10 @@ public class PadesRoundTripTests
         TestSigner signer = Kit.Signer(KeyKind.P256);
         byte[] pdf = Sign(signer, Options(PadesLevel.Basic, Kit.Now));
         PadesSignatureReport sig = Verify(pdf, Kit.Verify(Kit.Now.AddDays(1))).Signatures.Single();
-        Assert.True(sig.IsValid);
+        Assert.True(sig.IsSound());
         Assert.Null(sig.ProofOfExistence);
         Assert.Equal(CmsCheckStatus.Warning, sig.Find("proof-of-existence")!.Status);
-        Assert.Equal(CmsCheckStatus.Warning, sig.Find("chain")!.Status);
+        Assert.Equal(CmsCheckStatus.RevocationUnknown, sig.Find("chain")!.Status);
         Assert.Equal(RevocationStatus.Unknown, sig.Chain!.RevocationSummary);
 
         // The signing time written in the file is a claim: moving the reference time past the certificate's life invalidates it.
@@ -114,7 +114,7 @@ public class PadesRoundTripTests
         TestSigner shortLived = Kit.Signer(KeyKind.Rsa2048, "Short-lived signer", Kit.Now.AddDays(-300), TimeSpan.FromDays(100));
         byte[] stamped = Sign(shortLived, Options(PadesLevel.LongTermArchive, signedAt, FreshRevocation(signedAt, shortLived)));
         PadesSignatureReport good = Verify(stamped, Kit.Verify(Kit.Now)).Signatures.Single(static s => s.Kind == PadesSignatureKind.Signature);
-        Assert.True(good.IsValid, string.Join("; ", good.Checks.Where(static c => c.Status is CmsCheckStatus.Failed or CmsCheckStatus.Unsupported).Select(static c => c.Rule + ": " + c.Reason)));
+        Assert.True(good.IsSound(), string.Join("; ", good.Checks.Where(static c => c.Status is CmsCheckStatus.Failed or CmsCheckStatus.Unsupported).Select(static c => c.Rule + ": " + c.Reason)));
         Assert.Equal(signedAt.ToUnixTimeSeconds(), good.ProofOfExistence!.Value.ToUnixTimeSeconds());
         Assert.Equal(PadesLevel.LongTermArchive, good.Level);
         Assert.Equal(RevocationStatus.Good, good.Chain!.SelectedPath!.Certificates[^1].Revocation.Status);
@@ -149,7 +149,7 @@ public class PadesRoundTripTests
         RevocationData late = PadesKit.Merge(new RevocationData { Crls = [crl] }, Kit.Crls(Kit.Now.AddDays(-5)), Kit.Ocsp(Kit.Now.AddDays(-5), Kit.TsaCertificate));
         byte[] proven = Sign(signer, Options(PadesLevel.LongTerm, signedAt, late));
         PadesSignatureReport ok = Verify(proven, Kit.Verify(Kit.Now)).Signatures.Single();
-        Assert.True(ok.IsValid, string.Join("; ", ok.Checks.Where(static c => c.Status is CmsCheckStatus.Failed or CmsCheckStatus.Unsupported).Select(static c => c.Rule + ": " + c.Reason)));
+        Assert.True(ok.IsSound(), string.Join("; ", ok.Checks.Where(static c => c.Status is CmsCheckStatus.Failed or CmsCheckStatus.Unsupported).Select(static c => c.Rule + ": " + c.Reason)));
     }
 
     [Fact]
@@ -169,7 +169,7 @@ public class PadesRoundTripTests
 
         byte[] bt = await PadesAugmenter.AugmentAsync(bb, Step(PadesLevel.Timestamped));
         PadesSignatureReport t = Verify(bt, Kit.Verify(at.AddHours(1))).Signatures.Single();
-        Assert.True(t.IsValid);
+        Assert.True(t.IsSound());
         Assert.Equal(PadesLevel.Timestamped, t.Level);
         Assert.Equal(bb.Length, bt.Length);
 
@@ -192,7 +192,7 @@ public class PadesRoundTripTests
         });
         PadesReport r = Verify(renewed, Kit.Verify(renewedAt.AddHours(1)));
         Assert.Equal(3, r.Signatures.Count);
-        Assert.True(r.AllValid, r.Summary);
+        Assert.True(r.AllSound(), r.Summary);
         Assert.Equal(2, r.Signatures.Count(static s => s.Kind == PadesSignatureKind.DocumentTimestamp));
         Assert.Equal(PadesLevel.LongTermArchive, r.Signatures[0].Level);
         Assert.Equal(at.ToUnixTimeSeconds(), r.Signatures[0].ProofOfExistence!.Value.ToUnixTimeSeconds());
@@ -212,7 +212,7 @@ public class PadesRoundTripTests
         doc.SignPades(ms, other.Key, other.Certificate, other.Chain, Options(PadesLevel.Timestamped, at));
         PadesReport report = Verify(ms.ToArray(), Kit.Verify(at.AddHours(1)));
         Assert.Equal(2, report.Signatures.Count);
-        Assert.True(report.AllValid, report.Summary);
+        Assert.True(report.AllSound(), report.Summary);
     }
 
     [Theory]
@@ -235,9 +235,9 @@ public class PadesRoundTripTests
             byte[] pdf = Sign(signer, Options(level, at, FreshRevocation(at, signer)));
             PadesReport report = Verify(pdf, Kit.Verify(later));
             PadesSignatureReport sig = report.Signatures.Single(static s => s.Kind == PadesSignatureKind.Signature);
-            Assert.True(sig.IsValid, $"{kind} {level}: " + string.Join("; ", sig.Checks.Where(static c => c.Status is CmsCheckStatus.Failed or CmsCheckStatus.Unsupported).Select(static c => c.Rule + ": " + c.Reason)));
+            Assert.True(sig.IsSound(), $"{kind} {level}: " + string.Join("; ", sig.Checks.Where(static c => c.Status is CmsCheckStatus.Failed or CmsCheckStatus.Unsupported).Select(static c => c.Rule + ": " + c.Reason)));
             Assert.Equal(level, sig.Level);
-            Assert.True(report.AllValid, report.Summary);
+            Assert.True(report.AllSound(), report.Summary);
         }
     }
 

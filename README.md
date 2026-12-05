@@ -46,9 +46,10 @@ All packages share one version.
 | `RecursiveAI.OneCrypto.Online` | RFC 3161, OCSP, CRL and AIA clients over a pluggable, guarded transport with a cache and record/replay; sources for the path validator. Nothing is fetched unless a call asks | preview |
 | `RecursiveAI.OneCrypto.Keys` | PKCS#11, gpg-agent and ssh-agent key backends | preview |
 | `RecursiveAI.OneCrypto.AdES` | CAdES, XAdES, XML-DSig, ASiC and ETSI validation | planned |
-| `RecursiveAI.OneCrypto.Files` | age, minisign, signify, SSHSIG, Sigstore bundle verification | planned |
+| `RecursiveAI.OneCrypto.Files` | age, minisign, signify, SSHSIG, Sigstore bundle verification | 1.0 |
 | `RecursiveAI.OneCrypto.Pdf` | PAdES B-B to B-LTA signing, augmentation and verification on OnePDF, with OneCrypto keys, CMS, time-stamps and path validation | preview |
-| `RecursiveAI.OneCrypto.AzureKeyVault`, `.AwsKms`, `.GoogleKms` | cloud key backends | planned, a later minor |
+| `RecursiveAI.OneCrypto.AzureKeyVault` | Azure Key Vault key backend | 1.0 |
+| `RecursiveAI.OneCrypto.AwsKms`, `.GoogleKms` | cloud key backends | planned, a later minor |
 | `onecrypto` (dotnet tool, package `RecursiveAI.OneCrypto.Cli`) | `sop` and `sopv` (the Stateless OpenPGP CLI), inspection and convenience verbs | preview |
 
 ## Install the tool

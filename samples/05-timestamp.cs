@@ -42,9 +42,9 @@ TimestampResult stamp = await Tsa.StampAsync(data, authority, [root], fetcher);
 TimeStampReport check = Tsa.Verify(stamp.Token, data, [root]);
 
 Console.WriteLine($"outcome: {stamp.Outcome}; token {stamp.Token.Length} bytes");
-Console.WriteLine($"valid: {check.IsValid}; the authority says it was {check.GenTime:u}");
-Console.WriteLine($"changed data verifies: {Tsa.Verify(stamp.Token, [.. data, (byte)'!'], [root]).IsValid}");
-return stamp.IsGranted && check.IsValid ? 0 : 1;
+Console.WriteLine($"outcome: {check.Outcome} (revocation of the authority's certificate is not checked offline); the authority says it was {check.GenTime:u}");
+Console.WriteLine($"changed data verifies: {Tsa.Verify(stamp.Token, [.. data, (byte)'!'], [root]).Outcome == VerificationOutcome.Valid}");
+return stamp.IsGranted && check.Outcome is VerificationOutcome.Valid or VerificationOutcome.RevocationUnknown ? 0 : 1;
 
 sealed class LocalTsa(TimeStampAuthority authority) : ITransport
 {

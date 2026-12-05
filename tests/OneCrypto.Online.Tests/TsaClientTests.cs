@@ -1,3 +1,4 @@
+using RecursiveAI.OneCrypto;
 using System.Security.Cryptography;
 using RecursiveAI.OneCrypto.Online;
 using RecursiveAI.OneCrypto.Tsp;
@@ -176,7 +177,7 @@ public class TsaClientTests
         byte[] reply = await function(request, CancellationToken.None);
 
         TimeStampReport report = TimeStampVerifier.Verify(request, reply, Verifying().Verify);
-        Assert.True(report.IsValid, string.Join("; ", report.Checks.Select(static c => c.Rule + ": " + c.Reason)));
+        Assert.True(report.Outcome is VerificationOutcome.Valid or VerificationOutcome.RevocationUnknown, string.Join("; ", report.Checks.Select(static c => c.Rule + ": " + c.Reason)));
         Assert.Contains(net.Requests.Single().Headers, h => h.Key == "X-Api-Key");
 
         // A client made without an authority says what to do; a dead network is a transport error, not an empty answer.

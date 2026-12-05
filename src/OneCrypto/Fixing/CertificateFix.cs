@@ -63,6 +63,19 @@ public static class CertificateFix
         ArgumentNullException.ThrowIfNull(old);
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(options);
+        try
+        {
+            return ReissueCore(old, target, options);
+        }
+        catch (X509ParseException e)
+        {
+            // The old certificate is received data: an extension that cannot be read is a refusal with a reason, not a crash.
+            throw new FixException(FixFailure.UnsupportedInput, "The certificate has an extension that cannot be read, so it is not reissued: " + e.Message);
+        }
+    }
+
+    private static FixResult ReissueCore(Certificate old, FixTarget target, ReissueOptions options)
+    {
         CryptoPolicy policy = options.Policy ?? CryptoPolicy.Standard;
         if (target.Kind == FixTargetKind.Same)
         {

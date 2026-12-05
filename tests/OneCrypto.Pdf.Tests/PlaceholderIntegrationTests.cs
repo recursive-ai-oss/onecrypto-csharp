@@ -37,7 +37,7 @@ public class PlaceholderIntegrationTests
 
         byte[] signed = SignAgain(enc.ToArray(), Kit.Signer(KeyKind.P256), Basic(), "open sesame");
         PadesReport report = Report(signed, "open sesame");
-        Assert.True(report.AllValid, Why(report));
+        Assert.True(report.AllSound(), Why(report));
     }
 
     [Fact]
@@ -48,7 +48,7 @@ public class PlaceholderIntegrationTests
         pdf = SignAgain(pdf, Kit.Signer(KeyKind.Ed25519), Basic());
         PadesReport report = Report(pdf);
         Assert.Equal(3, report.Signatures.Count);
-        Assert.True(report.AllValid, Why(report));
+        Assert.True(report.AllSound(), Why(report));
     }
 
     [Fact]
@@ -57,7 +57,7 @@ public class PlaceholderIntegrationTests
         byte[] pdf = SignAgain(PadesKit.Pdf(), Kit.Signer(KeyKind.P256), Basic(new PdfSigningOptions { Certify = PdfCertificationLevel.FormFilling }));
         pdf = SignAgain(pdf, Kit.Signer(KeyKind.Rsa2048), Basic());
         PadesReport report = Report(pdf);
-        Assert.True(report.AllValid, Why(report));
+        Assert.True(report.AllSound(), Why(report));
     }
 
     [Fact]

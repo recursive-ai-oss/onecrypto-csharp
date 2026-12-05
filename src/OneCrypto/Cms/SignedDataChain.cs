@@ -77,13 +77,13 @@ public sealed partial class SignedData
     {
         const string clause = "RFC 5280 §6";
         report = PathValidator.Validate(cert, chainOptions);
-        switch (report.Verdict)
+        switch (report.Outcome)
         {
-            case ValidationVerdict.Valid:
-                return report.RevocationSummary is RevocationStatus.Unknown
-                    ? new CmsCheck("chain", CmsCheckStatus.Warning, "The certificate chains to a trust anchor, but no revocation data settled whether it is revoked.", clause)
-                    : new CmsCheck("chain", CmsCheckStatus.Passed, string.Empty, clause);
-            case ValidationVerdict.Indeterminate:
+            case VerificationOutcome.Valid:
+                return new CmsCheck("chain", CmsCheckStatus.Passed, string.Empty, clause);
+            case VerificationOutcome.RevocationUnknown:
+                return new CmsCheck("chain", CmsCheckStatus.RevocationUnknown, "The certificate chains to a trust anchor, but no revocation data settled whether it is revoked.", clause);
+            case VerificationOutcome.Indeterminate:
                 return new CmsCheck("chain", CmsCheckStatus.Unsupported, "The path could not be decided: " + (report.DecidingRule?.Reason ?? "unknown"), clause);
             default:
                 return new CmsCheck("chain", CmsCheckStatus.Failed, "The certificate does not validate: " + (report.DecidingRule?.Reason ?? "no path to a trust anchor"), clause);

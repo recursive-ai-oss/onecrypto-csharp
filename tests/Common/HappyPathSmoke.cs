@@ -18,6 +18,9 @@ namespace OneCrypto.Smoke;
 /// </summary>
 internal static class HappyPathSmoke
 {
+    // No revocation data is supplied here, so the best outcome of a good signature is RevocationUnknown.
+    private static bool Sound(VerificationOutcome o) => o is VerificationOutcome.Valid or VerificationOutcome.RevocationUnknown;
+
     public static async Task<bool> Run()
     {
         byte[] data = "happy path\n"u8.ToArray();
@@ -37,14 +40,14 @@ internal static class HappyPathSmoke
             }
 
             byte[] detached = Cms.SignDetached(data, signer, policy, time);
-            if (!Cms.VerifyDetached(detached, data, [ca.Certificate], policy: policy, time: time).IsValid
-                || Cms.VerifyDetached(detached, "other"u8, [ca.Certificate], policy: policy, time: time).IsValid)
+            if (!Sound(Cms.VerifyDetached(detached, data, [ca.Certificate], policy: policy, time: time).Outcome)
+                || Sound(Cms.VerifyDetached(detached, "other"u8, [ca.Certificate], policy: policy, time: time).Outcome))
             {
                 return false;
             }
 
             byte[] attached = Cms.Sign(data, signer, policy, time);
-            if (!Cms.Verify(attached, [ca.Certificate], policy: policy, time: time).IsValid)
+            if (!Sound(Cms.Verify(attached, [ca.Certificate], policy: policy, time: time).Outcome))
             {
                 return false;
             }
@@ -86,7 +89,7 @@ internal static class HappyPathSmoke
         }, new CounterTimeStampSerialSource(1));
         var fetcher = new Fetcher(new LocalAuthority(authority), new FetchOptions { Cache = null });
         TimestampResult stamp = await Tsa.StampAsync(data, new Uri("https://tsa.example.test/"), [root.Certificate], fetcher, classical, time);
-        if (!stamp.IsGranted || !Tsa.Verify(stamp.Token, data, [root.Certificate], classical).IsValid || Tsa.Verify(stamp.Token, "other"u8, [root.Certificate], classical).IsValid)
+        if (!stamp.IsGranted || !Sound(Tsa.Verify(stamp.Token, data, [root.Certificate], classical).Outcome) || Sound(Tsa.Verify(stamp.Token, "other"u8, [root.Certificate], classical).Outcome))
         {
             return false;
         }
@@ -105,7 +108,7 @@ internal static class HappyPathSmoke
         }
 
         using PdfDocument signed = PdfDocument.Open(output.ToArray());
-        if (!signed.Validate([root.Certificate], classical, new Clock(now.AddMinutes(2))).AllValid)
+        if (signed.Validate([root.Certificate], classical, new Clock(now.AddMinutes(2))).Outcome is not (VerificationOutcome.Valid or VerificationOutcome.RevocationUnknown))
         {
             return false;
         }

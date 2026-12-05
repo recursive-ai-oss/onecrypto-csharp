@@ -280,7 +280,7 @@ public class TwoPhaseSigningTests
     {
         using var rootKey = new TestKey(KeyKind.EcP256);
         using var leafKey = new TestKey(KeyKind.EcP256);
-        Certificate root = Pki.Root(rootKey);
+        Certificate root = global::OneCrypto.Tests.X509.Pki.Root(rootKey);
         var options = new CertificateOptions { Subject = DistinguishedName.FromString("CN=leaf.test"), PublicKey = leafKey.Signer.PublicKey, NotBefore = Now, NotAfter = Now.AddYears(1) };
         PreparedSignature s = CertificateBuilder.Prepare(options, root, SignatureSpec.Ecdsa(HashAlgorithmName.SHA256), CryptoPolicy.Standard, Now);
         Certificate leaf = CertificateBuilder.Complete(s, s.SignWith(rootKey.Signer.Key!));

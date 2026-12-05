@@ -76,8 +76,14 @@ public sealed class PadesTimestamp
     /// <summary>True when every rule passed and the authority chains to a trust anchor the caller gave. Only such a time proves anything.</summary>
     public bool IsTrusted { get; }
 
-    /// <summary>True when the token's own rules hold (imprint, signature, authority certificate); trust is <see cref="IsTrusted"/>.</summary>
-    public bool IsValid => Report is not null && Report.IsValid;
+    /// <summary>
+    /// True when the token's own rules hold (imprint, signature, authority certificate); trust is <see cref="IsTrusted"/>. It stays true when the authority's
+    /// revocation status is unknown, because the token still proves its time; <see cref="Outcome"/> reports that case.
+    /// </summary>
+    public bool IsValid => Report is not null && Report.Outcome is VerificationOutcome.Valid or VerificationOutcome.RevocationUnknown;
+
+    /// <summary>The overall answer for the token: <see cref="VerificationOutcome.RevocationUnknown"/> when the authority chains to an anchor but no data settled its revocation.</summary>
+    public VerificationOutcome Outcome => Report is null ? VerificationOutcome.Invalid : VerificationOutcomes.Worst(Report.Outcome, VerificationOutcomes.FromChecks(Checks));
 }
 
 /// <summary>The bridge's findings on one signature or document time-stamp, beside OnePDF's own verdict.</summary>
@@ -104,7 +110,7 @@ public sealed class PadesSignatureReport
         ProofOfExistence = proofOfExistence;
         ValidationTime = validationTime;
         Level = level;
-        IsValid = isValid;
+        _isSound = isValid;
     }
 
     /// <summary>OnePDF's verification of the same signature, untouched: byte range, digest, signature, chain, modification analysis, certification level.</summary>
@@ -146,11 +152,33 @@ public sealed class PadesSignatureReport
     /// <summary>The highest PAdES baseline level the signature reaches (EN 319 142-1 §6), or <see cref="PadesLevel.None"/>.</summary>
     public PadesLevel Level { get; }
 
+    private readonly bool _isSound;
+
     /// <summary>
-    /// True when OnePDF's verdict is valid <em>and</em> every rule the bridge evaluated passed or only warned. The bridge adds rules to
-    /// OnePDF's; it never turns one of OnePDF's failures into a pass.
+    /// True when OnePDF's verdict is valid, every rule the bridge evaluated passed or only warned, <em>and</em> revocation is settled: <see cref="Outcome"/> is
+    /// <see cref="VerificationOutcome.Valid"/>. The bridge adds rules to OnePDF's; it never turns one of OnePDF's failures into a pass. A signature whose chain
+    /// or time-stamp authority has no revocation data is not valid here; it is <see cref="VerificationOutcome.RevocationUnknown"/>, with <see cref="Level"/> intact.
     /// </summary>
-    public bool IsValid { get; }
+    public bool IsValid => Outcome == VerificationOutcome.Valid;
+
+    /// <summary>
+    /// The overall answer: <see cref="VerificationOutcome.Invalid"/> or <see cref="VerificationOutcome.Indeterminate"/> when OnePDF or a rule refuses the signature,
+    /// <see cref="VerificationOutcome.RevocationUnknown"/> when everything holds but the chain or a time-stamp authority has no settled revocation status,
+    /// else <see cref="VerificationOutcome.Valid"/>. The per-rule <see cref="Checks"/> keep every detail.
+    /// </summary>
+    public VerificationOutcome Outcome
+    {
+        get
+        {
+            VerificationOutcome o = VerificationOutcomes.FromChecks(Checks);
+            foreach (PadesTimestamp t in Timestamps)
+            {
+                o = VerificationOutcomes.Worst(o, VerificationOutcomes.FromChecks(t.Checks));
+            }
+
+            return _isSound ? o : VerificationOutcomes.Worst(o, VerificationOutcome.Invalid);
+        }
+    }
 
     /// <summary>The check for <paramref name="rule"/>, if the bridge evaluated it.</summary>
     /// <param name="rule">A rule name such as <c>cms-signature</c> or <c>chain</c>.</param>
@@ -183,8 +211,11 @@ public sealed class PadesReport
     /// <summary>True when the file has at least one signature or time-stamp.</summary>
     public bool HasSignatures => Signatures.Count > 0;
 
-    /// <summary>True when there is at least one and every one is valid.</summary>
+    /// <summary>True when there is at least one and every one is valid (<see cref="VerificationOutcome.Valid"/>, revocation settled).</summary>
     public bool AllValid => Signatures.Count > 0 && Signatures.All(static s => s.IsValid);
+
+    /// <summary>The worst <see cref="PadesSignatureReport.Outcome"/> over the signatures; <see cref="VerificationOutcome.Invalid"/> when there are none.</summary>
+    public VerificationOutcome Outcome => Signatures.Count == 0 ? VerificationOutcome.Invalid : Signatures.Select(static s => s.Outcome).Aggregate(VerificationOutcomes.Worst);
 
     /// <summary>A one-line summary.</summary>
     public string Summary

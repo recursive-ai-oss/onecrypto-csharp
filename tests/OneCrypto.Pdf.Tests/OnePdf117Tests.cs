@@ -81,7 +81,7 @@ public class OnePdf117Tests
     {
         byte[] second = SignOver(Certified(level), Basic());
         PadesReport report = PadesRoundTripTests.Verify(second, Kit.Verify(Kit.Now.AddHours(1)));
-        Assert.True(report.AllValid, report.Summary);
+        Assert.True(report.AllSound(), report.Summary);
     }
 
     [Fact]
@@ -101,7 +101,7 @@ public class OnePdf117Tests
 
         PadesReport report = PadesRoundTripTests.Verify(stamped, Kit.Verify(at.AddHours(1)));
         Assert.Equal(2, report.Signatures.Count);
-        Assert.True(report.AllValid, report.Summary);
+        Assert.True(report.AllSound(), report.Summary);
         Assert.Equal(PadesLevel.LongTermArchive, report.Signatures.First(static s => s.Kind == PadesSignatureKind.Signature).Level);
     }
 
@@ -111,11 +111,11 @@ public class OnePdf117Tests
         byte[] signed = PadesRoundTripTests.Sign(Kit.Signer(KeyKind.P256), Basic());
         using var doc = PdfDocument.Open(signed, new PdfOpenOptions { AllowEditing = true });
         PadesReport before = doc.VerifyPades(Kit.Verify(Kit.Now.AddHours(1)));
-        Assert.True(before.AllValid, before.Summary);
+        Assert.True(before.AllSound(), before.Summary);
 
         doc.SetInfo("Title", "changed in memory");
         PadesReport after = doc.VerifyPades(Kit.Verify(Kit.Now.AddHours(1)));
-        Assert.True(after.AllValid, after.Summary);
+        Assert.True(after.AllSound(), after.Summary);
     }
 
     [Fact]
@@ -124,7 +124,7 @@ public class OnePdf117Tests
         byte[] signed = PadesRoundTripTests.Sign(Kit.Signer(KeyKind.P256), Basic());
         using var doc = PdfDocument.Open(signed);
         PadesReport report = await doc.VerifyPadesAsync(Kit.Verify(Kit.Now.AddHours(1)));
-        Assert.True(report.AllValid, report.Summary);
+        Assert.True(report.AllSound(), report.Summary);
     }
 
     [Fact]
@@ -135,7 +135,7 @@ public class OnePdf117Tests
         {
             File.WriteAllBytes(path, PadesRoundTripTests.Sign(Kit.Signer(KeyKind.P256), Basic()));
             using PdfDocument doc = PdfDocument.Open(path);
-            Assert.True(doc.VerifyPades(Kit.Verify(Kit.Now.AddHours(1))).AllValid);
+            Assert.True(doc.VerifyPades(Kit.Verify(Kit.Now.AddHours(1))).AllSound());
 
             File.AppendAllText(path, "\n% appended after the document was opened\n");
             PadesException e = Assert.Throws<PadesException>(() => doc.VerifyPades(Kit.Verify(Kit.Now.AddHours(1))));
@@ -162,7 +162,7 @@ public class OnePdf117Tests
 
         PadesReport report = PadesRoundTripTests.Verify(pdf, Kit.Verify(Kit.Now.AddHours(1)));
         Assert.Equal(3, report.Signatures.Count);
-        Assert.True(report.AllValid, report.Summary);
+        Assert.True(report.AllSound(), report.Summary);
 
         using PdfDocument doc = PdfDocument.Open(pdf);
         Assert.True(doc.VerifySignatures(new PdfSignatureVerifyOptions

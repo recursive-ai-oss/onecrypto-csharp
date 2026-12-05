@@ -38,11 +38,12 @@ SignedDataReport report = Cms.VerifyDetached(signature, data, [trusted], policy:
 File.WriteAllBytes(filePath + ".p7s", signature);
 SignedData parsed = SignedData.Parse(signature);
 Console.WriteLine($"signature algorithm: {parsed.Signers[0].SignatureAlgorithm.Oid}");
-Console.WriteLine($"valid: {report.IsValid}");
+// Offline nothing says whether the signer's certificate was revoked, so a good signature from a trusted CA reports RevocationUnknown, never Valid.
+Console.WriteLine($"outcome: {report.Outcome}");
 foreach (CmsCheck c in report.Signers[0].Checks.Where(c => c.Status != CmsCheckStatus.Passed))
 {
     Console.WriteLine($"  {c.Status}: {c.Rule}: {c.Reason}");
 }
 
 Directory.Delete(folder, true);
-return report.IsValid ? 0 : 1;
+return report.Outcome is VerificationOutcome.Valid or VerificationOutcome.RevocationUnknown ? 0 : 1;
