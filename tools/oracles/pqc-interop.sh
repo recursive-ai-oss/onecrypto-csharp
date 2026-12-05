@@ -58,7 +58,7 @@ if [ -n "${RNP_DIR:-}" ]; then
 fi
 if [ -n "${SQ:-}" ]; then
   echo "## $($SQ version | head -1)"
-  for p in pqc pqc-slh-128f v4 v6; do
+  for p in pqc pqc-high pqc-slh-128f v4 v6; do
     h=$W/sq-$p; rm -rf $h; mkdir -p $h
     $SQ --home $h cert import $p.pub > e.txt 2>&1; printf 'sq import cert %-15s rc=%s %s\n' $p $? "$(grep -v 'Keyring directory' e.txt | tr '\n' ' ' | head -c 110)"
     $SQ --home $h key import $p.sec > e.txt 2>&1; printf 'sq import secret %-12s rc=%s %s\n' $p $? "$(grep -v 'Keyring directory' e.txt | tr '\n' ' ' | head -c 110)"
