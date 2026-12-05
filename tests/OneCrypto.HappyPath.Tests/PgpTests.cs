@@ -45,6 +45,18 @@ public class PgpTests
     }
 
     [Fact]
+    public void StrictPolicyStillWritesAndReadsAuthenticatedMessages()
+    {
+        // Regression: the unauthenticated-content check used to be asked of SEIPD v2 / OCB containers too, so Strict refused every modern message.
+        var time = new FixedTime(DateTimeOffset.UtcNow);
+        PgpCertificate alice = Pgp.GenerateKey("Alice <alice@example.org>", time: time);
+        byte[] message = Pgp.Encrypt(Data, alice, policy: CryptoPolicy.Strict, time: time);
+        Assert.Equal(Data, Pgp.Decrypt(message, alice, policy: CryptoPolicy.Strict, time: time).Content);
+        byte[] byPassword = Pgp.EncryptWithPassword(Data, "correct horse", policy: CryptoPolicy.Strict, time: time);
+        Assert.Equal(Data, Pgp.DecryptWithPassword(byPassword, "correct horse", policy: CryptoPolicy.Strict, time: time).Content);
+    }
+
+    [Fact]
     public void PasswordEncryptionRoundTrips()
     {
         var time = new FixedTime(DateTimeOffset.UtcNow);

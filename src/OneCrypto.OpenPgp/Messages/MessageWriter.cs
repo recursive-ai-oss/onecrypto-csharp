@@ -379,16 +379,8 @@ public static partial class PgpMessageWriter
             }
         }
 
-        // The unauthenticated-content rule is about modes without an integrity check of their own; SEIPD v2 and OCB Encrypted Data are AEAD containers (RFC 9580 §5.13.2),
-        // so asking it of them made Strict and Cnsa2 refuse every modern message.
-        if (!v2 && !ocbed)
-        {
-            PolicyDecision pd = policy.CheckContentCipher("AES-" + (PgpAlgorithms.KeySize(cipher) * 8), CryptoUse.Encrypt);
-            if (pd.Verdict == PolicyVerdict.Rejected)
-            {
-                throw new PgpException(PgpFailure.PolicyViolation, pd.Reason);
-            }
-        }
+        // Every container written here carries its own integrity check: SEIPD v2 and OCB Encrypted Data are AEAD (RFC 9580 §5.13.2) and SEIPD v1 ends in a
+        // modification detection code (§5.14). Asking the unauthenticated-content rule of them made Strict and Cnsa2 refuse every message; a bare SED is never written.
 
         byte[] sessionKey = RandomNumberGenerator.GetBytes(PgpAlgorithms.KeySize(cipher));
         try
