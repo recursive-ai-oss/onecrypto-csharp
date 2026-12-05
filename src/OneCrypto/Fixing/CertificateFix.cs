@@ -20,6 +20,9 @@ public sealed class ReissueOptions
     /// <summary>The policy that judges the new key and, for self-signed output, the signature; null is <see cref="CryptoPolicy.Standard"/>.</summary>
     public CryptoPolicy? Policy { get; init; }
 
+    /// <summary>Make a self-signed certificate even when the old one was issued by another CA (a new signer for a signed artefact, which no CA has vouched for).</summary>
+    public bool SelfSigned { get; init; }
+
     /// <summary>A key the caller already generated for the new certificate; null generates one for the target.</summary>
     public FixKey? Key { get; init; }
 }
@@ -123,7 +126,7 @@ public static class CertificateFix
                 return result;
             }
 
-            if (old.IsSelfIssued)
+            if (old.IsSelfIssued || options.SelfSigned)
             {
                 if (!target.IsSignature)
                 {

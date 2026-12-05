@@ -114,7 +114,7 @@ public sealed class FixSignerIdentity : IDisposable
         {
             using FixInputs.AuthorityScope? scope = FixInputs.LoadAuthority(request);
             CertificateAuthority? ca = scope?.Authority;
-            FixResult issued = CertificateFix.Reissue(prior, target, new ReissueOptions { Authority = ca, Now = request.Now, Policy = request.Policy, Key = generated });
+            FixResult issued = CertificateFix.Reissue(prior, target, new ReissueOptions { Authority = ca, Now = request.Now, Policy = request.Policy, Key = generated, SelfSigned = true });
             Certificate cert = Certificate.FromPem(Encoding.ASCII.GetString(issued.Files["certificate"]));
             notes.AddFile("signer-private-key", issued.Files["private-key"], $"The new {target.Name} signing key.");
             notes.AddFile("signer-certificate", issued.Files["certificate"], ca is null
