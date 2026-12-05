@@ -15,7 +15,7 @@ namespace RecursiveAI.OneCrypto.Pkcs;
 /// RSAPrivateKey, an ECPrivateKey, a CurvePrivateKey, an ML-DSA or ML-KEM private key). The <c>To…</c> methods hand the key to the
 /// platform or to this library's own key types.
 /// </remarks>
-public sealed class PrivateKeyInfo : IDisposable
+public sealed partial class PrivateKeyInfo : IDisposable
 {
     private readonly PinnedSecret _encoded;
     private readonly int _keyOffset;
@@ -384,22 +384,22 @@ public sealed class PrivateKeyInfo : IDisposable
         }
     }
 
-    /// <summary>The key as an <see cref="MLDsa"/> object, from the seed, expanded or both-form of RFC 9881 §6 as the platform allows. Preview: the platform marks its PKCS#8 support for ML-DSA experimental.</summary>
+    /// <summary>The key as the platform's <see cref="MLDsa"/> object, from the seed, expanded or both-form of RFC 9881 §6 as the platform allows.</summary>
     /// <exception cref="AlgorithmNotSupportedException">The platform has no ML-DSA.</exception>
     public MLDsa ToMLDsa()
     {
         Require(KeyAlgorithm.MlDsa);
         Platform.RequireMlDsa();
-        return PqKeys.ImportMLDsa(Encoded);
+        return PlatformPostQuantum.ImportMLDsa(Encoded);
     }
 
-    /// <summary>The key as an <see cref="MLKem"/> object. Preview: the platform marks its PKCS#8 support for ML-KEM experimental.</summary>
+    /// <summary>The key as the platform's <see cref="MLKem"/> object, for FIPS mode and for handing to the platform. <see cref="ToMlKemDecapsulationKey"/> is the default route.</summary>
     /// <exception cref="AlgorithmNotSupportedException">The platform has no ML-KEM.</exception>
     public MLKem ToMLKem()
     {
         Require(KeyAlgorithm.MlKem);
         Platform.RequireMlKem();
-        return PqKeys.ImportMLKem(Encoded);
+        return PlatformPostQuantum.ImportMLKem(Encoded);
     }
 
     /// <summary>The key as this library's Ed25519 private key (RFC 8410 §7: the seed).</summary>
@@ -507,15 +507,33 @@ public sealed class PrivateKeyInfo : IDisposable
                 }
 
             case KeyAlgorithm.MlDsa:
-                using (MLDsa k = ToMLDsa())
+                using (MlDsaPrivateKey k = ToMlDsaPrivateKey())
                 {
-                    return PublicKeyInfo.Parse(PqKeys.SpkiOf(k));
+                    return Spki(k.PublicKey.ToArray());
                 }
 
             case KeyAlgorithm.MlKem:
-                using (MLKem k = ToMLKem())
+                using (MlKemDecapsulationKey k = ToMlKemDecapsulationKey())
                 {
-                    return PublicKeyInfo.Parse(PqKeys.SpkiOf(k));
+                    return Spki(k.EncapsulationKey.ToArray());
+                }
+
+            case KeyAlgorithm.CompositeMlDsa:
+                using (CompositeMlDsaPrivateKey k = ToCompositeMlDsaPrivateKey())
+                {
+                    return Spki(k.PublicKey.ToArray());
+                }
+
+            case KeyAlgorithm.CompositeMlKem:
+                using (CompositeMlKemPrivateKey k = ToCompositeMlKemPrivateKey())
+                {
+                    return Spki(k.PublicKey.ToArray());
+                }
+
+            case KeyAlgorithm.SlhDsa:
+                using (SlhDsaPrivateKey k = ToSlhDsaPrivateKey())
+                {
+                    return Spki(k.PublicKey.ToArray());
                 }
 
             default:
@@ -547,14 +565,14 @@ public sealed class PrivateKeyInfo : IDisposable
     public static PrivateKeyInfo FromMLDsa(MLDsa key)
     {
         ArgumentNullException.ThrowIfNull(key);
-        return FromExported(PqKeys.Pkcs8Of(key));
+        return FromExported(PlatformPostQuantum.Pkcs8Of(key));
     }
 
     /// <summary>Exports an ML-KEM key as PKCS#8.</summary>
     public static PrivateKeyInfo FromMLKem(MLKem key)
     {
         ArgumentNullException.ThrowIfNull(key);
-        return FromExported(PqKeys.Pkcs8Of(key));
+        return FromExported(PlatformPostQuantum.Pkcs8Of(key));
     }
 
     private static PrivateKeyInfo FromExported(byte[] exported)

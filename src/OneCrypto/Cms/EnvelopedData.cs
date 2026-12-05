@@ -138,8 +138,9 @@ internal static class RecipientOpener
                         break;
                 }
             }
-            catch (Exception e) when (e is CryptographicException or ArgumentException or Asn1ParseException or X509ParseException or NotSupportedException or CmsParseException)
+            catch (Exception e) when (e is CryptographicException or ArgumentException or Asn1ParseException or X509ParseException or CmsParseException or (NotSupportedException and not AlgorithmNotSupportedException))
             {
+                // A platform that lacks a primitive says so by type: that does not depend on the message, so it is no oracle, and "could not be decrypted" would hide it.
                 found = null;
             }
 

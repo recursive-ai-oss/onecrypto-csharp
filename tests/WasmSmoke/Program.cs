@@ -178,6 +178,12 @@ if (!OneCrypto.Smoke.MlKemSmoke.Run())
     return 1;
 }
 
+if (!OneCrypto.Smoke.PostQuantumSmoke.Run())
+{
+    Console.Error.WriteLine("post-quantum certificates or CMS gave a wrong result");
+    return 1;
+}
+
 if (!OneCrypto.Smoke.OpenPgpSmoke.RunPostQuantum(encrypt: false))
 {
     Console.Error.WriteLine("the post-quantum OpenPGP round trips failed in the browser runtime");

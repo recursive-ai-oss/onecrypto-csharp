@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using RecursiveAI.OneCrypto.Asn1;
 using RecursiveAI.OneCrypto.Internal;
 using RecursiveAI.OneCrypto.Keys;
+using RecursiveAI.OneCrypto.Policy;
 using RecursiveAI.OneCrypto.Primitives;
 using RecursiveAI.OneCrypto.Wire.Cms;
 using RecursiveAI.OneCrypto.X509;
@@ -82,6 +83,12 @@ public abstract class CmsDecryptionKey : IDisposable
 
     /// <summary>An ML-KEM private key; the key stays owned by the caller.</summary>
     public static CmsDecryptionKey FromMLKem(MLKem key, Certificate? certificate = null) => new KeyAdapter(PrivateKey.FromMLKem(key), certificate, true);
+
+    /// <summary>An ML-KEM decapsulation key of this library; the key stays owned by the caller.</summary>
+    public static CmsDecryptionKey FromMlKemDecapsulationKey(MlKemDecapsulationKey key, Certificate? certificate = null) => new KeyAdapter(PrivateKey.FromMlKemDecapsulationKey(key), certificate, true);
+
+    /// <summary>A composite ML-KEM private key (ML-KEM with X25519, X448 or ECDH); the key stays owned by the caller.</summary>
+    public static CmsDecryptionKey FromCompositeMlKem(CompositeMlKemPrivateKey key, Certificate? certificate = null) => new KeyAdapter(PrivateKey.FromCompositeMlKem(key), certificate, true);
 
     /// <summary>A symmetric key-encryption key and the identifier senders name it by.</summary>
     public static CmsDecryptionKey FromKeyEncryptionKey(ReadOnlySpan<byte> kek, ReadOnlySpan<byte> keyIdentifier) => new KekKey(kek, keyIdentifier);
@@ -189,7 +196,7 @@ public abstract class CmsDecryptionKey : IDisposable
 
         public override byte[]? Decapsulate(AlgorithmIdentifier kem, ReadOnlySpan<byte> ciphertext)
         {
-            if (_key is not IDecryptionKey dk || _key.PublicKey.KeyAlgorithm != KeyAlgorithm.MlKem || kem.Oid != _key.PublicKey.Algorithm.Oid)
+            if (_key is not IDecryptionKey dk || _key.PublicKey.KeyAlgorithm is not (KeyAlgorithm.MlKem or KeyAlgorithm.CompositeMlKem) || kem.Oid != _key.PublicKey.Algorithm.Oid)
             {
                 return null;
             }
@@ -402,6 +409,14 @@ public abstract class CmsRecipient
     {
         ArgumentNullException.ThrowIfNull(certificate);
         return new KemRecipient(certificate, identifier);
+    }
+
+    /// <summary>As <see cref="Kem(Certificate, CmsIdentifierKind)"/>, with the policy deciding where ML-KEM runs: the platform in FIPS mode, the library's own code otherwise.</summary>
+    public static CmsRecipient Kem(Certificate certificate, CmsIdentifierKind identifier, CryptoPolicy policy)
+    {
+        ArgumentNullException.ThrowIfNull(certificate);
+        ArgumentNullException.ThrowIfNull(policy);
+        return new KemRecipient(certificate, identifier) { UsePlatform = policy.FipsMode };
     }
 
     private static byte[] Octets(byte[] v) => DerWriter.OctetString(v);
@@ -621,23 +636,44 @@ public abstract class CmsRecipient
             _kind = kind;
         }
 
+        internal bool UsePlatform { get; init; }
+
         internal override PublicKeyInfo? PublicKey => _cert.PublicKey;
 
         internal override int Version => 0;
 
         internal override byte[] Build(ReadOnlySpan<byte> cek)
         {
-            if (_cert.PublicKey.KeyAlgorithm != KeyAlgorithm.MlKem)
+            if (_cert.PublicKey.KeyAlgorithm is not (KeyAlgorithm.MlKem or KeyAlgorithm.CompositeMlKem))
             {
                 throw new ArgumentException("The certificate does not carry an ML-KEM key.");
             }
 
-            Platform.RequireMlKem();
+            byte[] ciphertext;
+            byte[] secret;
+            if (_cert.PublicKey.KeyAlgorithm == KeyAlgorithm.CompositeMlKem)
+            {
+                // draft-ietf-lamps-pq-composite-kem §3.2: the composite is a drop-in KEM whose shared secret is already 256 bits.
+                _ = CompositeMlKem.TryFromOid(_cert.PublicKey.Algorithm.Oid, out CompositeMlKemSet cset);
+                secret = CompositeMlKemPublicKey.FromBytes(cset, _cert.PublicKey.KeyBits.Span).Encapsulate(out ciphertext);
+            }
+            else if (UsePlatform)
+            {
+                PlatformPostQuantum.MlKemEncapsulate(_cert.PublicKey.Encoded.Span, out ciphertext, out secret);
+            }
+            else
+            {
+                PostQuantum.CountOwnCall();
+                MlKemSet set = _cert.PublicKey.Algorithm.Oid switch { KnownOids.MlKem512 => MlKemSet.MlKem512, KnownOids.MlKem768 => MlKemSet.MlKem768, _ => MlKemSet.MlKem1024 };
+                MlKemEncapsulationKey ek = MlKemEncapsulationKey.FromBytes(set, _cert.PublicKey.KeyBits.Span);
+                ciphertext = new byte[MlKemFips203.CiphertextSize(set)];
+                secret = new byte[MlKemFips203.SharedSecretSize];
+                if (!ek.TryEncapsulate(ciphertext, secret))
+                {
+                    throw new CryptographicException("ML-KEM encapsulation failed.");
+                }
+            }
 
-#pragma warning disable SYSLIB5006 // The platform ML-KEM key import is experimental; this is the only file that touches it, and results say preview.
-            using MLKem kem = MLKem.ImportSubjectPublicKeyInfo(_cert.PublicKey.Encoded.Span);
-#pragma warning restore SYSLIB5006
-            kem.Encapsulate(out byte[] ciphertext, out byte[] secret);
             AlgorithmIdentifier wrap = AlgorithmIdentifier.Create(CmsOids.Aes256Wrap);
             byte[] kek = CmsCiphers.KemKek(CmsOids.HkdfSha256, secret, wrap, 32, default);
             byte[] wrapped = CmsCiphers.AesWrap(kek, cek);

@@ -28,7 +28,7 @@ The streaming readers also keep the small elements around streamed content (reci
 
 ## SignedData
 
-Every signature kind the platform and our primitives have: RSA PKCS #1 v1.5, RSASSA-PSS (RFC 4056), ECDSA P-256/384/521, Ed25519 and Ed448 (RFC 8419, with SHA-512 and SHAKE256 as the digest), ML-DSA (RFC 9882) where the platform has it, SLH-DSA (RFC 9814) verification through the preview path of the X.509 models. Signers are written in the order given, so report index *i* is signer *i*.
+Every signature kind the platform and our primitives have: RSA PKCS #1 v1.5, RSASSA-PSS (RFC 4056), ECDSA P-256/384/521, Ed25519 and Ed448 (RFC 8419, with SHA-512 and SHAKE256 as the digest), ML-DSA (RFC 9882), SLH-DSA (RFC 9814), HSS/LMS (RFC 9708) and composite ML-DSA (draft-ietf-lamps-pq-composite-sigs-19; digest SHA-512), all on the library's own implementations on every platform. Signers are written in the order given, so report index *i* is signer *i*.
 
 Defaults of the builder: signed attributes on (content-type, message-digest, ESS signing-certificate-v2); signing time only when the spec gives one; the digest follows the signature algorithm; `rsaEncryption` is written as the signature algorithm for PKCS #1 v1.5.
 
@@ -78,7 +78,7 @@ Content encryption: AES-128/192/256-CBC (EnvelopedData, EncryptedData), AES-128/
 | KeyAgreeRecipientInfo | ephemeral-static ECDH P-256/384/521 with the X9.63 KDF, its hash following the curve (SHA-256, SHA-384, SHA-512; RFC 5753 §7.1.1), X25519 with HKDF-SHA-256 and X448 with HKDF-SHA-512 (RFC 8418), AES key wrap | the same plus SHA-1/224/384/512 KDFs; an `originatorKey` without curve parameters (as openssl writes) is taken to be on the recipient's curve |
 | KEKRecipientInfo | AES-KW (RFC 3394, our primitive) or AES-KWP (RFC 5649, the platform's) | both |
 | PasswordRecipientInfo | PBKDF2-HMAC-SHA-256 (default 600,000 iterations) and RFC 3211 wrapping with AES-CBC | HMAC-SHA-1/256/384/512 PRFs |
-| KEMRecipientInfo (RFC 9629) | ML-KEM with HKDF-SHA-256 and AES-256 key wrap (RFC 9936), preview, where the platform has ML-KEM | the same, with HKDF-SHA-256/384/512 |
+| KEMRecipientInfo (RFC 9629) | ML-KEM with HKDF-SHA-256 and AES-256 key wrap (RFC 9936) on the library's own ML-KEM on every platform, or composite ML-KEM (X25519 or X448 or ECDH with ML-KEM, draft-ietf-lamps-pq-composite-kem); the platform's ML-KEM only in FIPS mode (`CmsRecipient.Kem(certificate, identifier, policy)`) | the same, with HKDF-SHA-256/384/512 |
 | OtherRecipientInfo | preserved on read, not opened | |
 
 ### Failing closed

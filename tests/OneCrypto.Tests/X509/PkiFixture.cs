@@ -41,9 +41,9 @@ internal sealed class TestKey : IDisposable
                 Signer = X509Signer.FromECDsa(p384);
                 break;
             default:
-                var ml = MLDsa.GenerateKey(MLDsaAlgorithm.MLDsa65);
+                var ml = RecursiveAI.OneCrypto.Primitives.MlDsaPrivateKey.Generate(RecursiveAI.OneCrypto.Primitives.MlDsaParameterSet.MlDsa65);
                 _key = ml;
-                Signer = X509Signer.FromMLDsa(ml);
+                Signer = X509Signer.FromKey(RecursiveAI.OneCrypto.Keys.PrivateKey.FromMlDsaPrivateKey(ml));
                 break;
         }
     }
@@ -56,7 +56,7 @@ internal sealed class TestKey : IDisposable
     public X509Signer Signer { get; }
 
 
-    public static bool IsAvailable(KeyKind k) => k != KeyKind.MlDsa65 || MLDsa.IsSupported;
+    public static bool IsAvailable(KeyKind k) => true;
 
     public void Dispose() => _key.Dispose();
 }

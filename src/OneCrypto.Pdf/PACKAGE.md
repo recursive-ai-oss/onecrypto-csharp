@@ -2,7 +2,7 @@
 
 PAdES for PDF on OnePDF, from OneCrypto, the cryptography (not cryptocurrency) library for .NET. It is unaffiliated with other products named OneCrypto.
 
-- Sign PDFs at PAdES B-B, B-T, B-LT and B-LTA (ETSI EN 319 142-1) with RSA, ECDSA, Ed25519, Ed448 or ML-DSA (preview) keys, including keys held elsewhere, through OneCrypto's key interfaces and a two-step prepare/complete flow that can span processes.
+- Sign PDFs at PAdES B-B, B-T, B-LT and B-LTA (ETSI EN 319 142-1) with RSA, ECDSA, Ed25519, Ed448 or ML-DSA keys, including keys held elsewhere, through OneCrypto's key interfaces and a two-step prepare/complete flow that can span processes.
 - Add validation data (the document security store) and document time-stamps to signed files, and renew archive time-stamps.
 - Validate PDF signatures with the OneCrypto path validator, including validation at a past time through time-stamps, on top of OnePDF's own byte-range and modification checks.
 - Build a detached CMS signature from a precomputed digest with `SignedData.CreateDetachedFromDigest` (in the core package).

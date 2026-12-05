@@ -340,7 +340,7 @@ public sealed partial class SignedData
 
             string chosen = spec.DigestAlgorithm
                 ?? natural
-                ?? (alg.Oid == KnownOids.Ed448 ? CmsOids.Shake256 : alg.Oid is KnownOids.Ed25519 or KnownOids.MlDsa44 or KnownOids.MlDsa65 or KnownOids.MlDsa87 || AlgorithmNames.SlhDsaName(alg.Oid) is not null ? KnownOids.Sha512 : throw new ArgumentException($"No digest algorithm is known for {alg.Name}; set DigestAlgorithm.", nameof(spec)));
+                ?? (alg.Oid == KnownOids.Ed448 ? CmsOids.Shake256 : alg.Oid is KnownOids.Ed25519 or KnownOids.MlDsa44 or KnownOids.MlDsa65 or KnownOids.MlDsa87 || AlgorithmNames.SlhDsaName(alg.Oid) is not null || SignatureAlgorithms.IsComposite(alg.Oid) ? KnownOids.Sha512 : alg.Oid is KnownOids.HssLmsHashSig or KnownOids.XmssHashSig or KnownOids.XmssMtHashSig ? KnownOids.Sha256 : throw new ArgumentException($"No digest algorithm is known for {alg.Name}; set DigestAlgorithm.", nameof(spec)));
             if (natural is not null && natural != chosen)
             {
                 throw new ArgumentException($"{alg.Name} signs with {AlgorithmNames.Describe(natural)}; the digest algorithm {AlgorithmNames.Describe(chosen)} does not match.", nameof(spec));

@@ -221,7 +221,8 @@ public class PadesRoundTripTests
     [InlineData(KeyKind.MlDsa65)]
     public void KeysThatSignTheAttributesThemselvesRoundTripAtEveryLevel(KeyKind kind)
     {
-        if (kind == KeyKind.MlDsa65 && !MLDsa.IsSupported)
+        // OnePDF 1.17.1 checks the signature with the platform's ML-DSA, so this case needs a platform that has it; the library's own checks run everywhere.
+        if (kind == KeyKind.MlDsa65 && !System.Security.Cryptography.MLDsa.IsSupported)
         {
             return;
         }

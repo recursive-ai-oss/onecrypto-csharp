@@ -16,6 +16,21 @@ public class PostQuantumPolicyTests
     }
 
     [Fact]
+    public void NewKeysFollowThePresetsSuites()
+    {
+        using RecursiveAI.OneCrypto.Keys.ISigningKey std = CryptoPolicy.Standard.GenerateSigningKey();
+        Assert.Equal(KeyAlgorithm.CompositeMlDsa, std.PublicKey.KeyAlgorithm);
+        using RecursiveAI.OneCrypto.Keys.ISigningKey cnsa = CryptoPolicy.Cnsa2.GenerateSigningKey();
+        Assert.Equal(RecursiveAI.OneCrypto.KnownOids.MlDsa87, cnsa.PublicKey.Algorithm.Oid);
+        using RecursiveAI.OneCrypto.Keys.IDecryptionKey kem = CryptoPolicy.Standard.GenerateDecryptionKey();
+        Assert.Equal(KeyAlgorithm.CompositeMlKem, kem.PublicKey.KeyAlgorithm);
+        using RecursiveAI.OneCrypto.Keys.IDecryptionKey kem1024 = CryptoPolicy.Cnsa2.GenerateDecryptionKey();
+        Assert.Equal(RecursiveAI.OneCrypto.KnownOids.MlKem1024, kem1024.PublicKey.Algorithm.Oid);
+        using RecursiveAI.OneCrypto.Keys.ISigningKey classical = (CryptoPolicy.Standard with { NewSignatureSuite = PostQuantumSignatureSuite.Classical }).GenerateSigningKey();
+        Assert.Equal(KeyAlgorithm.EllipticCurve, classical.PublicKey.KeyAlgorithm);
+    }
+
+    [Fact]
     public void PresetsChooseHybridOrPostQuantumOnly()
     {
         Assert.Equal(PostQuantumSignatureSuite.CompositeMlDsa65Ed25519, CryptoPolicy.Standard.NewSignatureSuite);
@@ -31,17 +46,21 @@ public class PostQuantumPolicyTests
     [Theory]
     [InlineData(CryptoUse.Verify)]
     [InlineData(CryptoUse.Decrypt)]
-    public void ClassicalKeysAreFlaggedWhenReadUnderStandardAndCnsa2(CryptoUse use)
+    public void ClassicalKeysCarryAnAdvisoryUnderStandardAndAreFlaggedUnderCnsa2(CryptoUse use)
     {
-        foreach (CryptoPolicy p in new[] { CryptoPolicy.Standard, CryptoPolicy.Strict, CryptoPolicy.Cnsa2 })
+        foreach (CryptoPolicy p in new[] { CryptoPolicy.Standard, CryptoPolicy.Strict })
         {
             PolicyDecision d = p.CheckKey(Rsa(), use, Now);
-            Assert.Equal(PolicyVerdict.Flagged, d.Verdict);
-            Assert.Equal("key.quantum-vulnerable", d.Rule);
-            Assert.True(d.IsAllowed);
+            Assert.Equal(PolicyVerdict.Accepted, d.Verdict);
+            Assert.Contains("key.quantum-vulnerable", d.Advisory);
+            Assert.Single(new PolicyReport([d]).Advisories);
         }
 
-        Assert.Equal(PolicyVerdict.Accepted, CryptoPolicy.Permissive.CheckKey(Rsa(), use, Now).Verdict);
+        PolicyDecision c = CryptoPolicy.Cnsa2.CheckKey(Rsa(), use, Now);
+        Assert.Equal(PolicyVerdict.Flagged, c.Verdict);
+        Assert.Equal("key.quantum-vulnerable", c.Rule);
+        Assert.True(c.IsAllowed);
+        Assert.Equal(string.Empty, CryptoPolicy.Permissive.CheckKey(Rsa(), use, Now).Advisory);
     }
 
     [Fact]

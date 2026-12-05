@@ -32,8 +32,16 @@ public enum KeyAlgorithm
     SlhDsa,
     /// <summary>ML-KEM-512, -768 or -1024 (FIPS 203).</summary>
     MlKem,
-    /// <summary>A composite ML-DSA key (draft-ietf-lamps-pq-composite-sigs). Preview: recognised but not verified.</summary>
+    /// <summary>A composite ML-DSA key (draft-ietf-lamps-pq-composite-sigs). Recognised; signatures are not verified yet.</summary>
     CompositeMlDsa,
+    /// <summary>HSS/LMS hash-based signatures (RFC 8554, RFC 9708); stateful.</summary>
+    HssLms,
+    /// <summary>XMSS (RFC 8391, RFC 9802); stateful.</summary>
+    Xmss,
+    /// <summary>XMSS^MT (RFC 8391, RFC 9802); stateful.</summary>
+    XmssMt,
+    /// <summary>A composite ML-KEM key: ML-KEM with X25519, X448 or ECDH (draft-ietf-lamps-pq-composite-kem).</summary>
+    CompositeMlKem,
 }
 
 /// <summary>How a signature check ended.</summary>
@@ -159,8 +167,12 @@ public sealed class PublicKeyInfo : IEquatable<PublicKeyInfo>
         KnownOids.X448 => KeyAlgorithm.X448,
         KnownOids.MlDsa44 or KnownOids.MlDsa65 or KnownOids.MlDsa87 => KeyAlgorithm.MlDsa,
         KnownOids.MlKem512 or KnownOids.MlKem768 or KnownOids.MlKem1024 => KeyAlgorithm.MlKem,
+        KnownOids.HssLmsHashSig => KeyAlgorithm.HssLms,
+        KnownOids.XmssHashSig => KeyAlgorithm.Xmss,
+        KnownOids.XmssMtHashSig => KeyAlgorithm.XmssMt,
         _ when AlgorithmNames.SlhDsaName(oid) is not null => KeyAlgorithm.SlhDsa,
         _ when SignatureAlgorithms.IsComposite(oid) => KeyAlgorithm.CompositeMlDsa,
+        _ when Primitives.CompositeMlKem.TryFromOid(oid, out _) => KeyAlgorithm.CompositeMlKem,
         _ => KeyAlgorithm.Unknown,
     };
 
@@ -288,7 +300,8 @@ public sealed class PublicKeyInfo : IEquatable<PublicKeyInfo>
     public SignatureVerification VerifySignature(AlgorithmIdentifier signatureAlgorithm, ReadOnlySpan<byte> data, ReadOnlySpan<byte> signature, Policy.CryptoPolicy policy, DateTimeOffset at)
     {
         ArgumentNullException.ThrowIfNull(policy);
-        SignatureVerification v = VerifySignature(signatureAlgorithm, data, signature);
+        // FIPS mode sends the post-quantum signature checks to the platform (CryptoPolicy.FipsMode).
+        SignatureVerification v = SignatureAlgorithms.Verify(this, signatureAlgorithm, data, signature, policy.FipsMode);
         return WithPolicy(v, policy.CheckSignature(signatureAlgorithm, this, Policy.CryptoUse.Verify, at));
     }
 

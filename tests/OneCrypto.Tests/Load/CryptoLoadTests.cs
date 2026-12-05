@@ -102,7 +102,7 @@ public class CryptoLoadTests
             case Expect.Csr:
                 Assert.True(items.Count == 1 && items.CertificateRequests.Count == 1, why);
                 Assert.True(items.CertificateRequests[0].PublicKey.Encoded.Span.SequenceEqual(c.ExpectedSpki), why + " request key");
-                Assert.True(items.CertificateRequests[0].VerifySignature().IsValid || (c.Algorithm == KeyAlgorithm.MlDsa && !MLDsa.IsSupported), why + " request signature");
+                Assert.True(items.CertificateRequests[0].VerifySignature().IsValid, why + " request signature");
                 break;
             case Expect.Crl:
                 Assert.True(items.Count == 1 && items.Crls.Count == 1, why);

@@ -20,8 +20,11 @@ provider fact that decided it, such as the loaded OpenSSL version) and the reaso
   brainpoolP256r1, P384r1, P512r1 curves of RFC 5639; FIPS 186-5 section 6.4.2): public-key operations on public data only. The
   managed verifier is also used for RSA-PSS parameter sets the platform cannot express (a salt length other than the digest size,
   or a mask-function hash that differs from the message hash) and for PKCS#1 signatures over SHA-3 digests.
-- **No fallback ever** for signing, decryption, key agreement or key generation of RSA, ECDSA or ECDH, for AES, and for ML-KEM,
-  ML-DSA and SLH-DSA. These report `AlgorithmNotSupportedException` where the platform lacks them.
+- **No fallback ever** for signing, decryption, key agreement or key generation of RSA, ECDSA or ECDH, and for AES. These report
+  `AlgorithmNotSupportedException` where the platform lacks them.
+- **Post-quantum algorithms are the library's own on every platform.** The platform's ML-KEM, ML-DSA and SLH-DSA are used only in FIPS
+  mode and for keys the operating system, a TPM or an HSM holds; the "on the platform" rows say whether the platform has them, and where
+  it does not, those two routes raise `AlgorithmNotSupportedException`.
 
 The browser has hashes and HMAC only: parsing, inspecting and verifying work there through the fallbacks, and everything else
 reports `AlgorithmNotSupportedException`.
@@ -60,9 +63,10 @@ The `win-x64` section was generated on the `windows-latest` CI image (the build 
 | AES-CCM (CMS AuthEnvelopedData when asked for) | platform |  |
 | RSA sign, decrypt | platform | no fallback: private-key operations are never done in managed code |
 | ECDSA, ECDH sign and agree | platform | no fallback: private-key operations are never done in managed code |
-| ML-KEM | not supported | no fallback |
-| ML-DSA | not supported | no fallback |
-| SLH-DSA | not supported | no fallback; the platform's API is a preview |
+| ML-KEM, ML-DSA, SLH-DSA, LMS/HSS, XMSS/XMSS^MT | library | the library's own implementation, on every platform |
+| ML-KEM on the platform | not supported | FIPS mode and OS/HSM keys only |
+| ML-DSA on the platform | not supported | FIPS mode and OS/HSM keys only |
+| SLH-DSA on the platform | not supported | FIPS mode and OS/HSM keys only |
 <!-- end -->
 
 <!-- platform: linux-x64-openssl-3.5 -->
@@ -87,9 +91,10 @@ The `win-x64` section was generated on the `windows-latest` CI image (the build 
 | AES-CCM (CMS AuthEnvelopedData when asked for) | platform |  |
 | RSA sign, decrypt | platform | no fallback: private-key operations are never done in managed code |
 | ECDSA, ECDH sign and agree | platform | no fallback: private-key operations are never done in managed code |
-| ML-KEM | platform | no fallback |
-| ML-DSA | platform | no fallback |
-| SLH-DSA | platform | no fallback; the platform's API is a preview |
+| ML-KEM, ML-DSA, SLH-DSA, LMS/HSS, XMSS/XMSS^MT | library | the library's own implementation, on every platform |
+| ML-KEM on the platform | platform | FIPS mode and OS/HSM keys only |
+| ML-DSA on the platform | platform | FIPS mode and OS/HSM keys only |
+| SLH-DSA on the platform | platform | FIPS mode and OS/HSM keys only |
 <!-- end -->
 
 <!-- platform: win-x64 -->
@@ -114,9 +119,10 @@ The `win-x64` section was generated on the `windows-latest` CI image (the build 
 | AES-CCM (CMS AuthEnvelopedData when asked for) | platform |  |
 | RSA sign, decrypt | platform | no fallback: private-key operations are never done in managed code |
 | ECDSA, ECDH sign and agree | platform | no fallback: private-key operations are never done in managed code |
-| ML-KEM | platform | no fallback |
-| ML-DSA | platform | no fallback |
-| SLH-DSA | not supported | no fallback; the platform's API is a preview |
+| ML-KEM, ML-DSA, SLH-DSA, LMS/HSS, XMSS/XMSS^MT | library | the library's own implementation, on every platform |
+| ML-KEM on the platform | platform | FIPS mode and OS/HSM keys only |
+| ML-DSA on the platform | platform | FIPS mode and OS/HSM keys only |
+| SLH-DSA on the platform | not supported | FIPS mode and OS/HSM keys only |
 <!-- end -->
 
 <!-- platform: osx-arm64 -->
@@ -141,9 +147,10 @@ The `win-x64` section was generated on the `windows-latest` CI image (the build 
 | AES-CCM (CMS AuthEnvelopedData when asked for) | not supported |  |
 | RSA sign, decrypt | platform | no fallback: private-key operations are never done in managed code |
 | ECDSA, ECDH sign and agree | platform | no fallback: private-key operations are never done in managed code |
-| ML-KEM | not supported | no fallback |
-| ML-DSA | not supported | no fallback |
-| SLH-DSA | not supported | no fallback; the platform's API is a preview |
+| ML-KEM, ML-DSA, SLH-DSA, LMS/HSS, XMSS/XMSS^MT | library | the library's own implementation, on every platform |
+| ML-KEM on the platform | not supported | FIPS mode and OS/HSM keys only |
+| ML-DSA on the platform | not supported | FIPS mode and OS/HSM keys only |
+| SLH-DSA on the platform | not supported | FIPS mode and OS/HSM keys only |
 <!-- end -->
 
 <!-- platform: browser-wasm -->
@@ -168,7 +175,8 @@ The `win-x64` section was generated on the `windows-latest` CI image (the build 
 | AES-CCM (CMS AuthEnvelopedData when asked for) | not supported |  |
 | RSA sign, decrypt | not supported | no fallback: private-key operations are never done in managed code |
 | ECDSA, ECDH sign and agree | not supported | no fallback: private-key operations are never done in managed code |
-| ML-KEM | not supported | no fallback |
-| ML-DSA | not supported | no fallback |
-| SLH-DSA | not supported | no fallback; the platform's API is a preview |
+| ML-KEM, ML-DSA, SLH-DSA, LMS/HSS, XMSS/XMSS^MT | library | the library's own implementation, on every platform |
+| ML-KEM on the platform | not supported | FIPS mode and OS/HSM keys only |
+| ML-DSA on the platform | not supported | FIPS mode and OS/HSM keys only |
+| SLH-DSA on the platform | not supported | FIPS mode and OS/HSM keys only |
 <!-- end -->

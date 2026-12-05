@@ -797,11 +797,23 @@ internal sealed class CryptoLoader
                     owned.Add(agreement);
                     break;
                 case KeyAlgorithm.MlDsa:
-                    signing = Keys.PrivateKey.FromMLDsa(info.ToMLDsa(), ownsKey: true);
+                    signing = Keys.PrivateKey.FromMlDsaPrivateKey(info.ToMlDsaPrivateKey(), ownsKey: true);
+                    owned.Add(signing);
+                    break;
+                case KeyAlgorithm.CompositeMlDsa:
+                    signing = Keys.PrivateKey.FromCompositeMlDsa(info.ToCompositeMlDsaPrivateKey(), ownsKey: true);
+                    owned.Add(signing);
+                    break;
+                case KeyAlgorithm.CompositeMlKem:
+                    decryption = Keys.PrivateKey.FromCompositeMlKem(info.ToCompositeMlKemPrivateKey(), ownsKey: true);
+                    owned.Add(decryption);
+                    break;
+                case KeyAlgorithm.SlhDsa:
+                    signing = Keys.PrivateKey.FromSlhDsa(info.ToSlhDsaPrivateKey(), ownsKey: true);
                     owned.Add(signing);
                     break;
                 case KeyAlgorithm.MlKem:
-                    decryption = Keys.PrivateKey.FromMLKem(info.ToMLKem(), ownsKey: true);
+                    decryption = Keys.PrivateKey.FromMlKemDecapsulationKey(info.ToMlKemDecapsulationKey(), ownsKey: true);
                     owned.Add(decryption);
                     break;
             }

@@ -82,7 +82,7 @@ internal static class CmsKeys
 
     private static readonly Dictionary<SigKind, SignerKit> Cache = [];
 
-    public static bool IsAvailable(SigKind k) => k != SigKind.MlDsa65 || MLDsa.IsSupported;
+    public static bool IsAvailable(SigKind k) => true;
 
     public static SignerKit Get(SigKind kind)
     {
@@ -148,10 +148,12 @@ internal static class CmsKeys
 
             case SigKind.MlDsa65:
                 {
-                    var ml = MLDsa.GenerateKey(MLDsaAlgorithm.MLDsa65);
-                    X509Signer s = X509Signer.FromMLDsa(ml);
-                    // RFC 9881 §6: the seed-only private key form, which the platform exports and openssl reads.
-                    byte[] pkcs8 = [.. Convert.FromHexString("3034020100300b06096086480165030403120422802" + "0"), .. ml.ExportMLDsaPrivateSeed()];
+                    var ml = RecursiveAI.OneCrypto.Primitives.MlDsaPrivateKey.Generate(RecursiveAI.OneCrypto.Primitives.MlDsaParameterSet.MlDsa65);
+                    X509Signer s = X509Signer.FromKey(RecursiveAI.OneCrypto.Keys.PrivateKey.FromMlDsaPrivateKey(ml, ownsKey: true));
+                    // RFC 9881 §6: the seed-only private key form, which openssl reads.
+                    byte[] seed = new byte[32];
+                    ml.ExportSeed(seed);
+                    byte[] pkcs8 = [.. Convert.FromHexString("3034020100300b06096086480165030403120422802" + "0"), .. seed];
                     return new SignerKit(kind, SelfSigned("Mia MLDSA", s), s, PemLabel("PRIVATE KEY", pkcs8));
                 }
 

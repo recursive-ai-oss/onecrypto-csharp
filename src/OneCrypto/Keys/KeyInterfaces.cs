@@ -115,6 +115,19 @@ public sealed class DecryptionSpec : IEquatable<DecryptionSpec>
     public override string ToString() => Kind == DecryptionKind.RsaOaep ? $"RSAES-OAEP {Hash.Name}" : Kind == DecryptionKind.RsaPkcs1 ? "RSAES-PKCS1-v1_5" : "ML-KEM";
 }
 
+/// <summary>
+/// A signing key that can sign the ML-DSA message representative mu (FIPS 204 Algorithm 7, external mu) instead of the message. Two-phase signing
+/// uses it so the signer receives 64 bytes, not the document (<see cref="PreparedSignature.PrepareMu"/>).
+/// </summary>
+public interface IMuSigningKey : ISigningKey
+{
+    /// <summary>Signs a 64-byte message representative computed from the key's public key, the context and the message.</summary>
+    /// <param name="mu">The 64-byte mu.</param>
+    /// <param name="spec">An ML-DSA spec (the context is already inside mu).</param>
+    /// <returns>The signature, in the FIPS 204 encoding.</returns>
+    byte[] SignMu(ReadOnlySpan<byte> mu, SignatureSpec spec);
+}
+
 /// <summary>A key that decrypts a wrapped key or decapsulates a KEM ciphertext.</summary>
 public interface IDecryptionKey : IKey
 {
