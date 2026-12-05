@@ -1,0 +1,73 @@
+using System.Security.Cryptography;
+using RecursiveAI.OneCrypto;
+using RecursiveAI.OneCrypto.Keys;
+using RecursiveAI.OneCrypto.Online.Enrollment;
+using RecursiveAI.OneCrypto.X509;
+
+namespace OneCrypto.Online.Tests.Enrollment;
+
+/// <summary>Our SCEP client against step-ca's SCEP provisioner (RFC 8894 over plain HTTP, as SCEP is deployed).</summary>
+public sealed class ScepStepCaTests
+{
+    [Fact]
+    public async Task EnrolsRenewsAndFetchesTheCertificateFromStepCa()
+    {
+        using StepCaHarness h = StepCaHarness.Start();
+        var client = new ScepClient(h.ScepUrl);
+        ScepCapabilities caps = await client.GetCapabilitiesAsync();
+        Console.Error.WriteLine("SCEP-STEPCA caps=" + string.Join(',', caps.Keywords));
+        ScepCaCertificates ca = await client.GetCaCertificatesAsync();
+        Assert.NotEmpty(ca.Certificates);
+
+        using var rsa = RSA.Create(2048);
+        using IRsaKey key = PrivateKey.FromRsa(rsa);
+        byte[] challenge = new byte[] { 0x0C, (byte)StepCaHarness.ScepChallenge.Length }.Concat(System.Text.Encoding.UTF8.GetBytes(StepCaHarness.ScepChallenge)).ToArray();
+        CertificateSigningRequest csr = CertificateSigningRequestBuilder.Create(
+            new CertificateSigningRequestOptions
+            {
+                Subject = DistinguishedName.Parse("CN=device-1.example.test"),
+                Attributes = [new CsrAttributeInfo("1.2.840.113549.1.9.7", [challenge])],
+            },
+            X509Signer.FromKey(key));
+        ScepResult r;
+        try
+        {
+            r = await client.EnrollAsync(ca, csr, key);
+        }
+        catch (EnrollmentException e)
+        {
+            throw new InvalidOperationException(e.Message + "\n" + h.Log, e);
+        }
+
+        Assert.True(r.Status == ScepStatus.Success, $"{r.Status} {r.FailInfo}\n{h.Log}");
+        Certificate issued = r.Certificates[0];
+        Assert.True(issued.PublicKey.Equals(key.PublicKey));
+        Assert.True(issued.VerifySignature(ca.Ca.PublicKey).IsValid);
+
+        // step-ca answers GetCert with HTTP 500 (it implements PKCSReq and RenewalReq only); the client reports it as a typed error, never a crash.
+        EnrollmentException got = await Assert.ThrowsAsync<EnrollmentException>(async () => await client.GetCertificateAsync(ca, issued.SerialNumber, issued, key));
+        Console.Error.WriteLine($"SCEP-STEPCA getcert={got.Failure} http={got.HttpStatus}");
+
+        CertificateSigningRequest csr2 = CertificateSigningRequestBuilder.Create(new CertificateSigningRequestOptions { Subject = DistinguishedName.Parse("CN=device-1.example.test"), Attributes = [new CsrAttributeInfo("1.2.840.113549.1.9.7", [challenge])] }, X509Signer.FromKey(key));
+        // step-ca takes the challenge again on a renewal request.
+        ScepResult renewed = await client.RenewAsync(ca, csr2, issued, key);
+        Assert.Equal(ScepStatus.Success, renewed.Status);
+        Assert.True(renewed.Certificates[0].PublicKey.Equals(key.PublicKey));
+    }
+
+    [Fact]
+    public async Task AWrongChallengeIsRefusedAsAFailureNotAnException()
+    {
+        using StepCaHarness h = StepCaHarness.Start();
+        var client = new ScepClient(h.ScepUrl);
+        ScepCaCertificates ca = await client.GetCaCertificatesAsync();
+        using var rsa = RSA.Create(2048);
+        using IRsaKey key = PrivateKey.FromRsa(rsa);
+        byte[] bad = [0x0C, 3, (byte)'n', (byte)'o', (byte)'p'];
+        CertificateSigningRequest csr = CertificateSigningRequestBuilder.Create(
+            new CertificateSigningRequestOptions { Subject = DistinguishedName.Parse("CN=device-2.example.test"), Attributes = [new CsrAttributeInfo("1.2.840.113549.1.9.7", [bad])] },
+            X509Signer.FromKey(key));
+        ScepResult r = await client.EnrollAsync(ca, csr, key);
+        Assert.Equal(ScepStatus.Failure, r.Status);
+    }
+}
