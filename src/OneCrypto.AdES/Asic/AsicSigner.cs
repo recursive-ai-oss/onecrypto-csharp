@@ -174,7 +174,7 @@ public static class AsicSigner
         }
 
         // RFC 3161 §2.4.1: the imprint is the hash of the data, here the file or the manifest as stored.
-        byte[] imprint = CryptographicOperations.HashData(hash, content.Span);
+        byte[] imprint = AdesDigest.Hash(hash, content.Span);
         return await CadesAugmenter.RequestTokenAsync(imprint, hash, new CadesAugmentOptions { Timestamp = timestamp }, ct).ConfigureAwait(false);
     }
 

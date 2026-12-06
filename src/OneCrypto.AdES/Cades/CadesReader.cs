@@ -148,7 +148,7 @@ public static class CadesReader
         }
         else
         {
-            computed = CryptographicOperations.HashData(hash, content.Span);
+            computed = AdesDigest.Hash(hash, content.Span);
         }
 
         if (si.SignedAttributes is not null && si.FindSigned(CmsOids.ContentType) is { Values.Count: 1 } ct && !counter)
@@ -296,7 +296,7 @@ public static class CadesReader
                             Name = name,
                             Kind = kind,
                             Token = value,
-                            ComputeImprint = alg => CryptographicOperations.HashData(alg, si.Signature.Span),
+                            ComputeImprint = alg => AdesDigest.Hash(alg, si.Signature.Span),
                             CoversSignature = true,
                         });
                         break;
@@ -306,7 +306,7 @@ public static class CadesReader
                             Name = name,
                             Kind = kind,
                             Token = value,
-                            ComputeImprint = alg => cms.HasEncapsulatedContent ? CryptographicOperations.HashData(alg, cms.EncapsulatedContent.Span)
+                            ComputeImprint = alg => cms.HasEncapsulatedContent ? AdesDigest.Hash(alg, cms.EncapsulatedContent.Span)
                                 : detached.Hash(alg) ?? [],
                         });
                         break;
@@ -510,6 +510,6 @@ internal readonly struct DetachedContent(ReadOnlyMemory<byte> bytes, IReadOnlyDi
             return Digests.TryGetValue(algorithm, out byte[]? d) ? d : null;
         }
 
-        return Bytes.IsEmpty ? null : CryptographicOperations.HashData(algorithm, Bytes.Span);
+        return Bytes.IsEmpty ? null : AdesDigest.Hash(algorithm, Bytes.Span);
     }
 }

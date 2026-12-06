@@ -197,6 +197,12 @@ internal static class SignatureEngine
                         return RecursiveAI.OneCrypto.Primitives.Fallback.RsaVerifier.VerifyPkcs1(n, pub.Values[1].Span, PgpAlgorithms.HashName(sig.Hash), digest, s);
                     }
 
+                    // RFC 8017 §8.2.2 step 1: an unreduced signature is refused on every platform.
+                    if (!RecursiveAI.OneCrypto.Internal.PlatformSignatures.RsaSignatureInRange(n, s))
+                    {
+                        return false;
+                    }
+
                     using var rsa = RSA.Create();
                     ImportPublicRsa(rsa, n, pub.Values[1].ToArray());
                     return rsa.VerifyHash(digest, s, PgpAlgorithms.HashName(sig.Hash), RSASignaturePadding.Pkcs1);

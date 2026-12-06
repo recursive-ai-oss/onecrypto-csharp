@@ -32,9 +32,10 @@ fi
 if [ -n "$ACVP_DIRS" ] && { [ ! -f "$root/acvp/.commit" ] || [ "$(cat "$root/acvp/.commit")" != "$ACVP_COMMIT" ]; }; then
   fetch "https://codeload.github.com/usnistgov/ACVP-Server/tar.gz/$ACVP_COMMIT" "$ACVP_SHA256" "$tmp/acvp.tgz"
   for d in $ACVP_DIRS; do
-    tar -xzf "$tmp/acvp.tgz" -C "$tmp" --wildcards "ACVP-Server-$ACVP_COMMIT/gen-val/json-files/$d/*.json"
+    tar -xzf "$tmp/acvp.tgz" -C "$tmp" "ACVP-Server-$ACVP_COMMIT/gen-val/json-files/$d"
     rm -rf "$root/acvp/$d"
     cp -r "$tmp/ACVP-Server-$ACVP_COMMIT/gen-val/json-files/$d" "$root/acvp/$d"
+    find "$root/acvp/$d" -type f ! -name '*.json' -delete
   done
   echo "$ACVP_COMMIT" > "$root/acvp/.commit"
 fi

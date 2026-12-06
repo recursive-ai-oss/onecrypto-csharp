@@ -373,6 +373,11 @@ public static class SigstoreVerifier
 
                 case KeyAlgorithm.Rsa:
                 {
+                    if (!RecursiveAI.OneCrypto.Internal.PlatformSignatures.RsaSignatureInRange(key, sig))
+                    {
+                        return false; // RFC 8017 §8.2.2 step 1, on every platform
+                    }
+
                     using RSA rsa = key.ToRsa();
                     return dsse || artifact.Bytes is not null
                         ? rsa.VerifyData(signed, sig, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
@@ -861,6 +866,11 @@ public static class SigstoreVerifier
                 case KeyAlgorithm.Ed25519:
                     return Ed25519.Verify(key.KeyBits.Span, data, sig);
                 case KeyAlgorithm.Rsa:
+                    if (!RecursiveAI.OneCrypto.Internal.PlatformSignatures.RsaSignatureInRange(key, sig))
+                    {
+                        return false; // RFC 8017 §8.2.2 step 1, on every platform
+                    }
+
                     using (RSA rsa = key.ToRsa())
                     {
                         return rsa.VerifyData(data, sig, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);

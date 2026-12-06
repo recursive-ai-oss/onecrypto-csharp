@@ -106,6 +106,15 @@ public class GuardTests
     [InlineData("http://localhost.example.com/")]
     public void OrdinaryHostsAreNotCaughtByTheLiteralCheck(string url) => Assert.Null(NetworkGuard.Default.CheckLiteral(new Uri(url)));
 
+    // Found by fuzzing: a redirect to a host whose label is too long for an IDN form made Uri.IdnHost throw out of the guard.
+    [Fact]
+    public void AHostWithNoValidIdnFormIsRefusedAndNeverThrows()
+    {
+        var uri = new Uri("http://5" + new string('ø', 57) + "ÿ/");
+        Assert.Throws<UriFormatException>(() => uri.IdnHost);
+        Assert.NotNull(NetworkGuard.Default.CheckLiteral(uri));
+    }
+
     [Fact]
     public void AnAllowedNetworkOpensExactlyThatRange()
     {

@@ -108,7 +108,16 @@ public sealed class NetworkGuard
             return IPAddress.TryParse(uri.IdnHost, out IPAddress? ip) ? Check(ip) : "unparseable address literal";
         }
 
-        string host = uri.IdnHost.TrimEnd('.');
+        string host;
+        try
+        {
+            host = uri.IdnHost.TrimEnd('.');
+        }
+        catch (UriFormatException)
+        {
+            // A host that has no valid IDN form (stray high-plane characters, invalid labels) cannot be checked, so it is not fetched.
+            return "host name has no valid IDN form";
+        }
         if (host.Equals("localhost", StringComparison.OrdinalIgnoreCase) || host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase))
         {
             return "loopback name (RFC 6761)";

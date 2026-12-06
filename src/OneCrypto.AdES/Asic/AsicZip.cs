@@ -287,7 +287,7 @@ internal static class AsicZip
 
         try
         {
-            digest = CryptographicOperations.HashData(name.Value, data);
+            digest = AdesDigest.Hash(name.Value, data);
             return true;
         }
         catch (PlatformNotSupportedException)
