@@ -177,7 +177,12 @@ public sealed class PgpFixHandler : IFixHandler
 
         byte[] old = File.ReadAllBytes(r.Path);
         var res = new FixResult("re-sign");
-        VerifyOriginal(r, res, read => PgpMessageReader.VerifyDetached(File.OpenRead(r.DetachedContent), new MemoryStream(old), read));
+        VerifyOriginal(r, res, read =>
+        {
+            // Closed before the original is replaced or the content is touched: Windows refuses to rewrite an open file.
+            using FileStream original = File.OpenRead(r.DetachedContent);
+            return PgpMessageReader.VerifyDetached(original, new MemoryStream(old), read);
+        });
         using PgpSecretKey signer = LoadSigner(r);
         using var sig = new MemoryStream();
         using FileStream content = File.OpenRead(r.DetachedContent);

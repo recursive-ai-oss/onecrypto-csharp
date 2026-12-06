@@ -60,7 +60,8 @@ public sealed class PgpFixTests
             Assert.True(o.Ran, o.Refusal);
             Assert.Equal(before, File.ReadAllBytes(w.File("msg.pgp")));
             using var plainOut = new MemoryStream();
-            PgpReadResult r = PgpMessageReader.Read(File.OpenRead(w.File("msg.pq.pgp")), plainOut, new PgpReadOptions { Now = Now, SecretKeys = [b] });
+            using FileStream opened1 = File.OpenRead(w.File("msg.pq.pgp"));
+            PgpReadResult r = PgpMessageReader.Read(opened1, plainOut, new PgpReadOptions { Now = Now, SecretKeys = [b] });
             Assert.True(r.WasEncrypted);
             Assert.Equal(plain, plainOut.ToArray());
             Assert.False(File.Exists(w.File("msg.pq.pgp.partial")));
@@ -92,14 +93,16 @@ public sealed class PgpFixTests
         Assert.Contains(outcome.Result!.Items, i => i.Artefact == "inner-message");
 
         using var plainOut = new MemoryStream();
-        PgpReadResult r = PgpMessageReader.Read(File.OpenRead(w.File("msg.pq.pgp")), plainOut, new PgpReadOptions { Now = Now, SecretKeys = [b], Certificates = [signer.ToPublicCertificate()] });
+        using FileStream opened2 = File.OpenRead(w.File("msg.pq.pgp"));
+        PgpReadResult r = PgpMessageReader.Read(opened2, plainOut, new PgpReadOptions { Now = Now, SecretKeys = [b], Certificates = [signer.ToPublicCertificate()] });
         Assert.True(r.WasEncrypted);
         Assert.Equal(plain, plainOut.ToArray());
         PgpSignatureResult sig = Assert.Single(r.Signatures);
         Assert.True(sig.IsValid, string.Join("; ", sig.Reasons));
 
         // The old recipient can no longer open it.
-        Assert.Throws<PgpException>(() => PgpMessageReader.Read(File.OpenRead(w.File("msg.pq.pgp")), Stream.Null, new PgpReadOptions { Now = Now, SecretKeys = [a] }));
+        using FileStream opened3 = File.OpenRead(w.File("msg.pq.pgp"));
+        Assert.Throws<PgpException>(() => PgpMessageReader.Read(opened3, Stream.Null, new PgpReadOptions { Now = Now, SecretKeys = [a] }));
     }
 
     [Fact]
@@ -145,10 +148,12 @@ public sealed class PgpFixTests
         var request = new FixRequest { Verb = FixVerb.ReSign, Path = w.File("rel.asc"), Now = Now, Apply = true, DetachedContent = w.File("rel.txt"), SignerKey = w.File("bob.key"), VerifyCertificates = [w.File("alice.pub")] };
         FixOutcome o = Fixing.Fix.Run(request, new PgpFixHandler());
         Assert.True(o.Ran, o.Refusal);
-        PgpReadResult r = PgpMessageReader.VerifyDetached(new MemoryStream(content), File.OpenRead(w.File("rel.pq.asc")), new PgpReadOptions { Now = Now, Certificates = [a.ToPublicCertificate(), b.ToPublicCertificate()] });
+        using FileStream opened4 = File.OpenRead(w.File("rel.pq.asc"));
+        PgpReadResult r = PgpMessageReader.VerifyDetached(new MemoryStream(content), opened4, new PgpReadOptions { Now = Now, Certificates = [a.ToPublicCertificate(), b.ToPublicCertificate()] });
         Assert.Equal(2, r.Signatures.Count(static s => s.IsValid));
 
-        // A changed content makes the original invalid: refused.
+        // A changed content makes the original invalid: refused. Windows can't delete a file that is still open.
+        opened4.Dispose();
         File.WriteAllText(w.File("rel.txt"), "release 1.1");
         File.Delete(w.File("rel.pq.asc"));
         FixOutcome refused = Fixing.Fix.Run(request, new PgpFixHandler());
@@ -175,7 +180,8 @@ public sealed class PgpFixTests
             FixOutcome re = Fixing.Fix.Run(Request(w, "msg.pgp", "alice.key", "bob.pq.pub.key"), new PgpFixHandler());
             Assert.True(re.Ran, re.Refusal);
             using var outp = new MemoryStream();
-            PgpMessageReader.Read(File.OpenRead(w.File("msg.pq.pgp")), outp, new PgpReadOptions { Now = Now, SecretKeys = [updated] });
+            using FileStream opened5 = File.OpenRead(w.File("msg.pq.pgp"));
+            PgpMessageReader.Read(opened5, outp, new PgpReadOptions { Now = Now, SecretKeys = [updated] });
             Assert.Equal(plain, outp.ToArray());
 
             FixOutcome again = Fixing.Fix.Run(new FixRequest { Verb = FixVerb.Rotate, Path = w.File("bob.pq.key"), Now = Now, Apply = false, Target = FixTarget.X25519MlKem768 }, new PgpFixHandler());

@@ -18,8 +18,11 @@ public sealed class CorpusTests
 
     private static string Source([CallerFilePath] string p = "") => p;
 
+    // The scanner reports paths with the platform's separator; GetFullPath makes the expected path use it too.
+    private static string Full(string relative) => Path.GetFullPath(Path.Combine(Corpus, relative));
+
     private static IEnumerable<CryptoAsset> Under(string relative) =>
-        Report.Value.Assets.Where(a => a.Location.Path == Path.Combine(Corpus, relative));
+        Report.Value.Assets.Where(a => a.Location.Path == Full(relative));
 
     private static bool Has(CryptoAsset a, string algorithm, PqVerdict verdict) =>
         a.Algorithms.Any(u => u.Name.StartsWith(algorithm, StringComparison.OrdinalIgnoreCase) && u.Verdict == verdict);
@@ -124,7 +127,7 @@ public sealed class CorpusTests
     [InlineData("archives/nested-zip-in-zip.zip!middle.zip!inner.zip!ec-p256.key.pem")]
     public void MembersOfArchivesAreInventoriedWhereTheyAre(string location)
     {
-        string expected = Path.Combine(Corpus, location.Split('!')[0]) + "!" + string.Join('!', location.Split('!').Skip(1));
+        string expected = Full(location.Split('!')[0]) + "!" + string.Join('!', location.Split('!').Skip(1));
         Assert.Contains(Report.Value.Assets, a => a.Location.ToString() == expected);
     }
 
@@ -160,7 +163,7 @@ public sealed class CorpusTests
     public void FixVerbsFollowTheKindOfAsset()
     {
         InventoryReport r = Report.Value;
-        bool Offers(string file, FixVerb verb) => r.Findings.Any(f => f.Location.Path == Path.Combine(Corpus, file) && f.Verb == verb);
+        bool Offers(string file, FixVerb verb) => r.Findings.Any(f => f.Location.Path == Full(file) && f.Verb == verb);
         Assert.True(Offers("x509/rsa2048-sha256.pem", FixVerb.Reissue));
         Assert.True(Offers("pdf/signed-rsa2048.pdf", FixVerb.ReSign));
         Assert.True(Offers("cms/enveloped-rsa-aes256cbc.p7m", FixVerb.ReEncrypt));
@@ -170,8 +173,8 @@ public sealed class CorpusTests
     [Fact]
     public void PostQuantumAssetsProduceNoFindings()
     {
-        Assert.DoesNotContain(Report.Value.Findings, f => f.Location.Path == Path.Combine(Corpus, "x509/mldsa65.pem") && f.Severity > Severity.Info);
-        Assert.DoesNotContain(Report.Value.Findings, f => f.Location.Path == Path.Combine(Corpus, "keys/mlkem768.key.pem"));
+        Assert.DoesNotContain(Report.Value.Findings, f => f.Location.Path == Full("x509/mldsa65.pem") && f.Severity > Severity.Info);
+        Assert.DoesNotContain(Report.Value.Findings, f => f.Location.Path == Full("keys/mlkem768.key.pem"));
     }
 
     [Fact]
@@ -180,7 +183,7 @@ public sealed class CorpusTests
         string Cbom()
         {
             var s = new InventoryScanner(new ScanOptions { ReferenceTime = At, Detectors = ScanCommand.Detectors() });
-            s.ScanPath(Path.Combine(Corpus, "x509"));
+            s.ScanPath(Full("x509"));
             using var ms = new MemoryStream();
             CbomWriter.Write(s.Build(), ms);
             return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(ms.ToArray()));
