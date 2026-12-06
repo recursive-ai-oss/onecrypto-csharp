@@ -140,7 +140,13 @@ fuzz) # fuzz <slot> <seconds> <target>...: one slot runs its targets one after a
     bash fuzz/run.sh "$t" "$secs" > "$L/fuzz-$t.log" 2>&1; echo "fuzz $t exit $?"
     grep -E 'stat::number_of_executed_units|stat::average_exec_per_sec|Done [0-9]+ runs|ft: [0-9]+' "$L/fuzz-$t.log" | tail -3 | tr '\n' ' '; echo
     ls "$ONECRYPTO_FUZZ_WORK/findings/$t" 2>/dev/null | wc -l | sed 's/^/findings: /'
+    # Keep what a later step reads (crash, hang and out-of-memory inputs) under out/; the corpus and build copy are not kept.
+    if [ -n "$(ls -A "$ONECRYPTO_FUZZ_WORK/findings/$t" 2>/dev/null)" ]; then
+      mkdir -p "$GATE_HOME/out/findings/$t" && cp -r "$ONECRYPTO_FUZZ_WORK/findings/$t/." "$GATE_HOME/out/findings/$t/"
+    fi
   done
+  # Each slot's build copy (about 1 GB) and fuzz work directory are removed when the slot ends.
+  rm -rf "$ONECRYPTO_ARTIFACTS" "$ONECRYPTO_FUZZ_WORK" "$TMPDIR"
   ;;
 *) echo "unknown stage $stage" >&2; exit 2 ;;
 esac
