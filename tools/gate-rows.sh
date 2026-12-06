@@ -35,7 +35,9 @@ t() {
 
 timing_classical() {
   for p in Camellia-128 Camellia-256 CAST5 IDEA Twofish-128 Twofish-256 AES-OCB AES-EAX AES-KW ChaCha20-Poly1305 \
-           OpenPgpSessionKey OpenPgpSecretKeyUnlock CmsCbc Argon2i; do t "$p" 1000000; done
+           OpenPgpSecretKeyUnlock CmsCbc Argon2i; do t "$p" 1000000; done
+  # The RSA PKESK target is a platform residual with no timing claim (milliseconds a call): left out, as in timing-groups.sh.
+  for o in checksum-unpadded-v6-key-bytes checksum-unpadded-v6-key-bytes-control checksum-padded-ecdh-key-bytes checksum-padded-ecdh-key-bytes-control checksum-padded-ecdh-bad-padding-vs-bad-checksum; do t "OpenPgpSessionKey/$o" 1000000; done
   for p in Ed25519 Ed448 X25519 X448; do t "$p" "${CURVE_N:-500000}"; done
   # Blowfish builds a key object in about a millisecond: fewer calls, and the control beside each target.
   for o in decrypt-key control-decrypt-key key-setup control-key-setup decrypt-data; do t "Blowfish/$o" "${BLOWFISH_N:-60000}"; done
