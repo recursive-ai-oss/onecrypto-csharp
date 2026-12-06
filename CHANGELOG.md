@@ -28,6 +28,11 @@ First stable release. The public API of every package follows semantic versionin
 - `onecrypto fix` and `CertificateFix.Reissue` refuse a certificate with an unreadable extension with a `FixException` instead of an exception from the parser.
 - Reading a time-stamp token accepts any non-empty INTEGER as the TSTInfo serial number (RFC 3161 section 2.4.2 asks for a unique INTEGER, not a positive one); real authorities issue zero and negative values. The authority handler still issues positive numbers.
 
+### Fixed
+
+- `onecrypto fix` re-signing an OpenPGP detached signature no longer leaves the content file open, which on Windows made rewriting it fail with "file in use".
+- Composite ML-KEM decapsulation of a ciphertext whose elliptic-curve part is not on the curve raises `CryptographicException` on Windows too (it raised `PlatformNotSupportedException` there).
+
 ### Known limitations
 
 - ASN.1 parsing on arm64 is at parity with `System.Formats.Asn1`'s `AsnReader` rather than ahead of it: area geomean 1.01 (certificate 1.05, 50k-element sequence 0.98), while x64 is 0.90. It allocates a quarter of the memory per certificate. The other rows above the speed bar are unchanged: Camellia encryption (constant-time S-box), AES key wrap on x64 and ECDSA P-256 verification on x64 (platform calls), and the SLH-DSA SHA2 and LMS SHA-256 sets (platform SHA-2).
