@@ -12,6 +12,7 @@
 #   bench-core1       speed rows: curves, AES modes, key wrap, Camellia, legacy ciphers, Argon2, scrypt, fallbacks, ASN.1
 #   bench-core2       speed rows: X.509, CMS, PKCS#8/#12, path validation, time-stamps, OpenPGP
 #
+# The speed groups run BenchmarkDotNet with --quick (2 warm-ups, 6 iterations) so that each fits its slot; QUICK= (empty) selects the default counts.
 # [scale] multiplies the call counts of the timing groups (default 1; 0.05 for a wiring check). The post-quantum rows that did not change
 # since the 0.5 release are not part of any group. macOS ships bash 3.2: no associative arrays.
 set -uo pipefail
@@ -53,7 +54,7 @@ bench() {
   local globs=("$@")
   dotnet build -c Release bench/OneCrypto.Benchmarks -v quiet -clp:NoSummary || exit 1
   timeout "${BENCH_TIMEOUT:-1500}" dotnet run --no-build -c Release --project bench/OneCrypto.Benchmarks -- \
-    --filter "${globs[@]}" ${QUICK:+--quick} --artifacts "$OUT/artifacts" --summary "$OUT/summary.json"
+    --filter "${globs[@]}" ${QUICK-1:+--quick} --artifacts "$OUT/artifacts" --summary "$OUT/summary.json"
 }
 
 bench_core1() {
