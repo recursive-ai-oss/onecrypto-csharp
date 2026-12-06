@@ -4,9 +4,11 @@ File formats for OneCrypto, the cryptography (not cryptocurrency) library for .N
 
 The package makes no network calls. Age files and minisign, signify and SSH signatures made by the reference tools open here and the reverse; age decrypting to an `ssh-rsa` identity is not supported (the platform's RSA has no OAEP label). New age identities are post-quantum hybrid by default; `Age.GenerateClassicalIdentity()` makes one for older readers.
 
-This is an early preview, not independently audited.
-
 - Guide: <https://github.com/recursive-ai-oss/onecrypto-csharp/blob/v{VERSION}/docs/files.md>
 - Source, issues and the full package list: <https://github.com/recursive-ai-oss/onecrypto-csharp>
 - Changelog: <https://github.com/recursive-ai-oss/onecrypto-csharp/blob/v{VERSION}/CHANGELOG.md>
 - Licence: MIT OR Apache-2.0, <https://github.com/recursive-ai-oss/onecrypto-csharp/blob/v{VERSION}/LICENSE-MIT> and <https://github.com/recursive-ai-oss/onecrypto-csharp/blob/v{VERSION}/LICENSE-APACHE>
+
+## Security
+
+OneCrypto has not been independently audited.

@@ -10,9 +10,11 @@ PAdES for PDF on OnePDF, from OneCrypto, the cryptography (not cryptocurrency) l
 
 Nothing fetches unless the call asks: revocation data and time-stamps come from values or sources the caller supplies.
 
-This is an early preview. It is not yet independently audited.
-
 - Guide: <https://github.com/recursive-ai-oss/onecrypto-csharp/blob/v{VERSION}/docs/pdf.md>
 - Source, issues and the full package list: <https://github.com/recursive-ai-oss/onecrypto-csharp>
 - Changelog: <https://github.com/recursive-ai-oss/onecrypto-csharp/blob/v{VERSION}/CHANGELOG.md>
 - Licence: MIT OR Apache-2.0, <https://github.com/recursive-ai-oss/onecrypto-csharp/blob/v{VERSION}/LICENSE-MIT> and <https://github.com/recursive-ai-oss/onecrypto-csharp/blob/v{VERSION}/LICENSE-APACHE>
+
+## Security
+
+OneCrypto has not been independently audited.

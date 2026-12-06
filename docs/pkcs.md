@@ -67,6 +67,6 @@ Why 300,000 is enough for a key file at rest: NIST SP 800-132 §5.2 and RFC 8018
 * OpenSSL's `pkey -traditional` and `-<cipher>` write the `DEK-Info` form; `rsa`/`ec` write PKCS#8 in OpenSSL 3.
 * `ssh-keygen -s` writes `rsa-sha2-512` signatures for RSA CAs; `ssh-rsa` (SHA-1) certificate signatures are reported `UnsupportedAlgorithm`, never `Valid`.
 
-## Preview parts
+## Post-quantum private keys
 
 ML-KEM private keys (RFC 9935) are read and written on the library's own implementation in all three forms (`PqKeyForm.Seed`, `Expanded`, `Both`; a both-form key whose seed does not expand to the stated key is refused), through `PrivateKeyInfo.ToMlKemDecapsulationKey` and `FromMlKemDecapsulationKey`. SLH-DSA private keys (RFC 9909 §6) are the raw FIPS 205 private key (`ToSlhDsaPrivateKey`, `FromSlhDsaPrivateKey`). Composite ML-KEM private keys are the ML-KEM seed followed by the traditional private key (`ToCompositeMlKemPrivateKey`). ML-DSA private keys (RFC 9881 §6) are read and written on the library's own implementation in the same three forms (`ToMlDsaPrivateKey`, `FromMlDsaPrivateKey`); the platform route (`ToMLDsa`, `FromMLDsa`) is for FIPS mode and OS/HSM keys. Composite ML-DSA private keys are the 32-octet ML-DSA seed followed by the traditional private key (a PKCS #1 RSAPrivateKey, an RFC 5915 ECPrivateKey without the public key, or the EdDSA seed): `ToCompositeMlDsaPrivateKey`, `FromCompositeMlDsaPrivateKey`.

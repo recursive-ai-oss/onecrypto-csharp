@@ -119,7 +119,7 @@ CMS signers (`CmsSignerSpec.Key`), CMS recipients (`CmsDecryptionKey.FromKey`) a
 
 ## gpg-agent
 
-> **Preview.** The key-backend glue had an internal review (`key-backend-review.md`); it has not been independently audited and the behaviour may still change.
+> The key-backend glue had an internal review (`key-backend-review.md`); it has not been independently audited.
 
 `GpgAgentClient` (`RecursiveAI.OneCrypto.Keys.Agents`, package `.Keys`) talks to GnuPG's key agent over its local Assuan socket. The private key never leaves the agent: the client lists keys, reads their public parts and asks the agent to sign, decrypt or agree. Passphrase prompts, caching and smartcards are the agent's own (its pinentry runs where the user is: `GPG_TTY`, `TERM`, `DISPLAY` and `XAUTHORITY` are forwarded unless `ForwardEnvironment` is off). Nothing is started or fetched; no agent on the socket is an `AgentUnavailableException`.
 
@@ -142,7 +142,7 @@ CMS signers (`CmsSignerSpec.Key`), CMS recipients (`CmsDecryptionKey.FromKey`) a
 
 ## ssh-agent
 
-> **Preview.** The key-backend glue had an internal review (`key-backend-review.md`); it has not been independently audited and the behaviour may still change.
+> The key-backend glue had an internal review (`key-backend-review.md`); it has not been independently audited.
 
 `SshAgentClient` speaks the SSH agent protocol (draft-ietf-sshm-ssh-agent; OpenSSH `PROTOCOL.agent`) over the socket in `SSH_AUTH_SOCK` or `SshAgentOptions.SocketPath`. `ListIdentities` is `SSH_AGENTC_REQUEST_IDENTITIES`; `GetKey(sshPublicKey)` returns an `SshAgentKey` (an `ISigningKey`) for a key the agent offers, `FindKey(publicKeyInfo)` the same by X.509 public key.
 

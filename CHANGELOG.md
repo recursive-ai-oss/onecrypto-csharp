@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-06
+
+First stable release. The public API of every package follows semantic versioning from here; the packages published as previews keep the 0.5.0-preview.1 API as their compatibility baseline (additions only). New packages: `RecursiveAI.OneCrypto.AdES`, `RecursiveAI.OneCrypto.Files` and `RecursiveAI.OneCrypto.AzureKeyVault`. OneCrypto has not been independently audited.
+
 ### Added
 
 - `.AdES` completed: ASiC archive manifests (`AsicArchive.AddAsync` writes and renews the `ASiCArchiveManifest` chain of EN 319 162-1 §A.7; verification checks every manifest, digest, link and token and judges the covered signatures with the archive tokens as evidence), an ASiC-XAdES writer and augmenter (`AsicXadesSigner`), detached CAdES over a `Stream` in constant memory (`CadesSigner.SignDetachedAsync`, `CadesVerifier.VerifyDetachedAsync`, `CadesAugmenter.AugmentDetachedAsync`; 1 GiB peaks at about 45 MiB), and the PAdES mapping owned by `.AdES` over a PDF-neutral `PadesSignatureView` (`PadesMapper`, `PadesValidator`). `.Pdf` now references `.AdES`: `PdfDocument.ValidateEtsi` returns the EN 319 102-1 verdict, the qualification against Trusted Lists and the TS 119 102-2 report in one call. Differential against EU DSS 6.5.1: 46 recorded comparisons on ASiC and XAdES/CAdES cases, 0 different.
@@ -248,6 +252,10 @@ First preview of `RecursiveAI.OneCrypto`, the core package. The API is not stabl
 - Package metadata, package validation, NativeAOT and browser-wasm smoke apps, fuzz targets for every parser, and benchmarks against the managed libraries this one replaces.
 
 [Unreleased]: https://github.com/recursive-ai-oss/onecrypto-csharp/compare/v0.5.0-preview.1...HEAD
+[0.5.0-preview.1]: https://github.com/recursive-ai-oss/onecrypto-csharp/compare/v0.4.0-preview.2...v0.5.0-preview.1
+[0.4.0-preview.2]: https://github.com/recursive-ai-oss/onecrypto-csharp/compare/v0.4.0-preview.1...v0.4.0-preview.2
+[Unreleased]: https://github.com/recursive-ai-oss/onecrypto-csharp/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/recursive-ai-oss/onecrypto-csharp/compare/v0.5.0-preview.1...v1.0.0
 [0.5.0-preview.1]: https://github.com/recursive-ai-oss/onecrypto-csharp/compare/v0.4.0-preview.2...v0.5.0-preview.1
 [0.4.0-preview.2]: https://github.com/recursive-ai-oss/onecrypto-csharp/compare/v0.4.0-preview.1...v0.4.0-preview.2
 [0.4.0-preview.1]: https://github.com/recursive-ai-oss/onecrypto-csharp/compare/v0.3.0-preview.2...v0.4.0-preview.1
