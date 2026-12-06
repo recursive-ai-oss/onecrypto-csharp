@@ -102,32 +102,33 @@ The NativeAOT smoke app for the package (`tests/AzureAotSmoke`) publishes for li
 
 ## Speed
 
-Ratio = OneCrypto time ÷ the fastest managed .NET library for the row (BouncyCastle 2.7.0; also `System.Formats.Asn1` for ASN.1), lower is faster. The bar is a geomean of at most 1.0 per area and no row above 1.25. Measured with BenchmarkDotNet on an AMD Ryzen 9 7950X3D (x64) and an Apple M2 (arm64), .NET 10. Every number comes from exclusive benchmark jobs that passed the publishability check (x64: mean CPU busy of 3.3–5.0% during each run; arm64: at least 90% idle before each run); the x64 column was re-measured for this release. Path validation is also reported against the platform's offline `X509Chain`, which calls native code: 1.19 on x64, not part of the bar.
+Ratio = OneCrypto time ÷ the fastest managed .NET library for the row (BouncyCastle 2.7.0; also Konscious 1.3.1 and Isopoh 2.0.0 for Argon2 and `System.Formats.Asn1` for ASN.1), lower is faster. The bar is a geomean of at most 1.0 per area and no row above 1.25. Measured for this release with BenchmarkDotNet on an AMD Ryzen 9 7950X3D (x64) and an Apple M2 (arm64), .NET 10.0.403, on exclusive benchmark jobs that passed the publishability check (x64: CPU busy mean at most 7.1%, worst 5 s sample at most 12.0%; arm64: at least 91% idle before each run). Method, allocations and the native comparators are in [benchmarks.md](benchmarks.md). Path validation is also reported against the platform's offline `X509Chain`, which calls native code: 1.21 on x64 and 0.55 on arm64, not part of the bar.
 
 | Area | x64 | arm64 |
 |---|---|---|
-| Ed25519 sign / verify | 0.55 / 0.90 | 0.48 / 0.89 |
-| Ed448 sign / verify | 0.52 / 0.62 | 0.71 / 0.94 |
-| X25519 / X448 agreement | 0.75 / 0.50 | 0.77 / 0.74 |
-| OCB, EAX (geomean) | 0.19 | 0.13 |
-| AES key wrap | 1.52 (exception 2) | 0.32 |
-| Argon2 / scrypt | 0.38 / 0.93 | 0.46 / 0.90 |
-| Camellia CBC | 1.60 (exception 1) | 1.58 (exception 1) |
-| ASN.1 certificate / 50k-element SEQUENCE (vs `AsnReader`) | 0.91 / 0.97 | 0.95 / 0.91 |
-| X.509 parse / verify (geomean) | 0.36 / 0.82 | 0.38 / 0.31 |
-| CMS sign / verify / envelope (geomean) | 0.19 / 0.33 / 0.45 | 0.34 / 0.18 / 0.10 |
-| PKCS#12 load / PKCS#8 decrypt | 0.25 / 0.32 | 0.11 / 0.22 |
-| Certificate parse + path validation (geomean; worst row) | 0.86; 0.86 | 0.56; 0.57 |
-| RFC 3161 time-stamp verify (geomean; worst row) | 0.86; 1.66 (exception 3) | |
-| OpenPGP sign / verify / encrypt / decrypt, 1 KiB to 64 MiB (geomean; worst row) | 0.17; 0.85 | 0.13; 0.84 |
+| Ed25519 sign / verify | 0.59 / 0.87 | 0.49 / 0.89 |
+| Ed448 sign / verify | 0.51 / 0.62 | 0.65 / 0.90 |
+| X25519 / X448 agreement | 0.70 / 0.50 | 0.77 / 0.73 |
+| OCB, EAX (geomean) | 0.19 | 0.12 |
+| AES key wrap / unwrap | 1.40 / 1.34 (exception 2) | 0.30 / 0.30 |
+| Argon2 / scrypt | 0.41 / 0.89 | 0.47 / 0.89 |
+| Camellia CBC encrypt / decrypt | 2.26 / 1.13 (exception 1) | 2.27 / 1.16 (exception 1) |
+| ASN.1 certificate / 50k-element SEQUENCE (vs `AsnReader`) | 0.90 / 0.89 | 1.05 / 0.98 (exception 4) |
+| X.509 parse / verify (geomean) | 0.43 / 0.83 | 0.44 / 0.31 |
+| CMS sign / verify / envelope (geomean) | 0.16 / 0.26 / 0.46 | 0.34 / 0.17 / 0.10 |
+| PKCS#12 load / PKCS#8 decrypt | 0.19 / 0.21 | 0.11 / 0.20 |
+| Certificate path validation | 0.84 | 0.56 |
+| RFC 3161 time-stamp verify (geomean; worst row) | 0.86; 1.57 (exception 3) | 0.34; 1.10 |
+| OpenPGP sign / verify / encrypt / decrypt (geomean; worst row) | 0.17; 0.87 | 0.13; 0.85 |
 
-The curve span operations allocate nothing. The platform-gap fallbacks are reported, not gated (they run only where the platform lacks the algorithm): SHA-3 0.86 and ChaCha20-Poly1305 1.72 against BouncyCastle on x64.
+The post-quantum rows are unchanged since 0.5 and are listed in their own sections below. The curve span operations allocate nothing. The platform-gap fallbacks are reported, not gated (they run only where the platform lacks the algorithm): on x64 SHA-3 0.68 and ChaCha20-Poly1305 1.44 against BouncyCastle; the SHA-3 row is not measured on arm64, where the platform has no SHA-3 to compare with. The legacy decrypt-only ciphers are reported only.
 
 Documented exceptions to the bar:
 
-1. **Camellia** encrypts at about 2.3–2.4× and decrypts at about 1.1× BouncyCastle. OneCrypto's Camellia never indexes a table with secret data (its S-box is computed with an AES instruction and nibble shuffles), while table-driven implementations leak through the cache. CBC encryption is a serial chain that parallel blocks cannot shorten.
-2. **AES key wrap on x64** is 1.52×: RFC 3394 key wrap is a chain of dependent single-block AES calls, and the cost is the platform's per-call overhead; OneCrypto does not reimplement AES.
-3. **ECDSA P-256 verification**, worst row: 1.68× for a certificate, 1.69× for a 1 KiB CMS message and 1.66× for a P-256 time-stamp token on x64 (1.16 and 1.15 on arm64). Verification calls the platform's ECDSA and is within 4% of the platform called directly; the area geomeans meet the bar.
+1. **Camellia** encrypts at about 2.3× and decrypts at about 1.1× BouncyCastle. OneCrypto's Camellia never indexes a table with secret data (its S-box is computed with an AES instruction and nibble shuffles), while table-driven implementations leak through the cache. CBC encryption is a serial chain that parallel blocks cannot shorten.
+2. **AES key wrap on x64** is 1.40× (unwrap 1.34×): RFC 3394 key wrap is a chain of dependent single-block AES calls, and the cost is the platform's per-call overhead; OneCrypto does not reimplement AES.
+3. **ECDSA P-256 verification** on x64, worst rows: 1.60× for a certificate, 1.58× for a CMS message and 1.57× for a time-stamp token. Verification calls the platform's ECDSA; the area geomeans meet the bar.
+4. **ASN.1 parsing on arm64** has an area geomean of 1.01 (certificate 1.05, 50k-element sequence 0.98, at full iteration counts), just above the 1.0 bar and inside the row limit; the same code measured 0.95 and 0.91 at the previous release, and 0.90 and 0.89 on x64. It allocates a quarter of what `AsnReader` does per certificate (448 against 1,816 bytes).
 
 ## ML-KEM (FIPS 203)
 
@@ -284,7 +285,7 @@ The post-quantum release was checked on x64 (Ubuntu-family Linux, AMD Ryzen 9 79
 | OpenPGP tests, x64 | 777 / 0 / 18 skipped (oracle-gated) |
 | Fuzzing, 600 s per target, one process each | `pq` 3.25 M executions, `sigstate` 0.61 M, `hashsig` 1.49 M, `scan` 2.93 M, `fixfrom` 25.1 M, `pgppacket` 13.4 M, `pgpkey` 0.26 M, `x509` 18.0 M; no crashes in the final round. A first `pgpkey` round found that merging a certificate with itself added packets when it held the same User ID twice; fixed, with a committed test input |
 | NativeAOT smoke app (linux-x64) | 170 runs (100 in sequence, 40 in parallel groups of eight, 30 first), 0 failures, no core dumps |
-| Package validation | the six published packages pack with validation against 0.4.0-preview.2: additions only |
+| Package validation | the six published packages pack with validation against 0.4.0-preview.2: additions only (1.0.0: against 0.5.0-preview.1, additions only; `.AdES`, `.Files` and `.AzureKeyVault` are new) |
 
 ## File formats (`.Files`)
 

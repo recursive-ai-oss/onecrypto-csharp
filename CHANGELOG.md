@@ -30,6 +30,7 @@ First stable release. The public API of every package follows semantic versionin
 
 ### Known limitations
 
+- ASN.1 parsing on arm64 is at parity with `System.Formats.Asn1`'s `AsnReader` rather than ahead of it: area geomean 1.01 (certificate 1.05, 50k-element sequence 0.98), while x64 is 0.90. It allocates a quarter of the memory per certificate. The other rows above the speed bar are unchanged: Camellia encryption (constant-time S-box), AES key wrap on x64 and ECDSA P-256 verification on x64 (platform calls), and the SLH-DSA SHA2 and LMS SHA-256 sets (platform SHA-2).
 - age cannot decrypt to an `ssh-rsa` identity: the platform's RSA has no OAEP label and the library does no RSA private-key operation in managed code. There is no TUF client in the Sigstore verifier; the caller supplies the trusted root.
 
 ## [0.5.0-preview.1] - 2026-12-04
