@@ -62,6 +62,8 @@ bench() {
 }
 
 bench_core1() {
+  # GLOBS overrides the filter (to re-run part of the group). The SHA-3 row compares against the platform's SHA-3, which macOS lacks.
+  if [ -n "${GLOBS:-}" ]; then bench $GLOBS; return; fi
   bench '*Ed25519Benchmarks*' '*Ed448Benchmarks*' '*X25519Benchmarks*' '*X448Benchmarks*' '*OcbEncryptRows*' '*OcbDecryptRows*' \
         '*EaxEncryptRows*' '*EaxDecryptRows*' '*KeyWrapRows*' '*KeyUnwrapRows*' '*CamelliaCbc*' '*LegacyCbcDecryptRows*' \
         '*Argon2Rows*' '*Argon2NativeRows*' '*ScryptRows*' '*Sha3FallbackRows*' '*ChaChaFallbackRows*' '*Asn1Benchmarks*'
