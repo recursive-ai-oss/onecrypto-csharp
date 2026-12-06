@@ -51,10 +51,11 @@ timing_slh_age() {
 }
 
 bench() {
-  local globs=("$@")
+  local globs=("$@") quick=--quick
+  if [ "${QUICK-unset}" = "" ]; then quick=; fi
   dotnet build -c Release bench/OneCrypto.Benchmarks -v quiet -clp:NoSummary || exit 1
   timeout "${BENCH_TIMEOUT:-1500}" dotnet run --no-build -c Release --project bench/OneCrypto.Benchmarks -- \
-    --filter "${globs[@]}" ${QUICK-1:+--quick} --artifacts "$OUT/artifacts" --summary "$OUT/summary.json"
+    --filter "${globs[@]}" $quick --artifacts "$OUT/artifacts" --summary "$OUT/summary.json"
 }
 
 bench_core1() {
