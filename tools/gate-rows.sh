@@ -56,7 +56,8 @@ bench() {
   local globs=("$@") quick=--quick
   if [ "${QUICK-unset}" = "" ]; then quick=; fi
   dotnet build -c Release bench/OneCrypto.Benchmarks -v quiet -clp:NoSummary || exit 1
-  timeout "${BENCH_TIMEOUT:-1500}" dotnet run --no-build -c Release --project bench/OneCrypto.Benchmarks -- \
+  local tmo=; if command -v timeout >/dev/null; then tmo="timeout ${BENCH_TIMEOUT:-1500}"; fi
+  $tmo dotnet run --no-build -c Release --project bench/OneCrypto.Benchmarks -- \
     --filter "${globs[@]}" $quick --artifacts "$OUT/artifacts" --summary "$OUT/summary.json"
 }
 
