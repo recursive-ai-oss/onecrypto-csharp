@@ -542,6 +542,11 @@ public sealed class SshPublicKey : IEquatable<SshPublicKey>
                 case SshKeyType.Ed25519 when alg == "ssh-ed25519":
                     return sig.Length == 64 && Ed25519.Verify(_a, data, sig) ? SshSignatureStatus.Valid : SshSignatureStatus.Invalid;
                 case SshKeyType.Rsa when alg is "rsa-sha2-256" or "rsa-sha2-512":
+                    if (!PlatformSignatures.RsaSignatureInRange(_b, sig))
+                    {
+                        return SshSignatureStatus.Invalid; // RFC 8017 §8.2.2 step 1, on every platform
+                    }
+
                     using (RSA rsa = Platform.CreateRsa("RSA public key object"))
                     {
                         rsa.ImportParameters(new RSAParameters { Exponent = _a, Modulus = _b });

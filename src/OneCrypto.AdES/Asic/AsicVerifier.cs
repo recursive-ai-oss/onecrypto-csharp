@@ -293,7 +293,7 @@ public static class AsicVerifier
                 Name = step.Token.Name,
                 Kind = TimeStampKind.Archive,
                 Token = step.Token.Content,
-                ComputeImprint = alg => CryptographicOperations.HashData(alg, manifest.Span),
+                ComputeImprint = alg => AdesDigest.Hash(alg, manifest.Span),
             };
             // §A.7 point 2: the token carries the data to validate it; it is used besides what the caller supplies.
             (List<Certificate> embeddedCerts, RevocationData embedded) = ArchiveChain.EmbeddedValidationData(step.Token.Content);
@@ -594,7 +594,7 @@ public static class AsicVerifier
                 Name = file.Name,
                 Kind = TimeStampKind.Content,
                 Token = file.Content,
-                ComputeImprint = alg => CryptographicOperations.HashData(alg, signed.Span),
+                ComputeImprint = alg => AdesDigest.Hash(alg, signed.Span),
             };
             CadesTimeStampReport ts = CadesVerifier.VerifyTimeStamp(evidence, [.. options.Intermediates], options.Revocation ?? new RevocationData(), CadesOptions(options, signed));
             CadesVerdict verdict = fatalStructure || !ts.IsValid ? CadesVerdict.Invalid : ts.Checks.Any(static c => c.Rule == "trust" && c.Status != CmsCheckStatus.Passed) ? CadesVerdict.Indeterminate : CadesVerdict.Valid;
@@ -634,7 +634,7 @@ public static class AsicVerifier
         Signature = new SignatureCrypto { SignedBytes = signed, Algorithm = AlgorithmIdentifier.Create("1.2.840.113549.1.1.11"), Value = default },
         TimeStamps =
         [
-            new TimeStampEvidence { Name = file.Name, Kind = TimeStampKind.Content, Token = file.Content, ComputeImprint = alg => CryptographicOperations.HashData(alg, signed.Span) },
+            new TimeStampEvidence { Name = file.Name, Kind = TimeStampKind.Content, Token = file.Content, ComputeImprint = alg => AdesDigest.Hash(alg, signed.Span) },
         ],
         FormatFindings = [.. findings.Select(static f => new FormatFinding(f.Issue.ToString(), f.Message, f.Reference, f.Fatal))],
     };

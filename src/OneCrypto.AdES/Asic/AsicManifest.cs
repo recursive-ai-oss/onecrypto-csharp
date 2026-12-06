@@ -281,7 +281,7 @@ public sealed class AsicManifest
             }
 
             sb.Append(">\n    <ds:DigestMethod Algorithm=\"").Append(AsicZip.UriFor(hash)).Append("\"/>\n    <ds:DigestValue>")
-                .Append(Convert.ToBase64String(CryptographicOperations.HashData(hash, o.Content.Span))).Append("</ds:DigestValue>\n  </asic:DataObjectReference>\n");
+                .Append(Convert.ToBase64String(AdesDigest.Hash(hash, o.Content.Span))).Append("</ds:DigestValue>\n  </asic:DataObjectReference>\n");
         }
 
         sb.Append("</asic:ASiCManifest>\n");

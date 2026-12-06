@@ -23,12 +23,12 @@ internal static class CadesArchive
 
         if (cms.HasEncapsulatedContent)
         {
-            return CryptographicOperations.HashData(hash, cms.EncapsulatedContent.Span);
+            return AdesDigest.Hash(hash, cms.EncapsulatedContent.Span);
         }
 
         if (!detached.IsEmpty)
         {
-            return CryptographicOperations.HashData(hash, detached.Span);
+            return AdesDigest.Hash(hash, detached.Span);
         }
 
         if (DigestNames.TryGetOid(hash, out string? oid) && oid == si.DigestAlgorithm.Oid && si.FindSigned(CmsOids.MessageDigest) is { Values.Count: 1 } md
@@ -74,8 +74,8 @@ internal static class CadesArchive
             throw new CadesException(CadesError.InvalidArgument, "The hash algorithm " + hash.Name + " has no object identifier.");
         }
 
-        byte[][] certs = [.. cms.CertificateElements.Select(e => DerWriter.OctetString(CryptographicOperations.HashData(hash, e.Span)))];
-        byte[][] crls = [.. cms.RevocationElements.Select(e => DerWriter.OctetString(CryptographicOperations.HashData(hash, e.Span)))];
+        byte[][] certs = [.. cms.CertificateElements.Select(e => DerWriter.OctetString(AdesDigest.Hash(hash, e.Span)))];
+        byte[][] crls = [.. cms.RevocationElements.Select(e => DerWriter.OctetString(AdesDigest.Hash(hash, e.Span)))];
         var attrs = new List<byte[]>();
         foreach (CmsAttributeEntry a in si.UnsignedAttributes ?? [])
         {
@@ -85,7 +85,7 @@ internal static class CadesArchive
                 byte[] both = new byte[type.Length + v.Length];
                 type.CopyTo(both, 0);
                 v.Span.CopyTo(both.AsSpan(type.Length));
-                attrs.Add(DerWriter.OctetString(CryptographicOperations.HashData(hash, both)));
+                attrs.Add(DerWriter.OctetString(AdesDigest.Hash(hash, both)));
             }
         }
 
@@ -133,7 +133,7 @@ internal static class CadesArchive
 
     /// <summary>The message imprint of an archive time-stamp made with <paramref name="hash"/>.</summary>
     public static byte[] Imprint(SignedData cms, SignerInfo si, HashAlgorithmName hash, byte[] contentHash, byte[] hashIndex) =>
-        CryptographicOperations.HashData(hash, ImprintInput(cms, si, contentHash, hashIndex));
+        AdesDigest.Hash(hash, ImprintInput(cms, si, contentHash, hashIndex));
 
     /// <summary>
     /// Checks an ats-hash-index-v3 against the signature (§5.5.2): every hash it lists must match a certificate, a revocation value or an unsigned attribute value present now.
@@ -155,8 +155,8 @@ internal static class CadesArchive
             }
 
             HashAlgorithmName alg = hash;
-            var certHashes = new HashSet<string>(cms.CertificateElements.Select(e => Convert.ToHexString(CryptographicOperations.HashData(alg, e.Span))), StringComparer.Ordinal);
-            var crlHashes = new HashSet<string>(cms.RevocationElements.Select(e => Convert.ToHexString(CryptographicOperations.HashData(alg, e.Span))), StringComparer.Ordinal);
+            var certHashes = new HashSet<string>(cms.CertificateElements.Select(e => Convert.ToHexString(AdesDigest.Hash(alg, e.Span))), StringComparer.Ordinal);
+            var crlHashes = new HashSet<string>(cms.RevocationElements.Select(e => Convert.ToHexString(AdesDigest.Hash(alg, e.Span))), StringComparer.Ordinal);
             var attrHashes = new HashSet<string>(StringComparer.Ordinal);
             foreach (CmsAttributeEntry a in si.UnsignedAttributes ?? [])
             {
@@ -164,7 +164,7 @@ internal static class CadesArchive
                 foreach (ReadOnlyMemory<byte> v in a.Values)
                 {
                     byte[] both = [.. type, .. v.Span];
-                    attrHashes.Add(Convert.ToHexString(CryptographicOperations.HashData(alg, both)));
+                    attrHashes.Add(Convert.ToHexString(AdesDigest.Hash(alg, both)));
                 }
             }
 

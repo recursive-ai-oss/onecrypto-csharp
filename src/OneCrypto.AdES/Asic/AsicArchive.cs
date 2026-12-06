@@ -107,7 +107,7 @@ public static class AsicArchive
         }
 
         byte[] manifest = AsicManifest.Build(tokenName, "application/vnd.etsi.timestamp-token", covered, previous, options.Hash);
-        byte[] imprint = CryptographicOperations.HashData(options.Hash, manifest);
+        byte[] imprint = AdesDigest.Hash(options.Hash, manifest);
         SignedData token = await CadesAugmenter.RequestTokenAsync(imprint, options.Hash, new CadesAugmentOptions { Timestamp = options.Timestamp, TimestampHash = options.Hash }, cancellationToken).ConfigureAwait(false);
         return current.With(new AsicEntry(CurrentName, manifest)).With(new AsicEntry(tokenName, token.Encoded));
     }
@@ -333,7 +333,7 @@ internal sealed class ArchiveChain
                 Name = s.Token.Name,
                 Kind = TimeStampKind.Archive,
                 Token = s.Token.Content,
-                ComputeImprint = alg => CryptographicOperations.HashData(alg, manifestBytes.Span),
+                ComputeImprint = alg => AdesDigest.Hash(alg, manifestBytes.Span),
                 CoversSignature = true,
                 CoversValidationData = true,
                 CoversPreviousTimeStamps = i > 0,

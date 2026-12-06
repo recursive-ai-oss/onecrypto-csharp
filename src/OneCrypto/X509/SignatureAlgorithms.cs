@@ -294,6 +294,12 @@ internal static class SignatureAlgorithms
                 : new(SignatureStatus.Invalid, name, "The RSA signature does not verify.", "RFC 8017 §8.2.2");
         }
 
+        // RFC 8017 §8.2.2 step 1: an unreduced signature is refused here, because some platforms reduce it and accept it.
+        if (!PlatformSignatures.RsaSignatureInRange(key, sig))
+        {
+            return new(SignatureStatus.Invalid, name, "The RSA signature does not verify.", "RFC 8017 §8.2.2");
+        }
+
         using RSA rsa = key.ToRsa();
         bool ok = rsa.VerifyData(data, sig, scheme.Hash, padding);
         return ok

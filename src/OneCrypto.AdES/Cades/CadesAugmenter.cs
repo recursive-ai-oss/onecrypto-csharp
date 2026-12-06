@@ -48,7 +48,7 @@ public static class CadesAugmenter
                 }
 
                 // RFC 3161 §2.4.1, EN 319 122-1 §5.3: the imprint is the hash of the signature value octets (the content of the OCTET STRING).
-                byte[] imprint = CryptographicOperations.HashData(options.TimestampHash, cms.Signers[i].Signature.Span);
+                byte[] imprint = AdesDigest.Hash(options.TimestampHash, cms.Signers[i].Signature.Span);
                 SignedData token = await RequestTokenAsync(imprint, options.TimestampHash, options, cancellationToken).ConfigureAwait(false);
                 cms = cms.WithUnsignedAttribute(i, CmsAttributeEntry.Create(CmsOids.SignatureTimeStampToken, token.Encoded.ToArray()));
             }

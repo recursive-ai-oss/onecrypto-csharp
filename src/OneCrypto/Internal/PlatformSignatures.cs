@@ -1,5 +1,7 @@
 using System.Security.Cryptography;
+using RecursiveAI.OneCrypto.Asn1;
 using RecursiveAI.OneCrypto.Primitives.Fallback;
+using RecursiveAI.OneCrypto.X509;
 
 namespace RecursiveAI.OneCrypto.Internal;
 
@@ -60,8 +62,7 @@ internal static class PlatformSignatures
 
         // RFC 8017 section 8.2.2 step 1: the signature is exactly as long as the modulus and below it. Some platforms reduce an
         // unreduced signature modulo n and accept it; the library does not.
-        ReadOnlySpan<byte> n = Trim(modulus);
-        if (signature.Length != n.Length || signature.SequenceCompareTo(n) >= 0)
+        if (!RsaSignatureInRange(modulus, signature))
         {
             return false;
         }
@@ -84,6 +85,24 @@ internal static class PlatformSignatures
         {
             return false; // a malformed signature the platform refuses outright
         }
+    }
+
+    /// <summary>
+    /// RFC 8017 section 8.2.2 step 1 for a signature about to go to the platform: exactly as long as the modulus and below it.
+    /// Some platforms (macOS) reduce an unreduced signature modulo n and accept it, which makes a second valid encoding of
+    /// every signature (Wycheproof "SignatureMalleability"); the library refuses it on every platform. Public data only.
+    /// </summary>
+    public static bool RsaSignatureInRange(ReadOnlySpan<byte> modulus, ReadOnlySpan<byte> signature)
+    {
+        ReadOnlySpan<byte> n = Trim(modulus);
+        return signature.Length == n.Length && signature.SequenceCompareTo(n) < 0;
+    }
+
+    /// <summary><see cref="RsaSignatureInRange(ReadOnlySpan{byte}, ReadOnlySpan{byte})"/> for a key given as its DER RSAPublicKey (RFC 8017 appendix A.1.1).</summary>
+    public static bool RsaSignatureInRange(PublicKeyInfo key, ReadOnlySpan<byte> signature)
+    {
+        var r = new Asn1Reader(key.KeyBits.Span, Asn1Rules.Ber);
+        return RsaSignatureInRange(r.ReadSequence().ReadUnsignedIntegerBytes(), signature);
     }
 
     private static byte[] Trim(ReadOnlySpan<byte> value)
