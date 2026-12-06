@@ -30,6 +30,37 @@ BouncyCastle.Cryptography 2.7.0, Konscious.Security.Cryptography.Argon2 1.3.1, I
 System.Security.Cryptography.Pkcs 10.0.14, NSec.Cryptography 26.4.0 (native-backed: reported, not gating). They are restored
 and called through their public API only.
 
+## Results: 1.0 release gate (publishable except where marked)
+
+Run by `tools/gate-rows.sh` (groups `bench-core1`, `bench-core2`): BenchmarkDotNet in-process with the quick iteration counts (2 warm-ups, 6 iterations; the 0.5 post-quantum rows above used the default counts), exclusive benchmark leases, .NET 10.0.403, BouncyCastle 2.7.0 as the gating comparator (Konscious 1.3.1 and Isopoh 2.0.0 for Argon2, `System.Formats.Asn1` for ASN.1), NSec 26.4.0 native-backed. Ratio is ours / comparator. The post-quantum rows did not change since 0.5 and are not repeated.
+
+- **x64:** AMD Ryzen 9 7950X3D, 24 schedulable cores. `bench-core2`: publishable (CPU busy mean 7.1%, worst 5 s sample 11.6%). `bench-core1`: **not publishable by the rule**: mean 7.2% but one 5 s sample at 15.3% (limit 15%) in the first minute, when another tenant's `qemu-system-x86` used about 125% of a core; the numbers are reported as indicative-grade.
+- **arm64:** Apple M2, 8 cores, 91% to 92% idle before each run. `bench-core1` ran in two parts, because the SHA-3 comparator row calls the platform's SHA-3, which macOS lacks, and stopped the first part there; the second part ran the rest. SHA-3 is not measured on arm64 (the fallback is used there in production, so this row is a platform comparison only).
+
+| Area | x64 geomean (worst row) | arm64 geomean (worst row) |
+|---|---|---|
+| Ed25519 sign / verify / keygen | 0.57 / 0.87 / 0.59; NSec 1.27 / 1.45 / 0.56 | 0.49 / 0.89 / 0.54; NSec 1.04 / 1.35 / 0.75 |
+| Ed448 sign / verify / keygen | 0.51 / 0.62 / 0.49 | 0.65 / 0.90 / 0.63 |
+| X25519 / X448 agreement | 0.70 / 0.50; NSec 1.42 | 0.77 / 0.73; NSec 1.29 |
+| OCB, EAX (geomean; worst) | 0.19 (0.69) | 0.12 (0.30) |
+| AES key wrap / unwrap | **1.42 / 1.35** (accepted deviation) | 0.30 / 0.30 |
+| Camellia CBC encrypt / decrypt | **2.26** / 1.13 (accepted deviation) | **2.27** / 1.16 (accepted deviation) |
+| Argon2 vs Konscious, Isopoh | 0.14 to 0.22 (BC); native NSec 1.12 | 0.34 to 0.53; native NSec 1.31 |
+| scrypt | 0.88 (worst 0.94); NSec 1.18 | 0.89; NSec 0.90 |
+| ASN.1 certificate / 50k-element SEQUENCE vs `AsnReader` | 0.91 / 0.90 | 1.10 / 1.02 |
+| ChaCha20-Poly1305 fallback (not gated; runs only on platform gaps) | 1.45 against BC, 0.44 to 12.9 against the platform | 0.83 against the platform |
+| SHA-3 fallback (not gated) | 0.69 | not measured |
+| X.509 parse / verify | 0.43 / 0.83 (worst 1.60, ECDSA P-256) | 0.44 / 0.31 |
+| CMS sign / verify / envelope | 0.16 / 0.26 (worst 1.58, ECDSA P-256) / 0.46 | 0.34 / 0.17 / 0.10 |
+| PKCS#12 load / PKCS#8 decrypt | 0.19 / 0.21 | 0.11 / 0.20 |
+| Certificate path validation | 0.84; native `X509Chain` 1.21 | 0.56; native 0.55 |
+| RFC 3161 time-stamp verify | 0.86 (worst 1.57, ECDSA P-256) | 0.34 (worst 1.10) |
+| OpenPGP sign / verify / password encrypt / decrypt | 0.17 (worst 0.87) | 0.13 (worst 0.85) |
+
+The legacy decrypt-only ciphers are report-only: on x64 Blowfish 17x and CAST5 14 to 15x BouncyCastle (no secret-indexed table), IDEA 1.3x. On arm64 the same rows are 12x geomean, worst 37.7x.
+
+Bars: every gated area meets 1.0 and 1.25 on arm64 except the Camellia encrypt row (accepted deviation). On x64 the rows above the bar are the accepted deviations: AES key wrap (1.42 and 1.35), Camellia encrypt (2.34) and the ECDSA P-256 verification rows (1.57 to 1.60). Allocations: the curve and symmetric span operations allocate 0 to 2 bytes per call; ASN.1 certificate parse 448 bytes against 1,816 for `AsnReader`.
+
 ## Results: 0.5 release gate (publishable)
 
 BouncyCastle 2.7.0 is the gating comparator; the platform's own implementation, where it has one, is reported as native-backed. Every group ran as an exclusive benchmark job on an otherwise idle machine, `DOTNET 10.0.403`, BenchmarkDotNet in-process, default iteration counts.
