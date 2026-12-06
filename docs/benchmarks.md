@@ -59,7 +59,7 @@ Run by `tools/gate-rows.sh` (groups `bench-core1`, `bench-core2`): BenchmarkDotN
 
 The legacy decrypt-only ciphers are report-only: on x64 Blowfish 17x and CAST5 14 to 15x BouncyCastle (no secret-indexed table), IDEA 1.3x. On arm64 the same rows are 12x geomean, worst 37.7x.
 
-Bars: every gated area meets 1.0 and 1.25 on arm64 except the Camellia encrypt row (accepted deviation). On x64 the rows above the bar are the accepted deviations: AES key wrap (1.42 and 1.35), Camellia encrypt (2.34) and the ECDSA P-256 verification rows (1.57 to 1.60). Allocations: the curve and symmetric span operations allocate 0 to 2 bytes per call; ASN.1 certificate parse 448 bytes against 1,816 for `AsnReader`.
+Bars: on arm64 every gated area is below 1.0 except Camellia encrypt (accepted deviation) and ASN.1, which is 1.06 at the quick counts (1.10 certificate, 1.02 large sequence; above the 1.0 bar, inside the 1.25 row limit); a full-count re-run is pending. On x64 the rows above the bar are the accepted deviations: AES key wrap (1.42 and 1.35), Camellia encrypt (2.34) and the ECDSA P-256 verification rows (1.57 to 1.60). Allocations: the curve and symmetric span operations allocate 0 to 2 bytes per call; ASN.1 certificate parse 448 bytes against 1,816 for `AsnReader`.
 
 ## Results: 0.5 release gate (publishable)
 
