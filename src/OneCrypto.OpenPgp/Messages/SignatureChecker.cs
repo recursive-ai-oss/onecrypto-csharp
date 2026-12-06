@@ -119,7 +119,7 @@ internal static class SignatureChecker
         PolicyDecision hashDecision;
         try
         {
-            hashDecision = policy.CheckHash(PgpAlgorithms.HashName(sig.Hash), CryptoUse.Verify, at);
+            hashDecision = policy.CheckHash(PgpAlgorithms.PolicyHashName(sig.Hash), CryptoUse.Verify, at);
         }
         catch (PgpException e)
         {

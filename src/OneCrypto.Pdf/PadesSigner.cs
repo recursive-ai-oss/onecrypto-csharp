@@ -297,9 +297,12 @@ public static class PadesAugmenter
             throw new PadesException(PadesError.InvalidArgument, "Level None is not a level to augment to.");
         }
 
-        if (options.Level >= PadesLevel.Timestamped && options.Timestamp is null)
+        // B-LTA always appends a new document time-stamp, so it always needs the function; B-T and B-LT need it only when a
+        // signature still lacks its signature time-stamp (checked where that is found), so an already time-stamped file
+        // is raised without one.
+        if (options.Level == PadesLevel.LongTermArchive && options.Timestamp is null)
         {
-            throw new PadesException(PadesError.NoTimestampFunction, $"Level {options.Level} needs a time-stamp function (B-LT needs the signature time-stamp B-T builds on).");
+            throw new PadesException(PadesError.NoTimestampFunction, "Level LongTermArchive appends a document time-stamp and needs a time-stamp function.");
         }
 
         if (options.Level >= PadesLevel.LongTerm && options.ValidationData is null)
@@ -360,6 +363,11 @@ public static class PadesAugmenter
                 continue;
             }
 
+            if (options.Timestamp is null)
+            {
+                throw new PadesException(PadesError.NoTimestampFunction, $"The signature {sig.FieldName} has no signature time-stamp and level {options.Level} needs one: pass a time-stamp function.");
+            }
+
             // RFC 3161 §2.4.1 and EN 319 122-1 §6.1.1: the imprint is the hash of the signature value octets.
             byte[] digest = CryptographicOperations.HashData(options.TimestampHash, signer.Signature.Span);
             TimeStampRequest request = TimeStampRequest.Create(new TimeStampRequestOptions
@@ -369,7 +377,7 @@ public static class PadesAugmenter
                 Nonce = TimeStampRequest.NewNonce(),
                 CertReq = true,
             });
-            byte[] answer = await options.Timestamp!(request, ct).ConfigureAwait(false);
+            byte[] answer = await options.Timestamp(request, ct).ConfigureAwait(false);
             TimeStampReport report = TimeStampVerifier.Verify(request, answer, new TimeStampVerifyOptions { Policy = options.ValidationData?.Policy ?? CryptoPolicy.Standard });
             CmsCheck? refused = report.Checks.FirstOrDefault(static c => c.Rule is "status" or "token" or "message-imprint" or "nonce" or "single-signer" or "signature" && c.Status is CmsCheckStatus.Failed or CmsCheckStatus.Unsupported);
             if (refused is not null || report.Token is null)

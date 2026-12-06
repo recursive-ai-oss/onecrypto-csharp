@@ -11,8 +11,16 @@ internal static class CadesArchive
     /// The hash of the signed data (§5.5.3 step 2): of the encapsulated content, or of the detached content. A detached signature without its content falls back to the
     /// message-digest attribute when it was made with the same algorithm (NOTE 1: the hash can come from an external trusted source); otherwise the content is required.
     /// </summary>
-    public static byte[] ContentHash(SignedData cms, SignerInfo si, HashAlgorithmName hash, ReadOnlyMemory<byte> detached)
+    public static byte[] ContentHash(SignedData cms, SignerInfo si, HashAlgorithmName hash, ReadOnlyMemory<byte> detached) => ContentHash(cms, si, hash, new DetachedContent(detached, null));
+
+    internal static byte[] ContentHash(SignedData cms, SignerInfo si, HashAlgorithmName hash, DetachedContent d)
     {
+        ReadOnlyMemory<byte> detached = d.Bytes;
+        if (!cms.HasEncapsulatedContent && d.Hash(hash) is { } streamed)
+        {
+            return streamed;
+        }
+
         if (cms.HasEncapsulatedContent)
         {
             return CryptographicOperations.HashData(hash, cms.EncapsulatedContent.Span);

@@ -74,12 +74,20 @@ public sealed class GnuPGKeyInteropTests : IDisposable
         Task<string> err = p.StandardError.ReadToEndAsync();
         var ms = new MemoryStream();
         Task copy = p.StandardOutput.BaseStream.CopyToAsync(ms);
-        if (stdin is not null)
+        try
         {
-            p.StandardInput.BaseStream.Write(stdin);
+            if (stdin is not null)
+            {
+                p.StandardInput.BaseStream.Write(stdin);
+            }
+
+            p.StandardInput.Close();
+        }
+        catch (IOException)
+        {
+            // gpg refused the request and exited before reading its input; its exit code and message say why.
         }
 
-        p.StandardInput.Close();
         p.WaitForExit();
         copy.Wait();
         return (p.ExitCode, ms.ToArray(), err.Result);

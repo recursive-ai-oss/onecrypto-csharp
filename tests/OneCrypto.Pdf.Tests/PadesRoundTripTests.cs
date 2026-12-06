@@ -254,6 +254,29 @@ public class PadesRoundTripTests
     }
 
     [Fact]
+    public async Task AnAlreadyTimestampedFileIsRaisedToLongTermWithoutATimestampFunctionButTheFunctionIsRequiredWhenAStampIsNeeded()
+    {
+        TestSigner signer = Kit.Signer(KeyKind.P256);
+        DateTimeOffset at = Kit.Now;
+        byte[] bb = Sign(signer, Options(PadesLevel.Basic, at));
+        PadesValidationData data = Kit.Validation(at, FreshRevocation(at, signer));
+
+        // B-B has no signature time-stamp, so B-T needs the function and says so before writing.
+        var needed = await Assert.ThrowsAsync<PadesException>(async () => await PadesAugmenter.AugmentAsync(bb, new PadesAugmentOptions { Level = PadesLevel.Timestamped }));
+        Assert.Equal(PadesError.NoTimestampFunction, needed.Reason);
+        // B-LTA always appends a document time-stamp.
+        var lta = await Assert.ThrowsAsync<PadesException>(async () => await PadesAugmenter.AugmentAsync(bb, new PadesAugmentOptions { Level = PadesLevel.LongTermArchive, ValidationData = data }));
+        Assert.Equal(PadesError.NoTimestampFunction, lta.Reason);
+
+        byte[] bt = await PadesAugmenter.AugmentAsync(bb, new PadesAugmentOptions { Level = PadesLevel.Timestamped, Timestamp = Kit.Tsa(at) });
+        // Already B-T: the store is added with no function, and no stamp is requested.
+        byte[] blt = await PadesAugmenter.AugmentAsync(bt, new PadesAugmentOptions { Level = PadesLevel.LongTerm, ValidationData = data });
+        Assert.Equal(PadesLevel.LongTerm, Verify(blt, Kit.Verify(at.AddHours(1))).Signatures.Single().Level);
+        // And B-T on B-T is a no-op without one.
+        Assert.True((await PadesAugmenter.AugmentAsync(bt, new PadesAugmentOptions { Level = PadesLevel.Timestamped })).AsSpan().SequenceEqual(bt));
+    }
+
+    [Fact]
     public async Task ATimestampAuthorityThatAnswersWithTheWrongDataIsRefused()
     {
         TestSigner s = Kit.Signer(KeyKind.P256);

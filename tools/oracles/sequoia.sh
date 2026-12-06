@@ -8,7 +8,7 @@ export PATH=$HOME/.cargo/bin:$PATH
 # sequoia-openpgp-ipc's build script needs the Cap'n Proto compiler: take the distro package, extracted user-locally.
 capdir=$ORACLES/capnproto-distro
 if [ ! -x "$capdir/usr/bin/capnp" ]; then
-  mkdir -p "$capdir/dl" && (cd "$capdir/dl" && apt-get download capnproto libcapnp-dev libcapnp-1.0.1 2>/dev/null || apt-get download capnproto)
+  mkdir -p "$capdir/dl" && (cd "$capdir/dl" && apt-get download capnproto libcapnp-dev $(apt-cache depends capnproto | sed -n "s/^ *Depends: \(libcapnp-[0-9.]*\)$/\1/p"))
   for d in "$capdir"/dl/*.deb; do dpkg -x "$d" "$capdir"; done
 fi
 export PATH=$capdir/usr/bin:$PATH LD_LIBRARY_PATH=$capdir/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}

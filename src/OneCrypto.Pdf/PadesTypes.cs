@@ -196,7 +196,7 @@ public sealed class PadesAugmentOptions
     /// <summary>The level to reach for every signature in the file (default <see cref="PadesLevel.LongTermArchive"/>).</summary>
     public PadesLevel Level { get; init; } = PadesLevel.LongTermArchive;
 
-    /// <summary>The time-stamp authority function. Required for Timestamped and LongTermArchive.</summary>
+    /// <summary>The time-stamp authority function. Required for LongTermArchive (it always appends a document time-stamp) and for any level when a signature still lacks its signature time-stamp; optional when every signature already has one and nothing new is stamped. A missing function that is needed raises <see cref="PadesException"/> with <see cref="PadesError.NoTimestampFunction"/> before anything is written.</summary>
     public PadesTimestampFunction? Timestamp { get; init; }
 
     /// <summary>Hash of the time-stamp message imprints (default SHA-256).</summary>

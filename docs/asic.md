@@ -11,7 +11,18 @@
 | ASiC-E, CAdES | any number of files | `META-INF/ASiCManifest*.xml` listing digests, each signed by `META-INF/signature*.p7s` | `AsicSigner.SignExtendedAsync`, `AddSignatureAsync` |
 | ASiC-E, time-stamp | any number of files | an ASiCManifest signed by a time-stamp token (`META-INF/timestamp*.tst`) | `AsicSigner.TimestampExtendedAsync` |
 
-`AsicSigner.AugmentAsync` raises the contained CAdES signatures with `CadesAugmenter` (B-T, B-LT, B-LTA), keeping the data objects and manifests byte-identical. A time-stamp-only long-term chain (ASiCArchiveManifest, EN 319 162-1 §A.7) is not written or evaluated.
+`AsicSigner.AugmentAsync` raises the contained CAdES signatures with `CadesAugmenter` (B-T, B-LT, B-LTA), keeping the data objects and manifests byte-identical. Long-term chains are in the next section.
+
+## Archive manifests (long-term chains)
+
+`AsicArchive.AddAsync(container, options)` writes the first `META-INF/ASiCArchiveManifest.xml` and its time-stamp token (`META-INF/timestamp001.tst`, numbered on) and renews an existing chain (EN 319 162-1 §A.7):
+
+- The manifest digests every `META-INF` entry and every data file that no earlier manifest digests, and names the previous manifest and token, so each token covers everything before it. Renewing renames the current manifest to `ASiCArchiveManifestNNN.xml` and its token to `timestampNNN.tst`; files an earlier manifest already digests are not written again.
+- The `Rootfile` attribute of a data object is read and written.
+- The time-stamp token is built over the manifest octets, and the revocation data of its authority is collected into the token (CMS certificates, CRLs, OCSP responses) the way `CadesAugmenter` does for a signature time-stamp.
+- The same rules apply to ASiC-S and ASiC-E, whatever the evidence kind.
+
+Verification (`AsicReport.ArchiveTimeStamps`): every manifest is read like any ASiCManifest, each digest is recomputed over the entry as stored, the chain is followed from the current manifest back through the renamed ones, and each token is checked over its manifest. A digest that differs, a missing entry, a link that does not lead to the previous manifest or a token that does not verify gives `BadArchiveManifest` or `ArchiveChainBroken` and the container `Invalid`. A good token whose authority cannot be trusted or whose revocation is not settled leaves the container `Indeterminate`. Removing the whole chain removes the evidence; it is not detectable by itself, and the report then lists no archive time-stamps. The signatures a chain covers are judged by the EN 319 102-1 process with the tokens as archive evidence (`ToValidationInputsAsync`); an ASiC-S time-stamp chain is judged by its tokens alone.
 
 ## The ZIP rules
 

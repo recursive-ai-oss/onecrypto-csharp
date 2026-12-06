@@ -52,6 +52,13 @@ internal static class PadesTarget
                 throw new InvalidOperationException("the report does not cover every signature");
             }
 
+            // The ETSI verdict through .AdES on the same file: one result per signature that has a signer, only typed results, a report that serialises.
+            PdfEtsiReport etsi = doc.ValidateEtsiAt(root is null ? [] : [root], reference);
+            if (etsi.Signatures.Count > doc.GetSignatures().Count || (etsi.Signatures.Count > 0 && etsi.Report is null))
+            {
+                throw new InvalidOperationException("the ETSI report does not match the signatures");
+            }
+
             foreach (PadesSignatureReport s in report.Signatures)
             {
                 if (s.Checks.Any(static c => c.Rule == "bridge-error"))
