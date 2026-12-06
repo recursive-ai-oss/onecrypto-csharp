@@ -45,7 +45,7 @@ Run by `tools/gate-rows.sh` (groups `bench-core1`, `bench-core2`): BenchmarkDotN
 | OCB, EAX (geomean; worst) | 0.19 (0.69) | 0.12 (0.30) |
 | AES key wrap / unwrap | **1.42 / 1.35** (accepted deviation) | 0.30 / 0.30 |
 | Camellia CBC encrypt / decrypt | **2.26** / 1.13 (accepted deviation) | **2.27** / 1.16 (accepted deviation) |
-| Argon2 vs Konscious, Isopoh | 0.14 to 0.22 (BC); native NSec 1.12 | 0.34 to 0.53; native NSec 1.31 |
+| Argon2 (fastest of BouncyCastle, Konscious, Isopoh) | 0.40 (worst 0.40); native NSec 1.12 | 0.47 (worst 0.53); native NSec 1.31 |
 | scrypt | 0.88 (worst 0.94); NSec 1.18 | 0.89; NSec 0.90 |
 | ASN.1 certificate / 50k-element SEQUENCE vs `AsnReader` | 0.91 / 0.90 | 1.10 / 1.02 |
 | ChaCha20-Poly1305 fallback (not gated; runs only on platform gaps) | 1.45 against BC, 0.44 to 12.9 against the platform | 0.83 against the platform |
