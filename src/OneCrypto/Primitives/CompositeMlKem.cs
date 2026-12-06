@@ -130,7 +130,15 @@ public static class CompositeMlKem
         }
 
         int c = (point.Length - 1) / 2;
-        return ECDiffieHellman.Create(new ECParameters { Curve = curve, Q = new ECPoint { X = point.Slice(1, c).ToArray(), Y = point.Slice(1 + c, c).ToArray() } });
+        try
+        {
+            return ECDiffieHellman.Create(new ECParameters { Curve = curve, Q = new ECPoint { X = point.Slice(1, c).ToArray(), Y = point.Slice(1 + c, c).ToArray() } });
+        }
+        catch (PlatformNotSupportedException e)
+        {
+            // Windows reports a point that is not on the curve as an unsupported curve; for a received ciphertext that is a malformed point.
+            throw new CryptographicException("The elliptic-curve point is not on the curve.", e);
+        }
     }
 }
 

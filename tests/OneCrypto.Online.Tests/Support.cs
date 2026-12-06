@@ -215,7 +215,9 @@ internal sealed class TestServer : IDisposable
                     RequestLines.Add(lines[0]);
                 }
 
-                byte[]? reply = handler(lines[0], headers, body);
+                // A handler may block on purpose (a silent server); a dedicated thread keeps it from starving the pool the client's timers run on.
+                string requestLine = lines[0];
+                byte[]? reply = await Task.Factory.StartNew(() => handler(requestLine, headers, body), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).ConfigureAwait(false);
                 if (reply is not null)
                 {
                     await s.WriteAsync(reply, _stop.Token);
