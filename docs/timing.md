@@ -569,3 +569,13 @@ Results (heavy lease on a shared Linux x64 host, AMD Ryzen 9 7950X3D, 4 cores, l
 | self-check (leaky compare / `FixedTimeEquals`) | 100,000 | 986.5 / 2.08 | flagged / clean | harness sees a leak |
 
 Not measured: arm64, a publishable exclusive run, and the JIT disassembly of the unwrap glue (the secret-dependent work is in the core X25519 and ML-KEM methods whose compiled form is recorded above).
+
+## Results: 1.0 release gate, x64 (publishable)
+
+Run by `tools/gate-rows.sh` as exclusive benchmark jobs with full-opt JIT, AMD Ryzen 9 7950X3D (24 schedulable cores), .NET 10.0.403, threshold 4.5, a control beside each secret target. Group `timing-classical`: CPU busy during the run mean 5.1%, worst 5-second sample 8.3% (limits 8% / 15%). The RSA PKESK residual target is left out (no timing claim).
+
+- **Every target of the group passes except one**: 14 primitives with all their operations (Camellia-128/256, CAST5, IDEA, Twofish-128/256, AES-OCB/EAX/KW, ChaCha20-Poly1305, OpenPgpSecretKeyUnlock, CmsCbc, Argon2i) at 1,000,000 calls, Ed25519, Ed448, X25519 and X448 at 500,000 (largest values 1.79, 0.83, 2.78, 2.86), Blowfish (five targets) at 100,000 calls, the five OpenPGP session-key checksum targets at 1,000,000 (largest 2.02). Largest value among the passing targets: 3.77 (CAST5), 3.75 (Twofish-256), 3.2 (AES-OCB).
+- **Flag: ChaCha20-Poly1305 `decrypt-wrong-tag-key-100B`**, max |t| 44.9 at 1,000,000 calls (means 306.99 and 307.89 ns, both halves above 31), its control 2.0. Two re-runs in the same lease: 5.43 and 9.89 (means 303.6 / 303.7 and 303.5 / 303.5 ns, controls 1.25 and 1.65). The mean difference is under 0.3% and shrinks to 0.1 ns on the re-runs. The same target flagged in earlier 0.4 runs and was clean in others. Open: it is the platform's ChaCha20-Poly1305 on x64 Linux, not our fallback; no claim is made for it.
+- **SLH-DSA SHA2, x64**: SHA2-128f `sign-sk-prf` 2.81, `keygen-sk-seed` 2.29, `sign-sk-seed` 1.49, `-control` 2.29, `-matched` 2.44 (4,000 signatures each). SHA2-192f at fewer calls than the 0.5 runs (the lease ended first): `sign-sk-prf` 1.68 (1,500), `keygen-sk-seed` 1.62 (1,500), `sign-sk-seed-control` 1.80 (1,000), `sign-sk-seed-matched` 1.88 (1,000); SHA2-192f `sign-sk-seed` not run. These last five come from the same lease, run by hand after the group was cancelled, so there is no `publishable.txt` for them (the machine was otherwise idle).
+- **Age and glue, x64** (300,000 calls): age X25519 identity unwrap 1.56 (means 51,788 / 51,822 ns), X-Wing decapsulate 1.55.
+- **Not run:** arm64 (the Mac lease's results were lost before they were pulled; the run itself finished with no flag), the KEMRecipientInfo glue (unchanged code since the 0.5 release: 1.17 x64 at 0.5), the speed matrix on both machines.
