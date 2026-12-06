@@ -25,6 +25,10 @@ public class OpenSslAesModesInteropTests(ITestOutputHelper output)
         return home;
     }
 
+    // The install keeps its libraries in lib or lib64 depending on the platform; the library path must name the one that exists,
+    // or the binary would silently load the system's libcrypto instead of the pinned one.
+    private static string LibDir(string home) => Path.Combine(home, Directory.Exists(Path.Combine(home, "lib64")) ? "lib64" : "lib");
+
     private static string LibCrypto(string home)
     {
         foreach (string dir in new[] { "lib", "lib64" })
@@ -46,8 +50,8 @@ public class OpenSslAesModesInteropTests(ITestOutputHelper output)
     private static ProcessStartInfo OpenSsl(string home, params string[] args)
     {
         var psi = new ProcessStartInfo(Path.Combine(home, "bin", "openssl")) { RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true };
-        psi.Environment["LD_LIBRARY_PATH"] = Path.Combine(home, "lib");
-        psi.Environment["DYLD_LIBRARY_PATH"] = Path.Combine(home, "lib");
+        psi.Environment["LD_LIBRARY_PATH"] = LibDir(home);
+        psi.Environment["DYLD_LIBRARY_PATH"] = LibDir(home);
         foreach (string a in args)
         {
             psi.ArgumentList.Add(a);
@@ -93,7 +97,7 @@ public class OpenSslAesModesInteropTests(ITestOutputHelper output)
         var psi = new ProcessStartInfo("python3") { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
         psi.ArgumentList.Add(Path.Combine(TestFiles.Tools, "openssl_aead.py"));
         psi.Environment["OPENSSL_LIBCRYPTO"] = LibCrypto(home);
-        psi.Environment["LD_LIBRARY_PATH"] = Path.Combine(home, "lib");
+        psi.Environment["LD_LIBRARY_PATH"] = LibDir(home);
 
         using Process py = Process.Start(psi)!;
         Task<string> stderr = py.StandardError.ReadToEndAsync();

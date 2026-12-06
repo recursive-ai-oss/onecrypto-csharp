@@ -35,9 +35,11 @@ public class LegacyCipherInteropTests(ITestOutputHelper output)
             string outFile = Path.Combine(dir, "out");
             File.WriteAllBytes(inFile, input);
             var psi = new ProcessStartInfo(Path.Combine(home, "bin", "openssl")) { RedirectStandardOutput = true, RedirectStandardError = true };
-            psi.Environment["LD_LIBRARY_PATH"] = Path.Combine(home, "lib");
-            psi.Environment["DYLD_LIBRARY_PATH"] = Path.Combine(home, "lib");
-            psi.Environment["OPENSSL_MODULES"] = Path.Combine(home, "lib", "ossl-modules");
+            // The install puts its libraries in lib64 on some Linux layouts and in lib on others.
+            string lib = Path.Combine(home, Directory.Exists(Path.Combine(home, "lib64")) ? "lib64" : "lib");
+            psi.Environment["LD_LIBRARY_PATH"] = lib;
+            psi.Environment["DYLD_LIBRARY_PATH"] = lib;
+            psi.Environment["OPENSSL_MODULES"] = Path.Combine(lib, "ossl-modules");
             string[] fixedArgs = ["enc", "-provider", "legacy", "-provider", "default"];
             foreach (string a in fixedArgs.Concat(args).Concat(["-in", inFile, "-out", outFile]))
             {
