@@ -298,6 +298,40 @@ The post-quantum release was checked on x64 (Ubuntu-family Linux, AMD Ryzen 9 79
 | Constant time | `age X25519 identity` and `X-Wing (age mlkem768x25519)`, see [timing.md](timing.md#age-recipients-indicative) | X25519 unwrap max abs t 1.85, X-Wing decapsulation valid vs near-miss 1.75 (100,000 per class, x64, indicative) |
 | Large files | 1 GiB age encrypt and decrypt, peak resident memory | 1 GiB: peak RSS 41 to 44 MiB for encrypt and decrypt, X25519 and hybrid (x64, indicative) |
 
+## Release gate run (1.0): OpenPGP, file formats, enrollment, key backends
+
+Run on one tree (the head of the release branch) on Linux x64 (.NET 10.0.403, 8-core leases). Oracles as they report themselves: GnuPG 2.4.8 and 2.5.24 (built from the release tarballs with zlib and bzip2; compression lists `ZIP, ZLIB, BZIP2`), `sq` 1.5.0 (sequoia-openpgp 2.4.1, RustCrypto backend), `sqop` 0.38.0 (nettle backend, the interoperability suite's own build, and a second build on the pure-Rust backend with the experimental post-quantum algorithms), RNP 0.17.1 (Debian package, with the matching Botan 2), OpenPGP.js 6.3.2 (through our driver `tools/oracles/pgpjs6/sop.mjs`, Node.js 26.13.0), `gosop` 1.1.0 (GopenPGP 3.0.0), OpenSSL 3.5.9, age 1.4.0, rage 0.13.0, minisign 0.12, signify (OpenBSD, Debian 32-1.1build1), OpenSSH 10.2 `ssh-keygen`, SoftHSM2 2.6.1, Pebble 2.10.3, step-ca 0.30.2, globalsign/est 1.0.7.
+
+### OpenPGP
+
+| Row | Check | Result |
+|---|---|---|
+| Interoperability suite (251 tests, 14 sections) through `onecrypto sop`, with `sqop` (nettle), `sqop` (pure Rust, post-quantum) and `gosop` as drivers | scores per driver over all cells | `onecrypto` 1,368 success, 114 failure, 613 neutral, 9 unknown; `sqop` (nettle) 1,305 / 186 / 613; `sqop` (Rust) 1,412 / 73 / 613; `gosop` 1,281 / 210 / 613 |
+| Cells where Sequoia (either build) succeeds and we fail | the list of the 0.3 run | the same 59, none new: 36 RSA primary-key sizes, 6 RSA subkey verification sizes (1024 to 2047 bits), 9 RSA subkey decryption sizes, 5 SHA-1 collision signatures, 3 LibrePGP OCB production cells; each explained in [sop.md](sop.md#the-scoreboard) |
+| Cells where Sequoia and GnuPG agree and we fail | | none |
+| Post-quantum (RFC 9980) cells: 53 tests with ML-KEM, ML-DSA or SLH-DSA | ours / `sqop` (Rust) / `sqop` (nettle) / `gosop` | ours 97 success, 0 failure; Sequoia (Rust) 96 success, 1 failure; the nettle build and `gosop` 50 success, 47 failure each (no post-quantum support) |
+| `OneCrypto.OpenPgp.Tests` with GnuPG 2.5.24, `sq` 1.5.0 and `sqop` | total / failed / skipped | 777 / 0 / 0 (with GnuPG 2.4.8: 777 / 0 / 0) |
+| Key management and message matrices through `sop` against `sqop`, `gosop`, OpenPGP.js 6.3.2 | cells passed / failed / unsupported | `sqop` 366 / 4 / 12, `gosop` 285 / 6 / 103, OpenPGP.js 326 / 6 / 62; every failure is the `pq-subkey` profile (an ML-KEM subkey on a classical key), which none of the three can decrypt to; for `gosop` and OpenPGP.js the cell where they re-extract our certificate and compare it with ours also differs |
+| Keys and messages with GnuPG | `gpg-keys.sh` / `gpg-messages.sh` / `librepgp-interop.sh`, both directions | 2.5.24: 113 / 42 / 39 passed, 0 failed (16 not applicable, 2 skipped); 2.4.8: 115 / 42 / 35 passed, 0 failed (14 not applicable, 3 skipped) |
+| Keys and messages with RNP 0.17.1 | `rnp-keys.sh` and `rnp-messages.sh` | 93 and 54 passed, 0 failed (4 not applicable) |
+| 1 GiB through `onecrypto sop` (random input, SEIPD v2) | peak resident set | encrypt 47 MiB, decrypt 97 MiB, inline-sign 42 MiB, inline-verify 44 MiB; both round trips identical |
+
+The skips: GnuPG (2.4.8 and 2.5.24 alike) does not read a version 6 password-encrypted message (`unknown version 6`), the Kyber cases need GnuPG 2.5 (2.4.8 row), and RNP does not import version 5 keys.
+
+The `pq-subkey` cells are the documented behaviour of other tools (see [openpgp.md](openpgp.md)): GnuPG, `gosop`, OpenPGP.js and the nettle build of `sqop` import a certificate with an ML-KEM subkey and encrypt to its classical subkey, but cannot open a message addressed to the ML-KEM subkey.
+
+### File formats
+
+Run on the same tree: `OneCrypto.Files.Tests` 240 total, 240 passed, 0 failed, 0 skipped, with the C2SP CCTV age vectors (147 files at `50a8ecf2`) and the sigstore-conformance fixtures (`acb38c9e`) fetched. Our own runner over the 70 `bundle-verify` cases: 70 passed. age 1.4.0 and rage 0.13.0 both directions: 24 / 24 (X25519, hybrid `mlkem768x25519`, armor, ssh-ed25519, scrypt, ssh-rsa encrypt); minisign 0.12, signify and `ssh-keygen -Y`, both directions: 31 / 31. 1 GiB of random data through age: X25519 encrypt 3.5 s at 43.8 MiB peak, decrypt 3.5 s at 43.0 MiB; hybrid encrypt 22.5 s at 45.1 MiB, decrypt 4.7 s at 44.3 MiB; round trips identical.
+
+### Enrollment
+
+`OneCrypto.Online.Tests` against Pebble 2.10.3, step-ca 0.30.2 (SCEP), the globalsign EST server, OpenSSL 3.5.9's CMP mock and Let's Encrypt staging: 477 total, 476 passed, 0 failed, 1 skipped (the CSC fixture recorder, which runs only when a target directory is named). That includes every Pebble flow listed in [enrollment.md](enrollment.md) and the ML-DSA-65 CMP exchanges. The staging run made one throwaway account and one order for a name nobody here controls, read the authorization (`tls-alpn-01`, `dns-01`, `http-01`, `dns-persist-01`; ARI offered) and deactivated the account; nothing was recorded. Pebble refuses an ML-DSA-65 certificate request (`badCSR`: its Go verifier does not know the algorithm), so the ACME client reports why and falls back to ECDSA P-256. step-ca answers SCEP `GetCert` with HTTP 500 and the client reports `Rejected`.
+
+### Key backends
+
+`OneCrypto.Keys.Tests`: 184 total, 0 failed; GnuPG 2.4.8 as the agent: 179 passed, 5 skipped; GnuPG 2.5.24: 180 passed, 4 skipped. SoftHSM2 2.6.1 (PKCS #11), gpg-agent, OpenSSH 10.2 `ssh-agent` and the CSC test service all run; the 14 two-phase tests (prepare in one process, sign in a second with the token or the agent, complete in a third) and the 7 CSC tests pass. The skips: one test that needs a mechanism SoftHSM2 has; three Sequoia cross-checks when `sqop` is not supplied; Ed448 under GnuPG 2.4.8.
+
 ## AdES validation, Trusted Lists and qualification
 
 - **Validation process** (`tests/OneCrypto.AdES.Tests/Validation`): cases written against EN 319 102-1 text for each process and sub-indication, including an expired signer rescued by a signature time-stamp, revoked before and after the proof of existence, a weak algorithm with and without an archive time-stamp, and missing revocation data answering `INDETERMINATE/TRY_LATER`.

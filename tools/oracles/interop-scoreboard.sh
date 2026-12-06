@@ -12,6 +12,7 @@ wrap=$OUT/onecrypto-sop; printf '#!/bin/sh\nexec dotnet "%s" sop "$@"\n' "$(cd "
 declare -A DRIVERS=(
   [onecrypto]="$wrap"
   [sqop-0.38.0]="$ORACLES/sequoia-sop-nettle/bin/sqop"
+  [sqop-rust-0.38.0]="$ORACLES/sequoia-sop-rust-0.38.0/bin/sqop"
   [gosop-1.1.0]="$ORACLES/gosop-v1.1.0/gosop"
   [sop-openpgp-js-0.1.1]="$ORACLES/pgpjs-sop-0.1.1/node_modules/.bin/sop-openpgp"
 )
