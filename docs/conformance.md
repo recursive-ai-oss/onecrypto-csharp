@@ -324,6 +324,19 @@ The `pq-subkey` cells are the documented behaviour of other tools (see [openpgp.
 
 Run on the same tree: `OneCrypto.Files.Tests` 240 total, 240 passed, 0 failed, 0 skipped, with the C2SP CCTV age vectors (147 files at `50a8ecf2`) and the sigstore-conformance fixtures (`acb38c9e`) fetched. Our own runner over the 70 `bundle-verify` cases: 70 passed. age 1.4.0 and rage 0.13.0 both directions: 24 / 24 (X25519, hybrid `mlkem768x25519`, armor, ssh-ed25519, scrypt, ssh-rsa encrypt); minisign 0.12, signify and `ssh-keygen -Y`, both directions: 31 / 31. 1 GiB of random data through age: X25519 encrypt 3.5 s at 43.8 MiB peak, decrypt 3.5 s at 43.0 MiB; hybrid encrypt 22.5 s at 45.1 MiB, decrypt 4.7 s at 44.3 MiB; round trips identical.
 
+### arm64 (Apple M2, macOS, .NET 10.0.403)
+
+| Check | Result |
+|---|---|
+| `OneCrypto.OpenPgp.Tests` (no GnuPG, Sequoia or RNP on the machine, so the oracle-gated tests skip) | 777 total, 0 failed, 35 skipped. A first run failed 9 tests, every RFC 9980 key and message that uses SHA3-256: macOS has no SHA-3 in the platform, and OpenPGP hashing asked the platform for it. Fixed by computing SHA3-256 and SHA3-512 with the core Keccak fallback when the platform lacks them, and by naming the hash for policy checks without asking the platform. |
+| `OneCrypto.Files.Tests` (CCTV age 147 files, sigstore-conformance fixtures at `acb38c9e`) | 240 total, 240 passed, 0 failed, 0 skipped |
+| sigstore-conformance `bundle-verify`, our runner | 70 / 70 |
+| age 1.4.0 and rage 0.13.0 (darwin-arm64 releases), both directions | 24 / 24 |
+| minisign 0.12 and `ssh-keygen -Y` (OpenSSH 10.3), both directions | 26 / 26; the 5 signify cells did not run (signify has no macOS build here) |
+| 1 GiB through age, peak resident set | X25519 encrypt 49.8 MiB (2.1 s), decrypt 48.0 MiB (2.4 s); hybrid encrypt 50.5 MiB (2.5 s), decrypt 49.3 MiB (2.7 s); round trips identical |
+
+The age, rage and minisign release archives were fetched on the machine; their SHA-256 digests as downloaded: age `4df1e454…4876`, rage `d2a49d2b…4a7a`, minisign `89000b19…aac63`.
+
 ### Enrollment
 
 `OneCrypto.Online.Tests` against Pebble 2.10.3, step-ca 0.30.2 (SCEP), the globalsign EST server, OpenSSL 3.5.9's CMP mock and Let's Encrypt staging: 477 total, 476 passed, 0 failed, 1 skipped (the CSC fixture recorder, which runs only when a target directory is named). That includes every Pebble flow listed in [enrollment.md](enrollment.md) and the ML-DSA-65 CMP exchanges. The staging run made one throwaway account and one order for a name nobody here controls, read the authorization (`tls-alpn-01`, `dns-01`, `http-01`, `dns-persist-01`; ARI offered) and deactivated the account; nothing was recorded. Pebble refuses an ML-DSA-65 certificate request (`badCSR`: its Go verifier does not know the algorithm), so the ACME client reports why and falls back to ECDSA P-256. step-ca answers SCEP `GetCert` with HTTP 500 and the client reports `Rejected`.

@@ -90,7 +90,7 @@ internal static class KeySignatures
         }
 
         PgpHashAlgorithm h = hash ?? SignatureBuilder.DefaultHash(signerKey);
-        PolicyDecision d = policy.CheckHash(PgpAlgorithms.HashName(h), CryptoUse.Sign, now);
+        PolicyDecision d = policy.CheckHash(PgpAlgorithms.PolicyHashName(h), CryptoUse.Sign, now);
         if (d.Verdict == PolicyVerdict.Rejected)
         {
             throw new PgpException(PgpFailure.PolicyViolation, d.Reason);

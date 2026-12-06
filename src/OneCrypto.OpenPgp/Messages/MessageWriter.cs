@@ -32,7 +32,7 @@ internal sealed class SignatureBuilder : IDisposable
             throw new PgpException(PgpFailure.PolicyViolation, $"{_hash} is accepted when verifying old signatures but is not used for new ones.");
         }
 
-        PolicyDecision d = policy.CheckHash(PgpAlgorithms.HashName(_hash), CryptoUse.Sign, now);
+        PolicyDecision d = policy.CheckHash(PgpAlgorithms.PolicyHashName(_hash), CryptoUse.Sign, now);
         if (d.Verdict == PolicyVerdict.Rejected)
         {
             throw new PgpException(PgpFailure.PolicyViolation, d.Reason);

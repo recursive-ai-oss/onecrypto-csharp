@@ -43,6 +43,17 @@ internal static class PgpAlgorithms
         _ => throw new PgpException(PgpFailure.Unsupported, $"The hash algorithm {(byte)hash} ({hash}) is not supported on this platform."),
     };
 
+    /// <summary>
+    /// The hash's name for policy decisions. Unlike <see cref="HashName"/> it does not depend on the platform computing the hash: SHA3-256 and SHA3-512 are
+    /// computed by <see cref="PgpHash"/> where the platform has none, and the policy must judge them the same everywhere.
+    /// </summary>
+    internal static HashAlgorithmName PolicyHashName(PgpHashAlgorithm hash) => hash switch
+    {
+        PgpHashAlgorithm.Sha3256 => HashAlgorithmName.SHA3_256,
+        PgpHashAlgorithm.Sha3512 => HashAlgorithmName.SHA3_512,
+        _ => HashName(hash),
+    };
+
     internal static int HashSize(PgpHashAlgorithm hash) => hash switch
     {
         PgpHashAlgorithm.Md5 => 16,

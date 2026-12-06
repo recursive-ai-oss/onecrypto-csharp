@@ -416,7 +416,7 @@ public sealed class TrustNetwork
 
             try
             {
-                PolicyDecision d = _policy.CheckHash(PgpAlgorithms.HashName(s.Hash), CryptoUse.Verify, DateTimeOffset.FromUnixTimeSeconds(created));
+                PolicyDecision d = _policy.CheckHash(PgpAlgorithms.PolicyHashName(s.Hash), CryptoUse.Verify, DateTimeOffset.FromUnixTimeSeconds(created));
                 if (d.Verdict == PolicyVerdict.Rejected)
                 {
                     return d.Reason + " " + d.Reference;
