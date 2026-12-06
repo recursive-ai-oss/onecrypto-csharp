@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Numerics;
 using System.Security.Cryptography;
 using RecursiveAI.OneCrypto.OpenPgp.Packets;
+using RecursiveAI.OneCrypto.Primitives.Fallback;
 
 namespace RecursiveAI.OneCrypto.OpenPgp;
 
@@ -14,6 +15,9 @@ internal sealed class PgpHash : IDisposable
 {
     private readonly IncrementalHash? _platform;
     private readonly BlockHash? _managed;
+    private KeccakXof _sha3;
+    private readonly int _sha3Rate;
+    private readonly int _sha3Size;
 
     internal PgpHash(PgpHashAlgorithm hash)
     {
@@ -24,6 +28,17 @@ internal sealed class PgpHash : IDisposable
                 break;
             case PgpHashAlgorithm.Ripemd160:
                 _managed = new Ripemd160Engine();
+                break;
+            // SHA3-256 and SHA3-512 where the platform has no SHA-3 (macOS): the sponge from the core fallbacks. Public data, no secret input.
+            case PgpHashAlgorithm.Sha3256 when !SHA3_256.IsSupported:
+                _sha3Rate = Keccak.RateSha3_256;
+                _sha3Size = 32;
+                _sha3 = new KeccakXof(_sha3Rate, Keccak.SuffixSha3);
+                break;
+            case PgpHashAlgorithm.Sha3512 when !SHA3_512.IsSupported:
+                _sha3Rate = Keccak.RateSha3_512;
+                _sha3Size = 64;
+                _sha3 = new KeccakXof(_sha3Rate, Keccak.SuffixSha3);
                 break;
             default:
                 _platform = IncrementalHash.CreateHash(PgpAlgorithms.HashName(hash));
@@ -39,6 +54,10 @@ internal sealed class PgpHash : IDisposable
         {
             _platform.AppendData(data);
         }
+        else if (_sha3Size != 0)
+        {
+            _sha3.Absorb(data);
+        }
         else
         {
             _managed!.Append(data);
@@ -46,7 +65,23 @@ internal sealed class PgpHash : IDisposable
     }
 
     /// <summary>Returns the digest and leaves the hash ready for a new message.</summary>
-    internal byte[] Finish() => _platform is not null ? _platform.GetHashAndReset() : _managed!.Finish();
+    internal byte[] Finish()
+    {
+        if (_platform is not null)
+        {
+            return _platform.GetHashAndReset();
+        }
+
+        if (_sha3Size != 0)
+        {
+            byte[] digest = new byte[_sha3Size];
+            _sha3.Squeeze(digest);
+            _sha3 = new KeccakXof(_sha3Rate, Keccak.SuffixSha3);
+            return digest;
+        }
+
+        return _managed!.Finish();
+    }
 
     public void Dispose() => _platform?.Dispose();
 
