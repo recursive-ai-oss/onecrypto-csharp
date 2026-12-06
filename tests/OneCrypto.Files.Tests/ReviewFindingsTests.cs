@@ -98,4 +98,18 @@ public class ReviewFindingsTests
         using var ok = new AgeScryptIdentity("pw", 30);
         Assert.Equal(30, ok.MaxWorkFactor);
     }
+
+    // Found by fuzzing: a trusted comment ending in carriage returns lost one at every write and re-read, so the text that was parsed
+    // was not the text that a later reader would see.
+    [Theory]
+    [InlineData("abc\r\r\r")]
+    [InlineData("a\rb")]
+    public void ACommentWithABareCarriageReturnIsRefused(string trusted)
+    {
+        string signature = Convert.ToBase64String([(byte)'E', (byte)'d', .. new byte[72]]);
+        string global = Convert.ToBase64String(new byte[64]);
+        string text = $"untrusted comment: x\n{signature}\ntrusted comment: {trusted}\n{global}\n";
+        Assert.False(MinisignSignature.TryParse(text, out _));
+        Assert.True(MinisignSignature.TryParse(text.Replace(trusted, "abc", StringComparison.Ordinal), out _));
+    }
 }

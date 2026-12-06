@@ -62,8 +62,22 @@ internal static class SignifyText
         return lines[..n];
     }
 
-    public static string Comment(string line, string prefix) =>
-        line.StartsWith(prefix, StringComparison.Ordinal) ? line[prefix.Length..] : throw new MinisignFormatException(SignifyFormatError.Malformed, $"expected a line starting with \"{prefix}\"");
+    public static string Comment(string line, string prefix)
+    {
+        if (!line.StartsWith(prefix, StringComparison.Ordinal))
+        {
+            throw new MinisignFormatException(SignifyFormatError.Malformed, $"expected a line starting with \"{prefix}\"");
+        }
+
+        // A carriage return left after CRLF was normalised is a bare one inside the comment. It cannot survive a write and re-read
+        // (a trailing one would merge with the line break), and the trusted comment is signed byte for byte, so it is refused.
+        if (line.Contains('\r', StringComparison.Ordinal))
+        {
+            throw new MinisignFormatException(SignifyFormatError.Malformed, "a comment contains a bare carriage return");
+        }
+
+        return line[prefix.Length..];
+    }
 
     public static byte[] Base64(string line, int length)
     {
