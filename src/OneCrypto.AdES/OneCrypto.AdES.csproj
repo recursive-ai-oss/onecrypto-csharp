@@ -1,7 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <IsPackable>true</IsPackable>
     <Description>CAdES, XAdES, XML-DSig, ASiC and ETSI validation for OneCrypto. Cryptography (not cryptocurrency); unaffiliated with other products named OneCrypto.</Description>
+    <PackageTags>cryptography;cades;xades;pades;xmldsig;c14n;asic;etsi;eidas;trusted-list;eu-dss;nativeaot;trimmable</PackageTags>
   </PropertyGroup>
 
   <ItemGroup>

@@ -10,6 +10,8 @@
     <IsPackable>true</IsPackable>
     <PackageValidationBaselineVersion>0.5.0-preview.1</PackageValidationBaselineVersion>
     <PackAsTool>true</PackAsTool>
+    <!-- A tool should run on any newer .NET than the one it was built with. -->
+    <RollForward>Major</RollForward>
     <ToolCommandName>onecrypto</ToolCommandName>
     <PackageTags>cryptography;openpgp;sop;pgp;cli</PackageTags>
   </PropertyGroup>

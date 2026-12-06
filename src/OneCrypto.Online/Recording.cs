@@ -86,6 +86,14 @@ public sealed class RecordingTransport : ITransport
     private readonly object _gate = new();
     private readonly bool _keepRepeats;
 
+    /// <summary>Creates a recorder that lets a repeat of the same method, URI and body replace the earlier recording.</summary>
+    /// <param name="inner">The transport that does the real work.</param>
+    /// <param name="time">The clock for <see cref="RecordedExchange.RecordedAt"/>; the system clock when null.</param>
+    public RecordingTransport(ITransport inner, TimeProvider? time)
+        : this(inner, time, false)
+    {
+    }
+
     /// <summary>Creates a recorder.</summary>
     /// <param name="inner">The transport that does the real work.</param>
     /// <param name="time">The clock for <see cref="RecordedExchange.RecordedAt"/>.</param>
