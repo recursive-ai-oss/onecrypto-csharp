@@ -2,6 +2,7 @@
 
   <PropertyGroup>
     <IsPackable>true</IsPackable>
+    <PackageValidationBaselineVersion>1.0.0</PackageValidationBaselineVersion>
     <Description>age, minisign, signify, SSHSIG and Sigstore bundle verification for OneCrypto. Cryptography (not cryptocurrency); unaffiliated with other products named OneCrypto.</Description>
     <PackageTags>cryptography;age;minisign;signify;sshsig;sigstore;nativeaot;trimmable</PackageTags>
   </PropertyGroup>

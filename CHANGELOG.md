@@ -4,6 +4,21 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-09
+
+A patch release: no API changes. Every package is checked for compatibility against 1.0.0.
+
+### Fixed
+
+- `onecrypto scan` and the Markdown inventory report (`InventoryReportWriter.WriteMarkdown`) now say "1 item", "1 finding" and "1 cryptographic asset" instead of "1 items", "1 findings" and "1 assets".
+- The CMP client (`CmpClient`) sends each message with `Connection: close`. A CMP request is never repeated by the fetcher, so a message that went out on a pooled connection the server had just closed (OpenSSL's CMP mock server closes after every answer) failed with a connection reset. `HttpTransport` honours a `Connection: close` request header by closing the connection after that exchange.
+- `samples/08-sigstore-verify.cs` reports a bundle or trusted root it cannot read as a failed verification instead of crashing; the samples table lists every sample as shipped.
+
+### Changed
+
+- Documentation: the path-validation row of `docs/conformance.md` states the 1.0 status (stable, internal review only, no independent audit), the package-validation bullet of the 0.4 gate is marked as that gate's history, the install line in `docs/sop.md` no longer asks for `--prerelease`, and the README notes that the default policy's composite ML-DSA certificates are not yet read by OpenSSL 3.5 (pass `CryptoPolicy.Permissive` for classical keys). `GpgAgentClient.ListKeys` documents that the agent's key order is unspecified.
+- Package validation now compares all nine packages with their 1.0.0 release.
+
 ## [1.0.0] - 2026-12-06
 
 First stable release. The public API of every package follows semantic versioning from here; the packages published as previews keep the 0.5.0-preview.1 API as their compatibility baseline (additions only). New packages: `RecursiveAI.OneCrypto.AdES`, `RecursiveAI.OneCrypto.Files` and `RecursiveAI.OneCrypto.AzureKeyVault`. OneCrypto has not been independently audited.
@@ -258,10 +273,8 @@ First preview of `RecursiveAI.OneCrypto`, the core package. The API is not stabl
 - Platform gaps in AES-GCM, AES-CCM, named curves (for example Brainpool on macOS) and ML-KEM/ML-DSA keys now surface as `AlgorithmNotSupportedException` naming the algorithm and platform, never the platform's own `PlatformNotSupportedException`; the availability table lists AES-GCM and AES-CCM (macOS has no AES-CCM; AuthEnvelopedData defaults to AES-256-GCM and writes CCM only when asked).
 - Package metadata, package validation, NativeAOT and browser-wasm smoke apps, fuzz targets for every parser, and benchmarks against the managed libraries this one replaces.
 
-[Unreleased]: https://github.com/recursive-ai-oss/onecrypto-csharp/compare/v0.5.0-preview.1...HEAD
-[0.5.0-preview.1]: https://github.com/recursive-ai-oss/onecrypto-csharp/compare/v0.4.0-preview.2...v0.5.0-preview.1
-[0.4.0-preview.2]: https://github.com/recursive-ai-oss/onecrypto-csharp/compare/v0.4.0-preview.1...v0.4.0-preview.2
-[Unreleased]: https://github.com/recursive-ai-oss/onecrypto-csharp/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/recursive-ai-oss/onecrypto-csharp/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/recursive-ai-oss/onecrypto-csharp/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/recursive-ai-oss/onecrypto-csharp/compare/v0.5.0-preview.1...v1.0.0
 [0.5.0-preview.1]: https://github.com/recursive-ai-oss/onecrypto-csharp/compare/v0.4.0-preview.2...v0.5.0-preview.1
 [0.4.0-preview.2]: https://github.com/recursive-ai-oss/onecrypto-csharp/compare/v0.4.0-preview.1...v0.4.0-preview.2

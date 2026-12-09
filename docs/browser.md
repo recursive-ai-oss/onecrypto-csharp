@@ -48,7 +48,7 @@ verify (the validator refuses the path, with `Signature` as the deciding rule). 
 
 ## Results
 
-Latest run: Chrome for Testing headless shell 156.0.8078.80 (linux64), .NET 10.0.14 browser-wasm, Node 26.13.0, on a Linux x64 worker, with
+Latest run: Chrome for Testing headless shell 156.0.8078.80 (linux64), .NET 10.0.14 browser-wasm, Node 26.13.0, on a Linux x64 machine, with
 the Wycheproof and x509-limbo suites fetched (40 Wycheproof vectors per key group and the first four x509-limbo testcases of each category).
 Cases per area, pass / fail / skip:
 

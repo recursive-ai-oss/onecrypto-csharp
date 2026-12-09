@@ -29,6 +29,18 @@ public sealed class CmpProtectionTests
         return captured!;
     }
 
+    [Fact]
+    public void ACmpMessageAsksForItsOwnConnection()
+    {
+        // A CMP request is never repeated by the fetcher, so it must not travel on a pooled connection the server may have closed.
+        var net = new FakeNetwork(_ => Reply.Code(500));
+        using var ec = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using ISigningKey key = PrivateKey.FromECDsa(ec);
+        var client = new CmpClient(new Uri("https://cmp.test/"), new CmpOptions { Protection = CmpProtection.PasswordBasedMac("secret"u8.ToArray(), "ref1"u8.ToArray()), Fetcher = new Fetcher(net, new FetchOptions { Guard = NetworkGuard.AllowAll, Cache = null }) });
+        Assert.ThrowsAsync<EnrollmentException>(async () => await client.RequestCertificateAsync(CmpRequestType.Initialization, new CmpCertificateRequest { Subject = DistinguishedName.Parse("CN=cmp device"), Key = key })).GetAwaiter().GetResult();
+        Assert.Contains(net.Requests.Single().Headers, h => h.Key == "Connection" && h.Value == "close");
+    }
+
     [Theory]
     [InlineData(1)]
     [InlineData(10_000)]

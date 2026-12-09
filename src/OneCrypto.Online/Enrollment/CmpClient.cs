@@ -456,7 +456,10 @@ public sealed class CmpClient
             Uri = _url,
             Method = "POST",
             Body = wire,
-            Headers = [new("Content-Type", "application/pkixcmp")],
+            // Each CMP message is sent on a connection of its own. A CMP request is not safe to send twice (it carries a fresh nonce and may revoke),
+            // so the fetcher never repeats it, and a server that closed the previous exchange's kept-alive connection would otherwise reset the next
+            // request on the dead pooled connection.
+            Headers = [new("Content-Type", "application/pkixcmp"), new("Connection", "close")],
             Origin = UrlOrigin.Caller,
             MaxResponseBytes = _options.MaxResponseBytes,
             KeepErrorBody = true,

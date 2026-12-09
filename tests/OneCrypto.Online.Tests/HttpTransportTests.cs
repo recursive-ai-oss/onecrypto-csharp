@@ -138,6 +138,26 @@ public class HttpTransportTests
     }
 
     [Fact]
+    public async Task ARequestThatAsksForConnectionCloseIsSentThatWay()
+    {
+        var seen = new List<string?>();
+        using var server = new TestServer((_, headers, _) =>
+        {
+            lock (seen)
+            {
+                seen.Add(headers.TryGetValue("Connection", out string? c) ? c : null);
+            }
+
+            return TestServer.Response(200, "OK", [1]);
+        });
+        using var transport = new HttpTransport();
+        Fetcher f = Make(transport);
+        Assert.True((await f.FetchAsync(new FetchRequest { Uri = new Uri($"http://127.0.0.1:{server.Port}/"), Method = "POST", Body = new byte[] { 1 }, Headers = [new("Connection", "close")] })).IsSuccess);
+        Assert.True((await f.FetchAsync(new FetchRequest { Uri = new Uri($"http://127.0.0.1:{server.Port}/"), Method = "POST", Body = new byte[] { 1 } })).IsSuccess);
+        Assert.Equal(["close", null], seen);
+    }
+
+    [Fact]
     public async Task ABodyLongerThanTheLimitIsRefusedOverTheWire()
     {
         using var server = new TestServer((_, _, _) => TestServer.Response(200, "OK", new byte[10_000]));

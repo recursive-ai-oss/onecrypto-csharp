@@ -7,12 +7,14 @@ namespace RecursiveAI.OneCrypto.Scanning;
 /// <summary>Writes an <see cref="InventoryReport"/> as Markdown for people and as plain JSON for scripts. The CycloneDX bill of materials is <see cref="CbomWriter"/>.</summary>
 public static class InventoryReportWriter
 {
+    private static string Count(long n, string singular, string plural) => n == 1 ? "1 " + singular : n.ToString(System.Globalization.CultureInfo.InvariantCulture) + " " + plural;
+
     /// <summary>Writes the fix list, a summary by verdict and kind, and the items that could not be read, as Markdown.</summary>
     public static void WriteMarkdown(InventoryReport report, TextWriter w)
     {
         w.WriteLine("# Cryptographic inventory");
         w.WriteLine();
-        w.WriteLine($"Scanned {report.Statistics.ItemsExamined} items ({report.Statistics.BytesRead} bytes) at {report.ReferenceTime.UtcDateTime:yyyy-MM-dd HH:mm}Z: {report.Assets.Count} assets, {report.Findings.Count} findings, {report.Issues.Count} items not read.");
+        w.WriteLine($"Scanned {Count(report.Statistics.ItemsExamined, "item", "items")} ({Count(report.Statistics.BytesRead, "byte", "bytes")}) at {report.ReferenceTime.UtcDateTime:yyyy-MM-dd HH:mm}Z: {Count(report.Assets.Count, "asset", "assets")}, {Count(report.Findings.Count, "finding", "findings")}, {Count(report.Issues.Count, "item", "items")} not read.");
         w.WriteLine();
         w.WriteLine("## Fix list");
         w.WriteLine();

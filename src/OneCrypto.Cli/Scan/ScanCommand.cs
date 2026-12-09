@@ -245,9 +245,15 @@ internal static class ScanCommand
         .. CoreDetectors.Default,
     ];
 
-    private static void Summary(InventoryReport r, TextWriter w)
+    /// <summary>"1 item", "2 items", "0 items": the noun agrees with the count.</summary>
+    internal static string Count(long n, string singular, string plural) => n == 1 ? $"1 {singular}" : $"{n} {plural}";
+
+    internal static string SummaryLine(InventoryReport r) =>
+        $"{Count(r.Statistics.ItemsExamined, "item", "items")} scanned, {Count(r.Assets.Count, "cryptographic asset", "cryptographic assets")}, {Count(r.Findings.Count, "finding", "findings")}, {Count(r.Issues.Count, "item", "items")} not read.";
+
+    internal static void Summary(InventoryReport r, TextWriter w)
     {
-        w.WriteLine($"{r.Statistics.ItemsExamined} items scanned, {r.Assets.Count} cryptographic assets, {r.Findings.Count} findings, {r.Issues.Count} items not read.");
+        w.WriteLine(SummaryLine(r));
         foreach (Finding f in r.Findings.Take(50))
         {
             w.WriteLine($"{f.Severity.ToString().ToUpperInvariant(),-6} {f.Location}");

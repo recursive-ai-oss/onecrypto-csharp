@@ -84,6 +84,11 @@ public sealed class HttpTransport : ITransport, IDisposable
             {
                 message.Content.Headers.TryAddWithoutValidation("Content-Type", h.Value);
             }
+            else if (h.Key.Equals("Connection", StringComparison.OrdinalIgnoreCase) && h.Value.Equals("close", StringComparison.OrdinalIgnoreCase))
+            {
+                // The handler's own switch: it closes the connection after this exchange instead of returning it to the pool.
+                message.Headers.ConnectionClose = true;
+            }
             else
             {
                 userAgentSet |= h.Key.Equals("User-Agent", StringComparison.OrdinalIgnoreCase);

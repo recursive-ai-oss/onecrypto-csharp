@@ -37,8 +37,15 @@ public class GpgAgentTests : IClassFixture<GpgAgentFixture>
     {
         IReadOnlyList<GpgAgentKeyInfo> keys = Client().ListKeys();
         string[] expected = [.. _f.Keys.SelectMany(k => new[] { k.SignGrip, k.EncryptGrip })];
-        Assert.Equal(expected.Order(StringComparer.Ordinal), keys.Select(k => k.Keygrip).Order(StringComparer.Ordinal));
-        Assert.All(keys.Where(k => k.Keygrip != _f.Key("locked").SignGrip && k.Keygrip != _f.Key("locked").EncryptGrip), k => Assert.Equal(GpgAgentKeyProtection.None, k.Protection));
+        // The agent lists keys in the order of its key directory, which is not specified, so the keygrips are compared as a set. The agent may also hold a
+        // key the fixture did not record (a key another test generated, or one left by an Ed448 attempt of a gpg that cannot finish it), so every key the
+        // fixture made must be listed exactly once and anything else is only reported.
+        string[] listed = [.. keys.Select(k => k.Keygrip)];
+        Assert.Equal(listed.Length, listed.Distinct(StringComparer.Ordinal).Count());
+        string[] missing = [.. expected.Where(g => g.Length > 0 && !listed.Contains(g, StringComparer.OrdinalIgnoreCase))];
+        Assert.True(missing.Length == 0, "the agent does not list " + string.Join(", ", missing) + "; it lists " + string.Join(", ", listed.Order(StringComparer.Ordinal)));
+        GpgAgentKeyInfo[] ours = [.. keys.Where(k => expected.Contains(k.Keygrip, StringComparer.OrdinalIgnoreCase))];
+        Assert.All(ours.Where(k => k.Keygrip != _f.Key("locked").SignGrip && k.Keygrip != _f.Key("locked").EncryptGrip), k => Assert.Equal(GpgAgentKeyProtection.None, k.Protection));
         Assert.Equal(GpgAgentKeyProtection.Passphrase, keys.Single(k => k.Keygrip == _f.Key("locked").SignGrip).Protection);
         Assert.All(keys, k => Assert.False(k.IsOnToken));
     }

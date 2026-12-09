@@ -95,7 +95,7 @@ public sealed class GpgAgentClient
     /// <exception cref="AgentUnavailableException">No socket could be found.</exception>
     public string SocketPath => _options.SocketPath ?? GpgAgent.LocateSocket(_options.HomeDirectory) ?? throw new AgentUnavailableException(null, "No gpg-agent socket was found; is the agent running?");
 
-    /// <summary>Lists the secret keys the agent holds (<c>KEYINFO --list</c>).</summary>
+    /// <summary>Lists the secret keys the agent holds (<c>KEYINFO --list</c>), in the order the agent reports them; that order is not specified, so sort if you need one.</summary>
     /// <exception cref="AgentException">The agent is not there or answered badly.</exception>
     public IReadOnlyList<GpgAgentKeyInfo> ListKeys() => ListKeysAsync().AsTask().GetAwaiter().GetResult();
 

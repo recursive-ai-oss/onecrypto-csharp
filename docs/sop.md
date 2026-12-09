@@ -4,7 +4,7 @@
 
 ## Install and help
 
-    dotnet tool install --global RecursiveAI.OneCrypto.Cli --prerelease
+    dotnet tool install --global RecursiveAI.OneCrypto.Cli
 
 `onecrypto --help` lists the commands and `onecrypto sop --help` the sop subcommands; `onecrypto sop <subcommand> --help` (or `onecrypto sop help <subcommand>`) shows one subcommand's options. The draft defines no help option, so this is a convenience that exits 0 and writes to standard output.
 

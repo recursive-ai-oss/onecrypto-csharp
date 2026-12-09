@@ -25,6 +25,8 @@ byte[] message = Pgp.Encrypt(data, bob);                                        
 TimestampResult stamp = await Tsa.StampAsync(data, new Uri("https://tsa.example/"), [tsaRoot]);
 ```
 
+Under the default policy the dev CA and its certificates use composite ML-DSA keys, which OpenSSL 3.5 and most TLS servers cannot read yet; pass `CryptoPolicy.Permissive` to both calls (`Pki.CreateCa("Dev CA", CryptoPolicy.Permissive)`) for classical ones.
+
 Coming from another library: [BouncyCastle](docs/migrate/bouncycastle.md), [PgpCore](docs/migrate/pgpcore.md), [System.Security.Cryptography.Pkcs](docs/migrate/system-security-cryptography-pkcs.md).
 
 ## Security

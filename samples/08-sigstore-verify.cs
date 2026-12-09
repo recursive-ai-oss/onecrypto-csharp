@@ -6,7 +6,18 @@
 using RecursiveAI.OneCrypto;
 using RecursiveAI.OneCrypto.Files;
 
-SigstoreVerification result = Sigstore.Verify(File.ReadAllText(args[1]), File.ReadAllBytes(args[0]), args[3], args[4], File.ReadAllText(args[2]));
+SigstoreVerification result;
+try
+{
+    result = Sigstore.Verify(File.ReadAllText(args[1]), File.ReadAllBytes(args[0]), args[3], args[4], File.ReadAllText(args[2]));
+}
+catch (SigstoreParseException e)
+{
+    // A bundle or trusted root that cannot be read is a failed verification, not a crash.
+    Console.WriteLine($"not verified: {e.Message}");
+    return 1;
+}
+
 foreach (SigstoreCheck check in result.Checks)
 {
     Console.WriteLine($"{check.Status,-8} {check.Rule}: {check.Reason}");
