@@ -4,7 +4,7 @@
     <IsPackable>true</IsPackable>
     <!-- The last published version; a pack fails on an unintended breaking change against it. Bump after every release. -->
     <PackageValidationBaselineVersion>1.0.0</PackageValidationBaselineVersion>
-    <Description>Cryptography (not cryptocurrency) for .NET on the base class library alone: ASN.1, CMS, RFC 3161 time-stamps, X.509 and the cryptographic primitives the platform lacks. A clean-room alternative to BouncyCastle for formats and protocols. Unaffiliated with other products named OneCrypto.</Description>
+    <Description>Cryptography (not cryptocurrency) for .NET: OpenPGP, CMS, X.509, time-stamps, PDF and XML signatures, age and Sigstore, with one call for each common task and post-quantum keys by default. This core package: ASN.1, X.509, CMS, RFC 3161, PKCS and the primitives .NET lacks, on the base class library alone. A clean-room alternative to BouncyCastle. Unaffiliated with other products named OneCrypto.</Description>
     <PackageTags>cryptography;asn1;cms;pkcs7;rfc3161;timestamp;x509;pkcs8;pkcs12;ed25519;x25519;nativeaot;trimmable;bouncycastle;alternative</PackageTags>
   </PropertyGroup>
 

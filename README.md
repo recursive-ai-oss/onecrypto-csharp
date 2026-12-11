@@ -1,79 +1,127 @@
 # OneCrypto
 
-Cryptography (not cryptocurrency) for .NET: message formats, certificates and the primitives the platform lacks, written from the specifications on the base class library alone. OneCrypto is unaffiliated with other products named OneCrypto.
+**Cryptography (not cryptocurrency) for .NET: OpenPGP, CMS, X.509,
+time-stamps, PDF and XML signatures, age and Sigstore, with one call for
+each common task and post-quantum keys by default.** Pure managed code on
+the base class library alone, written from the specifications: a
+clean-room alternative to BouncyCastle that is faster on most operations
+measured. Stable since 1.0, with the public API under semantic
+versioning. OneCrypto is unaffiliated with other products named OneCrypto.
 
-**Status: 1.0, post-quantum by default.** The public API follows semantic versioning. What is tested, against what, and where the library deviates is in [docs/conformance.md](docs/conformance.md); behaviour is specified in [docs/](docs/README.md).
-
-```csharp
-using RecursiveAI.OneCrypto;
-
-using LoadedItems file = Crypto.Load("server.pfx", _ => password);   // any key or certificate file
-```
-
-## Getting started
-
-Each common task is one call, and the keys, recipients and `CryptoPolicy` decide the algorithms: under the default policy new keys are hybrid post-quantum, and `CryptoPolicy.Cnsa2` gives ML-DSA-87 and ML-KEM-1024 with no other change. [samples/](samples/README.md) has a complete program for each task (`dotnet run samples/03-cms-sign-with-pfx.cs`); [docs/happy-path.md](docs/happy-path.md) says what each call does.
+[![NuGet](https://img.shields.io/nuget/v/RecursiveAI.OneCrypto)](https://www.nuget.org/packages/RecursiveAI.OneCrypto)
+[![.NET 10](https://img.shields.io/badge/.NET-10.0-512BD4)](#install)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
 
 ```csharp
 using RecursiveAI.OneCrypto;
+using RecursiveAI.OneCrypto.OpenPgp;
 
-using PkiIdentity ca = Pki.CreateCa("Dev CA");                                  // a development CA
-using PkiIdentity server = Pki.IssueTlsServer(ca, ["localhost", "127.0.0.1"]);  // a TLS certificate from it
-byte[] signature = Cms.SignDetached(data, "signer.pfx", password);              // CMS signature with a PFX
+byte[] data = "Meet at noon."u8.ToArray();
+
+// A development CA and a signing certificate from it. Under the default
+// policy both keys are hybrid post-quantum (ML-DSA-65 with Ed25519).
+using PkiIdentity ca = Pki.CreateCa("Dev CA");
+using PkiIdentity alice = Pki.IssueSigner(ca, "alice@example.org");
+
+// A detached CMS signature, verified with full path validation to the CA.
+byte[] signature = Cms.SignDetached(data, alice);
 SignedDataReport report = Cms.VerifyDetached(signature, data, [ca.Certificate]);
-byte[] message = Pgp.Encrypt(data, bob);                                        // OpenPGP to a certificate
-TimestampResult stamp = await Tsa.StampAsync(data, new Uri("https://tsa.example/"), [tsaRoot]);
+Console.WriteLine(report.Outcome);   // RevocationUnknown: everything held, but no
+                                     // revocation data was given, so it is not "Valid"
+
+// OpenPGP: generate a key, encrypt to it, decrypt.
+PgpCertificate bob = Pgp.GenerateKey("Bob <bob@example.org>");
+byte[] message = Pgp.Encrypt(data, bob);
+Console.WriteLine(Pgp.Decrypt(message, bob).Content.AsSpan().SequenceEqual(data)); // True
 ```
 
-Under the default policy the dev CA and its certificates use composite ML-DSA keys, which OpenSSL 3.5 and most TLS servers cannot read yet; pass `CryptoPolicy.Permissive` to both calls (`Pki.CreateCa("Dev CA", CryptoPolicy.Permissive)`) for classical ones.
+## Why OneCrypto
 
-Coming from another library: [BouncyCastle](docs/migrate/bouncycastle.md), [PgpCore](docs/migrate/pgpcore.md), [System.Security.Cryptography.Pkcs](docs/migrate/system-security-cryptography-pkcs.md).
+- **One call per task, no algorithm knobs.** `Cms.SignDetached`,
+  `Pgp.Encrypt`, `Pki.IssueTlsServer`, `Tsa.StampAsync`, `Age.Encrypt`,
+  `Sigstore.Verify`, `Crypto.Load` for any key or certificate file. The
+  keys, the recipients and a `CryptoPolicy` decide the algorithms;
+  `CryptoPolicy.Cnsa2` switches the same code to ML-DSA-87 and
+  ML-KEM-1024. Every layer underneath (ASN.1, wire formats, streaming
+  operations) is public when you need control
+  ([the one-call API](docs/happy-path.md)).
+- **Post-quantum by default, where it can be read.** New X.509, CMS and
+  age keys are hybrid post-quantum (ML-DSA and ML-KEM, its own managed
+  implementations, on every platform including the browser). OpenSSL 3.5
+  and most TLS servers cannot read composite ML-DSA certificates, so pass
+  `CryptoPolicy.Permissive` where classical keys are needed. New OpenPGP
+  keys stay classical Curve25519 by default because GnuPG, RNP and
+  Thunderbird cannot decrypt to an ML-KEM subkey; one setting opts in
+  ([post-quantum](docs/pq.md), [OpenPGP](docs/openpgp.md)).
+- **Verdicts you can trust.** An RFC 5280 path validator of its own,
+  with the same verdict on every OS, structured per-rule reports and
+  validation at a past time. Offline verification reports
+  `RevocationUnknown`, never "valid". Nothing touches the network unless
+  a call asks, and the network clients are guarded against SSRF by
+  default ([validation](docs/validation.md), [network](docs/online.md)).
+- **Checked against the other implementations.** Two-way interoperability
+  runs against GnuPG, Sequoia, RNP, OpenPGP.js, gosop, OpenSSL, age,
+  minisign, OpenSSH and EU DSS, with every deviation listed
+  ([conformance](docs/conformance.md)). Not independently audited.
+- **Fast.** Median time as a ratio to BouncyCastle 2.7.0 on an x64 AMD Ryzen 9 7950X3D (below 1
+  is faster):
 
-## Security
+  | Operation | OneCrypto ÷ BouncyCastle |
+  |---|---|
+  | CMS sign / verify | 0.16 / 0.26 |
+  | OpenPGP sign, verify, encrypt, decrypt (geomean) | 0.17 |
+  | PKCS#12 load | 0.19 |
+  | X.509 parse | 0.43 |
+  | Ed25519 sign | 0.59 |
+  | Argon2 (against the fastest of BouncyCastle, Konscious and Isopoh) | 0.41 |
+  | AES key wrap (slower) | 1.40 |
+  | Camellia CBC encrypt (slower) | 2.26 |
 
-OneCrypto has not been independently audited.
+  Apple M2 (arm64) numbers, native comparators such as NSec, and every
+  slower row are in [benchmarks](docs/benchmarks.md).
 
-## Known limitations
+## Install
 
-- OpenPGP keys with a post-quantum (ML-KEM-768 + X25519) encryption subkey are refused whole by RNP 0.17.0-3, and so by Thunderbird versions built on it. GnuPG 2.4.8 and 2.5.24, gosop 1.1.0 and OpenPGP.js 6.3.2 import them but cannot decrypt messages encrypted to that subkey. sq 1.5.0 works both ways. This is why new keys are classical version 4 Curve25519 keys by default; the `pq-subkey` sop profile (`PgpKeyProfile.Rfc4880Curve25519PqSubkey`) and `PgpSubkeyKind.PostQuantumEncryption` opt in, and a message to a certificate that has such a subkey uses it unless `PgpWriteOptions.ClassicalOnlyRecipients` names the recipient. Details are in `docs/openpgp.md`.
+```sh
+dotnet add package RecursiveAI.OneCrypto           # ASN.1, X.509, CMS, time-stamps, PKCS, primitives
+dotnet add package RecursiveAI.OneCrypto.OpenPgp   # OpenPGP
+```
 
-## Packages
+Target framework `net10.0`. Namespace `RecursiveAI.OneCrypto`. All
+packages share one version.
 
-All packages share one version.
+| Package | What it adds |
+|---|---|
+| `RecursiveAI.OneCrypto` | ASN.1 and PEM, X.509, CSR, CRL, OCSP, CMS, RFC 3161, PKCS#8 and #12, OpenSSH keys, path validation, a dev CA, TSA and OCSP responder, and the primitives .NET lacks (Ed25519/Ed448, X25519/X448, ML-KEM, ML-DSA, SLH-DSA, OCB, EAX, Argon2, scrypt, ...). Depends on nothing but .NET |
+| `RecursiveAI.OneCrypto.OpenPgp` | OpenPGP messages and keys (RFC 9580, post-quantum RFC 9980, GnuPG's LibrePGP read), streaming, reading a GnuPG home, web of trust, key lookup by email |
+| `RecursiveAI.OneCrypto.Online` | The network side: time-stamp servers, revocation checks, Let's Encrypt and other certificate enrolment, remote signing, over a transport guarded against SSRF, with record/replay for tests |
+| `RecursiveAI.OneCrypto.Files` | age encryption, minisign, signify and SSH signatures, Sigstore bundle verification |
+| `RecursiveAI.OneCrypto.AdES` | EU-standard electronic signatures on files and XML (CAdES, XAdES, XML-DSig, ASiC containers), their validation, and EU Trusted Lists |
+| `RecursiveAI.OneCrypto.Pdf` | PAdES signing B-B to B-LTA and PDF signature validation, on [OnePDF](https://www.nuget.org/packages/RecursiveAI.OnePdf) |
+| `RecursiveAI.OneCrypto.Keys` | Keys in PKCS#11 tokens, gpg-agent and ssh-agent, with two-phase signing |
+| `RecursiveAI.OneCrypto.AzureKeyVault` | Keys in Azure Key Vault and Managed HSM |
+| `RecursiveAI.OneCrypto.Cli` | The `onecrypto` tool: the standard OpenPGP command line (`sop`), a scanner that finds the keys and certificates in files, archives and TLS servers and flags the quantum-vulnerable ones (`scan`), inspection |
 
-| Package | Contents | Status |
-|---|---|---|
-| `RecursiveAI.OneCrypto` | ASN.1 and PEM, X.509/CSR/CRL/OCSP, CMS, RFC 3161, PKCS#8/#12, OpenSSH keys, `CryptoPolicy`, key interfaces with two-phase signing, CA/TSA/OCSP-responder handlers, `Crypto.Load`, the primitives the platform lacks (Ed25519/Ed448, X25519/X448, OCB, EAX, AES-KW, Argon2, scrypt, bcrypt-pbkdf, Camellia, legacy decrypt-only ciphers); path validation. Depends on nothing but the base class library | 1.0 |
-| `RecursiveAI.OneCrypto.OpenPgp` | OpenPGP: RFC 9580 version 6 and 4, RFC 9980 post-quantum algorithms, LibrePGP read (written only for recipients that need it), version 3 read; messages, streaming, key management, GnuPG home and cert-d, trust models, WKD, HKP, VKS and Autocrypt | 1.0 |
-| `RecursiveAI.OneCrypto.Online` | RFC 3161, OCSP, CRL and AIA clients over a pluggable, guarded transport with a cache and record/replay; sources for the path validator. Nothing is fetched unless a call asks | 1.0 |
-| `RecursiveAI.OneCrypto.Keys` | PKCS#11, gpg-agent and ssh-agent key backends | 1.0 |
-| `RecursiveAI.OneCrypto.AdES` | CAdES, XAdES, XML-DSig, ASiC and ETSI validation, EU Trusted Lists and qualification | 1.0 |
-| `RecursiveAI.OneCrypto.Files` | age, minisign, signify, SSHSIG, Sigstore bundle verification | 1.0 |
-| `RecursiveAI.OneCrypto.Pdf` | PAdES B-B to B-LTA signing, augmentation and verification on OnePDF, with OneCrypto keys, CMS, time-stamps and path validation | 1.0 |
-| `RecursiveAI.OneCrypto.AzureKeyVault` | Azure Key Vault key backend | 1.0 |
-| `RecursiveAI.OneCrypto.AwsKms`, `.GoogleKms` | cloud key backends | planned, a later minor |
-| `onecrypto` (dotnet tool, package `RecursiveAI.OneCrypto.Cli`) | `sop` and `sopv` (the Stateless OpenPGP CLI), inspection and convenience verbs | 1.0 |
+## Where to go
 
-## Install the tool
+- **Tasks:** [samples/](samples/README.md) has a complete program for
+  each common task (OpenPGP, CMS with a PFX, a dev CA, Let's Encrypt,
+  time-stamps, PDF B-LTA, age, Sigstore, loading any key file);
+  [the one-call API](docs/happy-path.md) says what each call does.
+- **Migrating:** from [BouncyCastle](docs/migrate/bouncycastle.md),
+  [PgpCore](docs/migrate/pgpcore.md) or
+  [System.Security.Cryptography.Pkcs](docs/migrate/system-security-cryptography-pkcs.md).
+- **Every area in depth:** [docs/](docs/README.md), one page per format,
+  protocol and package.
+- **Evidence:** [conformance and interoperability](docs/conformance.md),
+  [benchmarks](docs/benchmarks.md).
+- **Building from source:** [docs/building.md](docs/building.md).
+- **What changed:** [CHANGELOG.md](CHANGELOG.md).
 
-    dotnet tool install --global RecursiveAI.OneCrypto.Cli
-    onecrypto --help
+## License
 
-## Building
+Licensed under either of [MIT](LICENSE-MIT) or
+[Apache-2.0](LICENSE-APACHE) at your option. Third-party test material
+and its terms are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
-The repository pins its SDK in `global.json` (.NET 10).
-
-    dotnet build
-    dotnet test
-
-Build output goes to `$ONECRYPTO_ARTIFACTS` when that variable is set, otherwise to `artifacts/` in the checkout.
-
-Other projects: `tests/AotSmoke` (NativeAOT publish and run), `tests/WasmSmoke` (browser-wasm, needs the `wasm-tools` workload; see its `run.sh`), `fuzz/` (SharpFuzz targets under libFuzzer, see `fuzz/README.md`), `bench/` (BenchmarkDotNet).
-
-## Clean-room rule
-
-OneCrypto is written from published specifications, standards and test vectors. Other implementations are used only as black-box programs to compare behaviour; their source is not read. Third-party test material and its terms are listed in `THIRD-PARTY-NOTICES.md`.
-
-## Licence
-
-MIT OR Apache-2.0, at your option. See `LICENSE-MIT` and `LICENSE-APACHE`. Copyright (c) Recursive AI, LLC.
+Copyright (c) Recursive AI, LLC.
