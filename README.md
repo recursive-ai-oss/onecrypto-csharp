@@ -1,5 +1,7 @@
 # OneCrypto
 
+[Website](https://recursiveai.org/onecrypto/) · [Docs](https://recursiveai.org/onecrypto/docs/) · [Cookbook](https://recursiveai.org/onecrypto/cookbook/)
+
 **Cryptography (not cryptocurrency) for .NET: OpenPGP, CMS, X.509,
 time-stamps, PDF and XML signatures, age and Sigstore, with one call for
 each common task and post-quantum keys by default.** Pure managed code on
