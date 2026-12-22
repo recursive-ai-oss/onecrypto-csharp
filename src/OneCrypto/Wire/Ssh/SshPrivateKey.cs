@@ -60,7 +60,7 @@ public sealed class SshPrivateKeyContents : IDisposable
     public string Comment { get; }
 
     /// <summary>
-    /// The private key as PKCS#8 (RSA, ECDSA P-256/384/521 and Ed25519). Null for FIDO (<c>sk-</c>) keys, whose secret stays on the
+    /// The private key as PKCS#8 (RSA, ECDSA P-256/384/521, Ed25519 and DSA). Null for FIDO (<c>sk-</c>) keys, whose secret stays on the
     /// authenticator.
     /// </summary>
     public PrivateKeyInfo? PrivateKey { get; }
@@ -77,11 +77,11 @@ public sealed class SshPrivateKeyContents : IDisposable
 
 /// <summary>
 /// An OpenSSH private key file (<c>openssh-key-v1</c>, PROTOCOL.key): the public key in the clear and the private fields either plain
-/// or encrypted with a key derived by bcrypt-pbkdf. Reads RSA, ECDSA P-256/384/521, Ed25519 and FIDO keys; the ciphers
+/// or encrypted with a key derived by bcrypt-pbkdf. Reads RSA, ECDSA P-256/384/521, Ed25519, 1024-bit DSA and FIDO keys; the ciphers
 /// <c>none</c>, <c>aes{128,192,256}-ctr</c>, <c>aes{128,192,256}-cbc</c> and <c>aes{128,256}-gcm@openssh.com</c>. The file's bytes are kept as received.
 /// </summary>
 /// <remarks><c>chacha20-poly1305@openssh.com</c> and <c>3des-cbc</c> files parse, and opening them gives <see cref="PkcsStatus.UnsupportedAlgorithm"/>.</remarks>
-public sealed class SshPrivateKey
+public sealed partial class SshPrivateKey
 {
     private const string Magic = "openssh-key-v1\0";
     private const string Label = "OPENSSH PRIVATE KEY";
@@ -473,6 +473,17 @@ public sealed class SshPrivateKey
                     handle = r.ReadString().ToArray();
                     r.ReadString();
                     break;
+                case SshKeyType.Dsa:
+                {
+                    pk = ReadDsaPrivate(ref r, declared);
+                    if (pk is null)
+                    {
+                        return PkcsStatus.Malformed;
+                    }
+
+                    break;
+                }
+
                 default:
                     return PkcsStatus.UnsupportedAlgorithm;
             }
@@ -593,7 +604,7 @@ public sealed class SshPrivateKey
 
     // ---- write ----
 
-    /// <summary>Builds an OpenSSH private key file from a PKCS#8 key (RSA, ECDSA P-256/384/521 or Ed25519).</summary>
+    /// <summary>Builds an OpenSSH private key file from a PKCS#8 key (RSA, ECDSA P-256/384/521, Ed25519 or 1024-bit DSA).</summary>
     /// <param name="key">The key.</param>
     /// <param name="comment">The comment stored in the private section (ssh-keygen shows it).</param>
     /// <param name="passphrase">The passphrase; empty writes an unencrypted file.</param>
@@ -614,7 +625,8 @@ public sealed class SshPrivateKey
             _ => "aes256-ctr",
         };
         TryCipher(cipherName, out CipherInfo ci);
-        SshPublicKey pub = SshPublicKey.FromPublicKeyInfo(key.GetPublicKey());
+        bool dsa = key.Algorithm.Oid == SshPublicKey.DsaOid;
+        SshPublicKey pub = dsa ? DsaPublicKeyOf(key) : SshPublicKey.FromPublicKeyInfo(key.GetPublicKey());
 
         using var s = new SshWriter();
         uint check = BinaryPrimitivesRandom();
@@ -623,6 +635,9 @@ public sealed class SshPrivateKey
         s.WriteString(pub.TypeName);
         switch (key.KeyAlgorithm)
         {
+            case KeyAlgorithm.Unknown when dsa:
+                WriteDsaPrivate(s, key);
+                break;
             case KeyAlgorithm.Rsa:
                 using (RSA rsa = key.ToRsa())
                 {

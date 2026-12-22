@@ -4,6 +4,21 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- OpenSSH user and host certificate issuance (`SshCertificateBuilder`) with Ed25519, ECDSA and RSA CA keys held anywhere an `ISigningKey` can be.
+- OpenSSH key revocation lists: read, build, update and check (`SshKrl`, `SshKrlBuilder`).
+- `SshPublicKey.VerifySignature`: verifies SSH signature blobs under the algorithm names the caller allows, security keys and WebAuthn included.
+- `ssh-dss` keys and signatures (legacy; refused unless `CryptoPolicy.AllowSshDss`). See `docs/openssh.md`.
+
+### Changed
+
+- `SshCertificate.Parse` refuses oversized certificates, more than 256 principals, names that are not UTF-8 or hold a NUL, and repeated or unordered options.
+
+### Fixed
+
+- Certificates for FIDO (`sk-`) keys are read.
+
 ## [1.0.1] - 2026-12-09
 
 A patch release: no API changes. Every package is checked for compatibility against 1.0.0.

@@ -156,6 +156,39 @@ internal static class Platform
         }
     }
 
+    /// <summary>Makes a DSA object for the given key, or throws <see cref="AlgorithmNotSupportedException"/> where the platform has no DSA.</summary>
+    /// <param name="parameters">The key.</param>
+    /// <param name="what">What it is for, for the message.</param>
+    public static DSA CreateDsa(DSAParameters parameters, string what)
+    {
+        try
+        {
+#pragma warning disable CA5384 // ssh-dss is 1024-bit DSA by definition (RFC 4253 §6.6); the policy refuses it unless legacy is allowed.
+            return DSA.Create(parameters);
+#pragma warning restore CA5384
+        }
+        catch (PlatformNotSupportedException e)
+        {
+            throw new AlgorithmNotSupportedException(what, Describe(), "the platform has no DSA; it has no managed fallback", e);
+        }
+    }
+
+    /// <summary>Makes an empty DSA object, or throws <see cref="AlgorithmNotSupportedException"/> where the platform has no DSA.</summary>
+    /// <param name="what">What it is for, for the message.</param>
+    public static DSA CreateDsa(string what)
+    {
+        try
+        {
+#pragma warning disable CA5384 // ssh-dss is 1024-bit DSA by definition (RFC 4253 §6.6); the policy refuses it unless legacy is allowed.
+            return DSA.Create();
+#pragma warning restore CA5384
+        }
+        catch (PlatformNotSupportedException e)
+        {
+            throw new AlgorithmNotSupportedException(what, Describe(), "the platform has no DSA; it has no managed fallback", e);
+        }
+    }
+
     /// <summary>Makes an ECDSA object, or throws <see cref="AlgorithmNotSupportedException"/> when the platform has no ECDSA (the browser).</summary>
     /// <param name="what">What it is for, for the message.</param>
     public static ECDsa CreateEcdsa(string what)

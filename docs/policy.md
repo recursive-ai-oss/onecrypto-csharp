@@ -36,6 +36,8 @@ Each question returns a `PolicyDecision`: `Verdict` (`Accepted`, `Flagged`, `Rej
 | Simple S2K (no iteration) | flagged | RFC 9580 §3.7.1 |
 | Argon2 memory | over `KdfLimits.MaxMemoryBytes` rejected | RFC 9106 §4 |
 
+`ssh-dss` signatures (1024-bit DSA over SHA-1) are refused in both directions unless `AllowSshDss` is set, which `Permissive` does. See [openssh.md](openssh.md).
+
 ## `Strict`
 
 No SHA-1 or MD5 at any time; RSA at least 3072 bits for new data and 2048 to verify; EC at least 256 bits; legacy ciphers neither encrypt nor decrypt; PBKDF2 at least 100,000 iterations; every `Flagged` becomes `Rejected` (`FlagAsRejected`), with the reason noted.

@@ -218,6 +218,7 @@ public sealed partial record CryptoPolicy
     public static CryptoPolicy Permissive { get; } = new()
     {
         Name = "Permissive",
+        AllowSshDss = true,
         PostQuantum = PostQuantumMode.Off,
         FlagQuantumVulnerable = false,
         NewSignatureSuite = PostQuantumSignatureSuite.Classical,
@@ -273,6 +274,13 @@ public sealed partial record CryptoPolicy
 
     /// <summary>Allow producing unauthenticated ciphertext. Default false. The library offers no use for it; the switch exists for interoperating with a broken peer.</summary>
     public bool AllowUnauthenticatedEncryption { get; init; }
+
+    /// <summary>
+    /// Allow <c>ssh-dss</c> signatures to be made and verified: 1024-bit DSA over SHA-1 (RFC 4253 §6.6), still spoken by old network equipment.
+    /// Both are below any current strength requirement. Default false; true under <see cref="Permissive"/>. It overrides the SHA-1 hash rule for
+    /// <c>ssh-dss</c> only.
+    /// </summary>
+    public bool AllowSshDss { get; init; }
 
     /// <summary>Fewest PBKDF2 iterations accepted. Default 1,000 (RFC 8018 §4.2 lower bound), flagged below 10,000.</summary>
     public int MinPbkdf2Iterations { get; init; } = 1000;
