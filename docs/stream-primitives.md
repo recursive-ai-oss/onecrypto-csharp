@@ -41,9 +41,11 @@ for the `-etm` forms the packet length followed by the ciphertext. Observed agai
 - Every vector path against the one-block code, `BigInteger` references for the Poly1305 and UMAC polynomial arithmetic, and no
   allocation per call.
 
-## Constant time and speed
+## Construction and speed
 
-No branch or index depends on a key or on data; lengths, nonces and counters are public. Measured claims are in
-[conformance.md](conformance.md#constant-time). AES is the platform's.
+ChaCha20 is additions, rotations and XORs on fixed positions; Poly1305 and UMAC use fixed-width arithmetic with explicit carries
+and masked selections, and tags are compared with `CryptographicOperations.FixedTimeEquals`. No branch or index is written to
+depend on a key or on data; lengths, nonces and counters are public. No constant-time claim is made for these types: the timing
+targets exist (`tests/Timing/StreamTargets.cs`) and have not been run. AES is the platform's.
 
 ChaCha20 has AVX2 (eight blocks), SSE2 and AdvSimd (four blocks) paths, and UMAC's first layer has AVX2, SSE2 and AdvSimd paths.
