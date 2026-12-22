@@ -3,7 +3,7 @@
 [Website](https://recursiveai.org/onecrypto/) · [Docs](https://recursiveai.org/onecrypto/docs/) · [Cookbook](https://recursiveai.org/onecrypto/cookbook/)
 
 > [!WARNING]
-> **Don't rely on `IsValid` for PDFs you receive.** In versions up to 1.0.1, it may be true for a PDF that was changed after it was signed. Until a fixed version is out, check PDFs from other people with another tool. Signing PDFs is not affected.
+> **Don't rely on `IsValid`, or on a passed result from `ValidateEtsi` or `ValidateEtsiAt`, for PDFs you receive.** In versions up to 1.0.1, they may accept a PDF that was changed after it was signed. Until a fixed version is out, check PDFs from other people with another tool. Signing PDFs is not affected.
 
 **Cryptography (not cryptocurrency) for .NET: OpenPGP, CMS, X.509,
 time-stamps, PDF and XML signatures, age and Sigstore, with one call for

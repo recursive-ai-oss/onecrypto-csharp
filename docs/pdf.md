@@ -1,7 +1,7 @@
 # PDF signatures: PAdES signing, augmentation and verification
 
 > [!WARNING]
-> **Don't rely on `IsValid` for PDFs you receive.** In versions up to 1.0.1, it may be true for a PDF that was changed after it was signed. Until a fixed version is out, check PDFs from other people with another tool. Signing PDFs is not affected.
+> **Don't rely on `IsValid`, or on a passed result from `ValidateEtsi` or `ValidateEtsiAt`, for PDFs you receive.** In versions up to 1.0.1, they may accept a PDF that was changed after it was signed. Until a fixed version is out, check PDFs from other people with another tool. Signing PDFs is not affected.
 
 `RecursiveAI.OneCrypto.Pdf` builds on OnePDF's public API (`RecursiveAI.OnePdf` 1.17.1) and the core package. It adds PAdES baseline signing from B-B to B-LTA with OneCrypto keys, augmentation of existing signed files, and a verifier that judges each signature with OneCrypto's CMS verifier, RFC 3161 verifier and path validator. It depends on the core package and OnePDF only: no network code. Time-stamp authorities and revocation sources are functions and interfaces the caller passes in (the `.Online` package's clients plug in there).
 
