@@ -15,9 +15,11 @@ Normative, language-neutral notes on behaviour: verification semantics, policy p
 - [autocrypt.md](autocrypt.md): Autocrypt Level 1: header values, peer state, the recommendation and the setup message.
 - [load.md](load.md): `Crypto.Load`: the formats it reads, the sniffing decision table, password rules, limits and errors.
 - [legacy-ciphers.md](legacy-ciphers.md): Camellia and the decrypt-only CAST5, IDEA, Blowfish and Twofish; how they avoid secret-indexed tables, their cost, and how they are checked.
+- [stream-primitives.md](stream-primitives.md): the raw ChaCha20, Poly1305, AES-CTR and UMAC, what they must not be used for, and how they are checked.
 - [reviews/pq.md](reviews/pq.md): the internal review of the post-quantum paths: findings, decisions and fixes.
 - [reviews/files-enrollment.md](reviews/files-enrollment.md): the internal review of the `.Files` package, the enrollment clients and the Azure Key Vault adapter.
 - [decryption-review.md](decryption-review.md): the internal review of every decryption path (CMS, key wrap, PKCS#8, OpenPGP): findings, decisions and fixes.
+- [finite-field-dh.md](finite-field-dh.md): finite-field Diffie-Hellman: the groups, what is checked about a supplied group and a peer value, constant time.
 - [kdf.md](kdf.md): Argon2, scrypt and bcrypt-pbkdf: behaviour, limits, side channels, tests.
 - [files.md](files.md): the `.Files` package: age (with the post-quantum hybrid recipient), minisign and signify, SSHSIG and `allowed_signers`, Sigstore bundle verification; rules, limits, checks and gaps.
 - [gnupg-home.md](gnupg-home.md): reading a GnuPG home (keybox, keyrings, private-keys-v1.d, trust database) and the cert-d certificate directory: layout as settled, gaps, limits, checks.

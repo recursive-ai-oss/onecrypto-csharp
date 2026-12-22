@@ -6,6 +6,9 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Added
 
+- `ChaCha20` (8-byte and 12-byte nonces), `Poly1305`, `AesCtr` and `Umac` (RFC 4418) in `RecursiveAI.OneCrypto.Primitives`. The ciphers do not authenticate, and Poly1305 keys and UMAC nonces must not repeat. See `docs/stream-primitives.md`.
+- Finite-field Diffie-Hellman (`FiniteFieldDiffieHellman`, `FiniteFieldDhGroup` in `RecursiveAI.OneCrypto.Primitives`): the MODP groups of RFC 2409 and RFC 3526 (768 and 1024 bits only through members named `Legacy`) and caller-supplied safe-prime groups of 2048 to 8192 bits, with a constant-time private-exponent path. See `docs/finite-field-dh.md`.
+- The sntrup761 key-encapsulation mechanism (Streamlined NTRU Prime) in `RecursiveAI.OneCrypto.Primitives`: `Sntrup761`, `Sntrup761EncapsulationKey` and `Sntrup761DecapsulationKey`, with implicit rejection, running on every platform. See `docs/pq.md`.
 - OpenSSH user and host certificate issuance (`SshCertificateBuilder`) with Ed25519, ECDSA and RSA CA keys held anywhere an `ISigningKey` can be.
 - OpenSSH key revocation lists: read, build, update and check (`SshKrl`, `SshKrlBuilder`).
 - `SshPublicKey.VerifySignature`: verifies SSH signature blobs under the algorithm names the caller allows, security keys and WebAuthn included.
