@@ -3,9 +3,9 @@ using System.Runtime.CompilerServices;
 namespace RecursiveAI.OneCrypto.Primitives;
 
 /// <summary>
-/// Arithmetic modulo a group order N for the EdDSA scalars, in Montgomery form with R = 2^(64 n) and little-endian 64-bit limbs.
+/// Arithmetic modulo an odd number N (the EdDSA group orders, and the finite-field Diffie-Hellman primes), in Montgomery form with R = 2^(64 n) and little-endian 64-bit limbs.
 /// Everything is fixed-width limb arithmetic with masks: no branch, loop bound or index depends on a value, because the
-/// nonce and the clamped secret scalar both pass through here during signing.
+/// nonce and the clamped secret scalar both pass through here during signing, as do Diffie-Hellman private exponents' powers.
 /// </summary>
 internal sealed class ScalarField
 {
@@ -21,6 +21,9 @@ internal sealed class ScalarField
         _n0 = n0;
         _rPowers = rPowers;
     }
+
+    /// <summary>The modulus N, little-endian limbs.</summary>
+    public ReadOnlySpan<ulong> Modulus => _modulus;
 
     /// <summary>The number of 64-bit limbs of a scalar.</summary>
     public int Limbs => _n;
@@ -48,7 +51,7 @@ internal sealed class ScalarField
     public void MontMul(ReadOnlySpan<ulong> a, ReadOnlySpan<ulong> b, Span<ulong> r)
     {
         int n = _n;
-        Span<ulong> t = stackalloc ulong[n + 2]; // fixed small buffer (at most 9 limbs)
+        Span<ulong> t = stackalloc ulong[n + 2]; // bounded: at most 130 limbs (an 8192-bit modulus)
         for (int i = 0; i < n; i++)
         {
             ulong bi = b[i];
