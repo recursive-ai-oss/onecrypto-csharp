@@ -17,13 +17,21 @@ public sealed record SshAgentHostKey(ReadOnlyMemory<byte> KeyBlob, bool IsCertif
 /// One permitted hop of a destination-constrained key (<c>restrict-destination-v00@openssh.com</c>, OpenSSH PROTOCOL.agent §2): the key may be used from one host to another.
 /// A forwarded connection is checked hop by hop, and each hop needs its own entry.
 /// </summary>
+/// <remarks>
+/// The host key lists and their blobs are copied when set. The from-hop takes a name and keys, or neither (the host where the keys are held); the to-hop needs a name and at least one key.
+/// A key with a constraint that breaks these rules, or holds a null, is unusable (<see cref="SshAgentResponderKey.UnusableReason"/>).
+/// </remarks>
 public sealed class SshAgentDestinationConstraint
 {
     /// <summary>The host the hop starts at; empty, with no <see cref="FromHostKeys"/>, for the host where the keys are held. Compared only with certificate principals.</summary>
     public string FromHostName { get; init; } = string.Empty;
 
     /// <summary>The host keys of the host the hop starts at.</summary>
-    public IReadOnlyList<SshAgentHostKey> FromHostKeys { get; init; } = [];
+    public IReadOnlyList<SshAgentHostKey> FromHostKeys
+    {
+        get => _fromHostKeys;
+        init => _fromHostKeys = Copy(value)!;
+    }
 
     /// <summary>The user name the signature may authenticate as when this is the last hop, with <c>*</c> and <c>?</c> as wildcards; empty for any user.</summary>
     public string ToUserName { get; init; } = string.Empty;
@@ -32,7 +40,36 @@ public sealed class SshAgentDestinationConstraint
     public required string ToHostName { get; init; }
 
     /// <summary>The host keys of the host the hop goes to.</summary>
-    public required IReadOnlyList<SshAgentHostKey> ToHostKeys { get; init; }
+    public required IReadOnlyList<SshAgentHostKey> ToHostKeys
+    {
+        get => _toHostKeys;
+        init => _toHostKeys = Copy(value)!;
+    }
+
+    private readonly IReadOnlyList<SshAgentHostKey> _fromHostKeys = [];
+    private readonly IReadOnlyList<SshAgentHostKey> _toHostKeys = [];
+
+    // Nulls are kept, for Defect to report: an exception here would be one more way to lose a restriction by catching it.
+    private static System.Collections.ObjectModel.ReadOnlyCollection<SshAgentHostKey>? Copy(IReadOnlyList<SshAgentHostKey>? keys) =>
+        keys is null ? null : Array.AsReadOnly(keys.Select(k => k is null ? null! : new SshAgentHostKey(k.KeyBlob.ToArray(), k.IsCertificateAuthority)).ToArray());
+
+    /// <summary>Why the hop is not a complete restriction, or null. The same rules apply to a parsed hop and one built from properties.</summary>
+    internal string? Defect()
+    {
+        if (FromHostName is null || FromHostKeys is null || ToUserName is null || ToHostName is null || ToHostKeys is null
+            || FromHostKeys.Concat(ToHostKeys).Any(k => k is null || k.KeyBlob.IsEmpty))
+        {
+            return "a destination constraint holds a null or an empty host key";
+        }
+
+        // Without this a from-name whose keys were never loaded would read as the local host.
+        if ((FromHostName.Length == 0) != (FromHostKeys.Count == 0))
+        {
+            return "a destination constraint names its from-host without keys, or gives keys without a name";
+        }
+
+        return ToHostName.Length == 0 || ToHostKeys.Count == 0 ? "a destination constraint lacks its destination name or keys" : null;
+    }
 
     /// <summary>
     /// Reads the data of a <c>restrict-destination-v00@openssh.com</c> constraint extension (what follows the extension name): a string holding one string per hop, each with the
@@ -52,12 +89,13 @@ public sealed class SshAgentDestinationConstraint
             (string toUser, string toHost, List<SshAgentHostKey> toKeys) = ReadEnd(hop.ReadString());
             bool reserved = !hop.ReadString().IsEmpty;
             hop.ThrowIfNotEmpty();
-            if (reserved || fromUser.Length != 0 || (fromHost.Length == 0) != (fromKeys.Count == 0) || toHost.Length == 0 || toKeys.Count == 0)
+            if (reserved || fromUser.Length != 0)
             {
-                throw new SshParseException(What, SshError.InvalidValue, "the hop is incomplete or uses a field this library does not know");
+                throw new SshParseException(What, SshError.InvalidValue, "the hop uses a field this library does not know");
             }
 
-            list.Add(new SshAgentDestinationConstraint { FromHostName = fromHost, FromHostKeys = fromKeys, ToUserName = toUser, ToHostName = toHost, ToHostKeys = toKeys });
+            var constraint = new SshAgentDestinationConstraint { FromHostName = fromHost, FromHostKeys = fromKeys, ToUserName = toUser, ToHostName = toHost, ToHostKeys = toKeys };
+            list.Add(constraint.Defect() is { } defect ? throw new SshParseException(What, SshError.InvalidValue, defect) : constraint);
         }
 
         return list;
@@ -92,6 +130,8 @@ public sealed class SshAgentDestinationConstraint
 public sealed class SshAgentResponderKey
 {
     private KeyRules? _rules;
+    private readonly IReadOnlyList<SshAgentDestinationConstraint>? _destinations;
+    private readonly ReadOnlyMemory<byte> _encodedConstraints;
 
     /// <summary>Offers an RSA, ECDSA (P-256, P-384, P-521) or Ed25519 signing key, in memory, in hardware or remote.</summary>
     /// <param name="key">The key. The responder calls <see cref="ISigningKey.SignAsync"/> one request at a time.</param>
@@ -188,17 +228,28 @@ public sealed class SshAgentResponderKey
     public TimeSpan? Lifetime { get; init; }
 
     /// <summary>
-    /// Where the key may be used (<c>ssh-add -h</c>); empty (default) for anywhere. A restricted key signs only SSH user authentication, on a connection bound to the destination by
+    /// Where the key may be used (<c>ssh-add -h</c>); leave unset (default) for anywhere. The list is copied when set; setting it to an empty or null list makes the key unusable. A restricted key signs only SSH user authentication, on a connection bound to the destination by
     /// <c>session-bind@openssh.com</c>, and is listed on a forwarded connection only where a permitted hop leads on.
     /// </summary>
-    public IReadOnlyList<SshAgentDestinationConstraint> Destinations { get; init; } = [];
+    public IReadOnlyList<SshAgentDestinationConstraint> Destinations
+    {
+        get => _destinations ?? [];
+        init
+        {
+            _destinations = value is null ? [] : Array.AsReadOnly(value.ToArray());
+        }
+    }
 
     /// <summary>
     /// Further constraints in the agent protocol's encoding (RFC 9987 §5.2.7), as they follow the comment in an add request: lifetime, confirm and
     /// <c>restrict-destination-v00@openssh.com</c>, applied together with the properties above (destinations may be given one way, not both).
     /// Anything else makes the key unusable (see <see cref="UnusableReason"/>).
     /// </summary>
-    public ReadOnlyMemory<byte> EncodedConstraints { get; init; }
+    public ReadOnlyMemory<byte> EncodedConstraints
+    {
+        get => _encodedConstraints;
+        init => _encodedConstraints = value.ToArray();
+    }
 
     /// <summary>Why the key is neither listed nor signs: a constraint that is unknown or malformed. Null for a usable key.</summary>
     public string? UnusableReason => Rules.Unusable;
@@ -208,6 +259,9 @@ public sealed class SshAgentResponderKey
     internal Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask<byte[]>>? SecuritySign { get; }
 
     internal KeyRules Rules => _rules ??= KeyRules.Read(this);
+
+    /// <summary>Null when <see cref="Destinations"/> was never set, which is not the same as set and empty.</summary>
+    internal IReadOnlyList<SshAgentDestinationConstraint>? SetDestinations => _destinations;
 
     /// <summary>The key type and fingerprint, with the comment.</summary>
     public override string ToString() => $"{PublicKey} {Comment}";
@@ -223,8 +277,10 @@ internal sealed record KeyRules(bool Confirm, TimeSpan? Lifetime, IReadOnlyList<
     {
         bool confirm = key.Confirm;
         TimeSpan? lifetime = key.Lifetime;
-        IReadOnlyList<SshAgentDestinationConstraint>? destinations = key.Destinations.Count > 0 ? [.. key.Destinations] : null;
-        string? unusable = null;
+        IReadOnlyList<SshAgentDestinationConstraint>? destinations = key.SetDestinations;
+        // An application that loaded no destinations meant to restrict the key, so this is not read as unrestricted.
+        string? unusable = destinations is { Count: 0 } ? "the destination list is empty; leave Destinations unset for no restriction"
+            : destinations?.Select(c => c is null ? "a destination constraint is null" : c.Defect()).FirstOrDefault(d => d is not null);
         try
         {
             var r = new SshReader(key.EncodedConstraints.Span, "ssh-agent key constraints");

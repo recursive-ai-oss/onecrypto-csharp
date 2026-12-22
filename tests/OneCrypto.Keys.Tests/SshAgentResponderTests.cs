@@ -291,6 +291,73 @@ public sealed class SshAgentResponderTests
     }
 
     [Fact]
+    public void AnIncompleteDestinationBuiltFromPropertiesMakesTheKeyUnusable()
+    {
+        using HostKey a = new();
+        using ISigningKey key = Ed();
+        SshAgentHostKey[] keys = [new(a.Blob)];
+        SshAgentDestinationConstraint Hop(string from = "", SshAgentHostKey[]? fromKeys = null, string user = "", string to = "a", SshAgentHostKey[]? toKeys = null) =>
+            new() { FromHostName = from, FromHostKeys = fromKeys ?? [], ToUserName = user, ToHostName = to, ToHostKeys = toKeys ?? keys };
+
+        SshAgentDestinationConstraint[]?[] broken =
+        [
+            [Hop(from: "bastion")], [Hop(fromKeys: keys)], [Hop(from: null!)], [Hop(user: null!)], [Hop(to: "")], [Hop(to: null!)], [Hop(toKeys: [])],
+            [Hop(toKeys: [null!])], [Hop(toKeys: [new(default)])], [Hop("b", [new(default)])], [Hop(), Hop(from: "bastion")], [null!], [], null,
+            [new() { FromHostKeys = null!, ToHostName = "a", ToHostKeys = keys }], [new() { ToHostName = "a", ToHostKeys = null! }],
+        ];
+        foreach (SshAgentDestinationConstraint[]? destinations in broken)
+        {
+            var offered = new SshAgentResponderKey(key) { Destinations = destinations! };
+            Assert.NotNull(offered.UnusableReason);
+            var responder = new SshAgentResponder();
+            responder.Add(offered);
+            using RawAgent agent = RawAgent.InMemory(responder, a.Binding([1], forwarding: false));
+            Assert.Empty(agent.List());
+            Assert.Equal(Failure, agent.Sign(offered.KeyBlob, RawAgent.UserAuth([1], "bob", offered.KeyBlob)));
+        }
+
+        Assert.Null(new SshAgentResponderKey(key) { Destinations = [Hop()] }.UnusableReason);
+        Assert.Null(new SshAgentResponderKey(key).UnusableReason);
+    }
+
+    [Fact]
+    public void ChangingWhatAKeyWasBuiltFromDoesNotWidenIt()
+    {
+        using HostKey a = new(), b = new();
+        using ISigningKey key = Ed();
+        byte[] blob = b.Blob.ToArray();
+        var fromKeys = new List<SshAgentHostKey> { new(a.Blob) };
+        var toKeys = new List<SshAgentHostKey> { new(blob) };
+        var hops = new List<SshAgentDestinationConstraint> { new() { FromHostName = "a", FromHostKeys = fromKeys, ToHostName = "b", ToHostKeys = toKeys } };
+        byte[] lifetime = [1, 0, 0, 0, 0];
+        var restricted = new SshAgentResponderKey(key) { Destinations = hops };
+        var expired = new SshAgentResponderKey(key) { EncodedConstraints = lifetime };
+
+        hops.Clear();
+        fromKeys.Clear();
+        toKeys.Add(new(a.Blob));
+        a.Blob.Span.CopyTo(blob);
+        lifetime[4] = 60;
+
+        Assert.Single(restricted.Destinations);
+        Assert.Throws<NotSupportedException>(() => ((IList<SshAgentDestinationConstraint>)restricted.Destinations).Clear());
+        SshAgentDestinationConstraint hop = restricted.Destinations[0];
+        Assert.Equal(a.Blob.ToArray(), Assert.Single(hop.FromHostKeys).KeyBlob.ToArray());
+        Assert.Equal(b.Blob.ToArray(), Assert.Single(hop.ToHostKeys).KeyBlob.ToArray());
+        var responder = new SshAgentResponder();
+        responder.Add(restricted);
+        using (RawAgent agent = RawAgent.InMemory(responder, a.Binding([1], forwarding: false)))
+        {
+            // Neither the local host's hop to a nor anything else the edits would have opened.
+            Assert.Equal(Failure, agent.Sign(restricted.KeyBlob, RawAgent.UserAuth([1], "bob", restricted.KeyBlob)));
+        }
+
+        responder.Add(expired);
+        using RawAgent after = RawAgent.InMemory(responder);
+        Assert.Empty(after.List());
+    }
+
+    [Fact]
     public void SecurityKeysSignThroughTheApplication()
     {
         byte[] blob = RawAgent.Message(0, w => { })[1..];

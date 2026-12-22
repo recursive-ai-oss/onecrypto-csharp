@@ -246,8 +246,10 @@ public sealed class SshAgentResponderOpenSshTests : IDisposable
                     return ValueTask.FromResult(true);
                 },
             });
-            responder.Add(new SshAgentResponderKey(userKey, "user") { Destinations = destinations });
-            responder.Add(new SshAgentResponderKey(edKey, "ed") { Destinations = destinations });
+            foreach ((ISigningKey key, string name) in new[] { (userKey, "user"), (edKey, "ed") })
+            {
+                responder.Add(destinations.Length == 0 ? new SshAgentResponderKey(key, name) : new SshAgentResponderKey(key, name) { Destinations = destinations });
+            }
             return responder;
         }
 
