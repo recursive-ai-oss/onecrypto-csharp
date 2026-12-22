@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- `ChaCha20` (8-byte and 12-byte nonces), `Poly1305`, `AesCtr` and `Umac` (RFC 4418) in `RecursiveAI.OneCrypto.Primitives`. The ciphers do not authenticate, and Poly1305 keys and UMAC nonces must not repeat. See `docs/stream-primitives.md`.
+
 ## [1.0.1] - 2026-12-09
 
 A patch release: no API changes. Every package is checked for compatibility against 1.0.0.

@@ -210,5 +210,44 @@ if (!OneCrypto.Smoke.FilesSmoke.Run())
     return 1;
 }
 
+// The raw ChaCha20 and Poly1305 run in the browser; AES-CTR and UMAC need the platform's AES and say so.
+byte[] streamData = new byte[1500];
+byte[] polyTag = new byte[16];
+using (var chacha = new RecursiveAI.OneCrypto.Primitives.ChaCha20(new byte[32]))
+{
+    chacha.SetNonce(new byte[8]);
+    chacha.Transform(streamData, streamData);
+    // The first keystream byte for the zero key and nonce (draft-agl-tls-chacha20poly1305, section 7).
+    bool first = streamData[0] == 0x76;
+    chacha.SetNonce(new byte[8]);
+    chacha.Transform(streamData, streamData);
+    RecursiveAI.OneCrypto.Primitives.Poly1305.ComputeTag(new byte[32], streamData, polyTag);
+    if (!first || streamData.AsSpan().ContainsAnyExcept((byte)0) || polyTag.AsSpan().ContainsAnyExcept((byte)0))
+    {
+        Console.Error.WriteLine("ChaCha20 or Poly1305 gave a wrong result");
+        return 1;
+    }
+}
+
+try
+{
+    new RecursiveAI.OneCrypto.Primitives.AesCtr(new byte[16], new byte[16]).Dispose();
+    Console.Error.WriteLine("AES-CTR did not report the missing AES");
+    return 1;
+}
+catch (AlgorithmNotSupportedException)
+{
+}
+
+try
+{
+    new RecursiveAI.OneCrypto.Primitives.Umac(new byte[16], 8).Dispose();
+    Console.Error.WriteLine("UMAC did not report the missing AES");
+    return 1;
+}
+catch (AlgorithmNotSupportedException)
+{
+}
+
 Console.WriteLine("OneCrypto WASM smoke: ok");
 return 0;
