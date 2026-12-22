@@ -21,6 +21,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Fixed
 
 - Certificates for FIDO (`sk-`) keys are read.
+- `HttpTransport`: a request with `Connection: close` (every CMP message) is now sent on a new connection. It could take an idle connection that an earlier request had left open, and fail if the server had closed it.
 
 ## [1.0.1] - 2026-12-09
 
