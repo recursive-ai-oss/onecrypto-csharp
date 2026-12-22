@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- `.Keys`: `SshAgentResponder`, the server side of the ssh-agent protocol over signing keys the application holds (RSA, ECDSA, Ed25519, certificates, security keys through a callback), for any duplex stream. It asks the application before signing, verifies `session-bind@openssh.com`, enforces confirmation, lifetime and destination constraints, and refuses changes from the peer by default. See `docs/keys.md`.
+
 ## [1.0.1] - 2026-12-09
 
 A patch release: no API changes. Every package is checked for compatibility against 1.0.0.

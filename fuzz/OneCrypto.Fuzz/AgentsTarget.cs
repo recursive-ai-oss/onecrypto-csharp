@@ -3,13 +3,14 @@ using System.Text;
 using RecursiveAI.OneCrypto;
 using RecursiveAI.OneCrypto.Keys;
 using RecursiveAI.OneCrypto.Keys.Agents;
+using RecursiveAI.OneCrypto.Primitives;
 
 namespace OneCrypto.Fuzz;
 
 /// <summary>
 /// The agent clients' parsers on hostile replies. The first octet picks the surface: 0 an Assuan conversation (the rest is what the server says after the greeting,
 /// read by a key listing, a public-key read and a signature), 1 an S-expression as a public key and as a signature value, 2 an ssh-agent identities reply, 3 an ssh-agent
-/// signature reply. Only the agent exceptions may escape.
+/// signature reply, 4 what a peer sends the ssh-agent responder, 5 the encoded constraints of a responder key. Only the agent exceptions may escape.
 /// </summary>
 internal static class AgentsTarget
 {
@@ -23,7 +24,7 @@ internal static class AgentsTarget
         byte[] rest = data[1..].ToArray();
         try
         {
-            switch (data[0] % 4)
+            switch (data[0] % 6)
             {
                 case 0:
                     Assuan(rest);
@@ -34,8 +35,14 @@ internal static class AgentsTarget
                 case 2:
                     _ = SshAgentClient.ParseIdentities(rest);
                     break;
-                default:
+                case 3:
                     SshReply(rest);
+                    break;
+                case 4:
+                    Responder(rest);
+                    break;
+                default:
+                    Constraints(rest);
                     break;
             }
         }
@@ -91,6 +98,20 @@ internal static class AgentsTarget
         SshAgentClient.ExchangeAsync(new Duplex(bytes), [13], 14, 4096, default).GetAwaiter().GetResult();
     }
 
+    private static readonly ISigningKey ResponderKey = PrivateKey.FromEd25519(Ed25519PrivateKey.FromSeed(new byte[32]));
+
+    private static void Responder(byte[] sent)
+    {
+        var responder = new SshAgentResponder(new SshAgentResponderOptions { AllowPeerRemoval = true, AllowPeerLock = true, MaxMessageBytes = 4096 });
+        responder.Add(new SshAgentResponderKey(ResponderKey, "plain"));
+        responder.ServeAsync(new Duplex(sent)).GetAwaiter().GetResult();
+    }
+
+    private static void Constraints(byte[] encoded)
+    {
+        _ = new SshAgentResponderKey(ResponderKey) { EncodedConstraints = encoded }.UnusableReason;
+    }
+
     public static IEnumerable<byte[]> Seeds()
     {
         byte[] Prefix(byte kind, byte[] body) => [kind, .. body];
@@ -100,6 +121,8 @@ internal static class AgentsTarget
         yield return Prefix(1, "(10:public-key(3:ecc(5:curve10:NIST P-256)(1:q65:\u0004abcdefghijklmnopqrstuvwxyz012345abcdefghijklmnopqrstuvwxyz012345)))"u8.ToArray());
         yield return Prefix(2, [12, 0, 0, 0, 1, 0, 0, 0, 3, 1, 2, 3, 0, 0, 0, 2, 0x68, 0x69]);
         yield return Prefix(3, [0, 0, 0, 12, 14, 0, 0, 0, 7, 0, 0, 0, 3, 1, 2, 3]);
+        yield return Prefix(4, [0, 0, 0, 1, 11, 0, 0, 0, 10, 27, 0, 0, 0, 5, .. "query"u8]);
+        yield return Prefix(5, [1, 0, 0, 0, 60, 2, 255, 0, 0, 0, 1, (byte)'x']);
     }
 
     /// <summary>A stream that reads from a fixed buffer and swallows writes.</summary>

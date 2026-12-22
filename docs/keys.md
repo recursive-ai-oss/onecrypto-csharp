@@ -111,7 +111,7 @@ SoftHSM2 as a black box (2.6.1 from the distribution package on Linux x64, 2.7.0
 
 ## Not here
 
-gpg-agent and ssh-agent (below) are in the same package. Cloud Signature Consortium remote signing is `RecursiveAI.OneCrypto.Online.Csc` in `.Online` ([online.md](online.md#remote-signing-the-cloud-signature-consortium-api)). The cloud KMS adapters are not released yet. The library has no key store and no agent of its own.
+gpg-agent and ssh-agent (below) are in the same package. Cloud Signature Consortium remote signing is `RecursiveAI.OneCrypto.Online.Csc` in `.Online` ([online.md](online.md#remote-signing-the-cloud-signature-consortium-api)). The cloud KMS adapters are not released yet. The library has no key store and no agent daemon of its own ([the ssh-agent responder](#serving-as-an-ssh-agent) only answers over keys the application holds).
 
 ## Use in CMS and X.509
 
@@ -151,6 +151,37 @@ CMS signers (`CmsSignerSpec.Key`), CMS recipients (`CmsDecryptionKey.FromKey`) a
 - **Checking and limits.** As for gpg-agent (including the refusal and `AllowUncheckedSignatures` where the platform cannot verify the scheme): the returned signature is checked against the public key unless `VerifySignatures` is off, and the algorithm name on it must be the requested one. A reply is at most `MaxMessageBytes` (default 256 KiB, OpenSSH's own limit) and the length is checked before anything is allocated; a key count the reply cannot hold, a wrong message type and a short read are `AgentProtocolException`. A request that does not fit one message is `AgentLimitException`.
 - **Refusals.** `SSH_AGENT_FAILURE` is an `AgentRefusedException` with code 0: the agent says nothing about why (a key added with `ssh-add -c` whose confirmation was denied, a locked agent, a missing key). `OperationTimeout` defaults to 2 minutes because a confirmation or a token touch waits for the user.
 
+## Serving as an ssh-agent
+
+`SshAgentResponder` is the other side of the protocol (RFC 9987; OpenSSH `PROTOCOL.agent`): it answers a peer over any duplex `Stream` with signing keys the application already holds, so it can forward an agent over SSH or serve a socket of its own without an agent process. It is not a daemon or a key store: nothing persists, nothing listens by itself, and it never disposes or takes custody of a key.
+
+```csharp
+var responder = new SshAgentResponder(new SshAgentResponderOptions
+{
+    AuthorizeSignature = (request, ct) => AskTheUserAsync(request.Key.Comment, request.Destination?.User, ct),
+});
+responder.Add(new SshAgentResponderKey(signingKey, "deploy key") { Confirm = true, Lifetime = TimeSpan.FromHours(1) });
+await responder.ServeAsync(stream, cancellationToken); // one connection; returns when the peer closes it
+```
+
+**Who may use it.** Whoever can reach a served stream can ask for signatures. A listening socket is the application's to create, with permissions that keep other users out.
+
+**Keys.** RSA, ECDSA (P-256, P-384, P-521) and Ed25519 keys through `ISigningKey`, so keys in hardware and remote services work; the same under an OpenSSH certificate. FIDO `sk-` keys carry flags and a counter that `ISigningKey` cannot express: `SshAgentResponderKey.ForSecurityKey` takes a callback that returns the whole SSH signature (OpenSSH `PROTOCOL.u2f`), whose layout is checked but not verified. RSA signs `rsa-sha2-256` or `rsa-sha2-512` as the request's flags ask; SHA-1 `ssh-rsa` needs `AllowSha1Rsa`. Unknown flags are refused. Every other signature is verified against the public key before it is sent.
+
+**Approval.** With `AuthorizeSignature` set, the callback decides on every signature. It sees the key, the data, the bound sessions and, when proven, the destination. Without it, plain keys sign and keys marked `Confirm` (or added with the confirm constraint) do not. A callback or key that throws refuses that request only. The user name and the data are the peer's: escape them before showing them.
+
+**Session binding and destination constraints.** `session-bind@openssh.com` is verified against the host key and recorded per connection, at most 16 sessions. After a binding is refused, restricted keys are unavailable on that connection. A peer that never binds cannot be told apart from a local one, so an application forwarding the agent over its own SSH session should pass that session's `SshAgentSessionBinding` to `ServeAsync`; the far side cannot remove it. A forwarded path is only as trustworthy as each host on it, since a hop decides what it binds beyond itself.
+
+`Destinations` restricts a key as `ssh-add -h` does (`restrict-destination-v00@openssh.com`): each hop of the bound path must be listed. A restricted key signs only SSH authentication on a connection bound to that destination, host-bound (`publickey-hostbound-v00@openssh.com`) past the first hop; on a forwarded connection it is listed only if a permitted hop leads onward. Plain host keys match exactly; a certificate authority entry accepts a valid host certificate with a matching principal (wildcards in principals, as OpenSSH 10.3 and later). The user name takes `*` and `?` and applies to the last hop.
+
+**Constraints.** `Confirm`, `Lifetime` and `Destinations`, or `EncodedConstraints` in the protocol's own encoding. A constraint that is unknown or malformed makes the key unusable: not listed, never signing (`UnusableReason` says why). Lifetimes run on `TimeProvider`.
+
+**What a peer cannot do.** Adding keys (including from tokens) is always refused. Removing keys and locking are refused unless `AllowPeerRemoval` or `AllowPeerLock` is set, and then only on connections with no bound session; for a second after a wrong unlock passphrase every attempt fails. `query` lists `session-bind@openssh.com`; other extensions get the plain failure reply (RFC 9987 §5.8).
+
+**Limits.** A request or reply is at most `MaxMessageBytes` (256 KiB); an empty, oversized or cut-off request ends that connection with `AgentProtocolException`. A peer that does not finish a request or take a reply within `TransferTimeout` (30 s), and a connection beyond `MaxConnections` (64), get `AgentLimitException`. Requests on one connection are answered in order; one key signs one request at a time.
+
 ## Checks
 
 The agent backends are tested against real agents started by the tests in throwaway directories (`tools/oracles/gpg-agent-home.sh` makes the GnuPG home): gpg-agent 2.4 and 2.5 with RSA, P-256, Ed25519 and Cv25519 keys, OpenSSH ssh-agent with RSA, ECDSA (three curves) and Ed25519. OpenPGP signatures made through the agent verify under `gpg` and `sqop`, CMS signatures under `openssl cms` and (RSA, P-256) `gpgsm`, messages encrypted by `gpg` and `openssl cms` decrypt through the agent, SSHSIG files verify under `ssh-keygen -Y verify`. Fake agents that send garbage, oversized or endless replies, a downgraded `ssh-rsa` signature or a signature of another key, and a fuzz target for the Assuan, S-expression and ssh-agent readers cover the failure modes.
+
+The responder is tested over a Unix socket with OpenSSH 10.6 `ssh-add -L` and `-T`, `ssh-keygen -Y sign`, `ssh` to `sshd` including a forwarded second hop under destination constraints, and its destination rules are compared with `ssh-agent`'s answers on the same keys; the existing client is also run against it in memory.

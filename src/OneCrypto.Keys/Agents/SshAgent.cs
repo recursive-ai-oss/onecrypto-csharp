@@ -31,6 +31,9 @@ public sealed class SshAgentOptions
     /// </summary>
     public bool AllowUncheckedSignatures { get; init; }
 
+    /// <summary>Opens the connection for one request in place of the socket; for tests that join the client to a responder in memory.</summary>
+    internal Func<CancellationToken, ValueTask<Stream>>? Connect { get; init; }
+
     /// <summary>Treat every scheme as one the platform cannot verify; for tests of the refusal.</summary>
     internal bool SimulateVerificationGap { get; init; }
 
@@ -53,8 +56,6 @@ public sealed record SshAgentIdentity(SshPublicKey? PublicKey, ReadOnlyMemory<by
 [System.Runtime.Versioning.UnsupportedOSPlatform("browser")]
 public sealed class SshAgentClient
 {
-    private const byte Failure = 5, RequestIdentities = 11, IdentitiesAnswer = 12, SignRequest = 13, SignResponse = 14;
-
     private readonly SshAgentOptions _options;
 
     /// <summary>Creates a client. Nothing connects until the first request.</summary>
@@ -84,7 +85,7 @@ public sealed class SshAgentClient
     /// <summary>The async form of <see cref="ListIdentities"/>.</summary>
     public async ValueTask<IReadOnlyList<SshAgentIdentity>> ListIdentitiesAsync(CancellationToken cancellationToken = default)
     {
-        byte[] body = await ExchangeAsync([RequestIdentities], IdentitiesAnswer, cancellationToken).ConfigureAwait(false);
+        byte[] body = await ExchangeAsync([SshAgentProtocol.RequestIdentities], SshAgentProtocol.IdentitiesAnswer, cancellationToken).ConfigureAwait(false);
         return ParseIdentities(body);
     }
 
@@ -192,11 +193,11 @@ public sealed class SshAgentClient
         }
 
         using var w = new SshWriter();
-        w.WriteByte(SignRequest);
+        w.WriteByte(SshAgentProtocol.SignRequest);
         w.WriteString(keyBlob.Span);
         w.WriteString(data.Span);
         w.WriteUInt32(flags);
-        byte[] body = await ExchangeAsync(w.ToArray(), SignResponse, cancellationToken).ConfigureAwait(false);
+        byte[] body = await ExchangeAsync(w.ToArray(), SshAgentProtocol.SignResponse, cancellationToken).ConfigureAwait(false);
         try
         {
             var r = new SshReader(body, "ssh-agent signature");
@@ -215,7 +216,7 @@ public sealed class SshAgentClient
     internal async Task<byte[]> ExchangeAsync(byte[] request, byte expectedType, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        string path = SocketPath;
+        string path = _options.Connect is null ? SocketPath : "(in memory)";
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         if (_options.OperationTimeout != Timeout.InfiniteTimeSpan)
         {
@@ -224,7 +225,9 @@ public sealed class SshAgentClient
 
         try
         {
-            using Stream stream = await AssuanSession.ConnectSocketAsync(path, _options.ConnectTimeout, timeout.Token).ConfigureAwait(false);
+            using Stream stream = _options.Connect is { } connect
+                ? await connect(timeout.Token).ConfigureAwait(false)
+                : await AssuanSession.ConnectSocketAsync(path, _options.ConnectTimeout, timeout.Token).ConfigureAwait(false);
             return await ExchangeAsync(stream, request, expectedType, _options.MaxMessageBytes, timeout.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -252,7 +255,7 @@ public sealed class SshAgentClient
 
             var body = new byte[length];
             await stream.ReadExactlyAsync(body, cancellationToken).ConfigureAwait(false);
-            if (body[0] == Failure)
+            if (body[0] == SshAgentProtocol.Failure)
             {
                 throw new AgentRefusedException(0, string.Empty);
             }
@@ -357,7 +360,7 @@ public sealed class SshAgentKey : ISigningKey
             throw new NotSupportedException($"{spec} is not available for an ssh-agent {SshKey.TypeName} key.");
         }
 
-        byte[] blob = await _client.SignRawAsync(_identity.KeyBlob, data, FlagsFor(spec), cancellationToken).ConfigureAwait(false);
+        byte[] blob = await _client.SignRawAsync(_identity.KeyBlob, data, SshAgentProtocol.FlagsFor(spec), cancellationToken).ConfigureAwait(false);
         byte[] signature = ToSpecEncoding(blob, spec);
         if (_client.Options.VerifySignatures)
         {
@@ -391,9 +394,6 @@ public sealed class SshAgentKey : ISigningKey
         return (await SignCoreAsync(data, spec ?? DefaultSpec, cancellationToken).ConfigureAwait(false)).Blob;
     }
 
-    private static uint FlagsFor(SignatureSpec spec) =>
-        spec.Kind != SignatureKind.RsaPkcs1 ? 0u : spec.Hash == HashAlgorithmName.SHA256 ? 2u : 4u;
-
     /// <summary>Checks the algorithm name the agent put on the signature and turns the signature into the spec's encoding.</summary>
     private byte[] ToSpecEncoding(byte[] blob, SignatureSpec spec)
     {
@@ -419,24 +419,13 @@ public sealed class SshAgentKey : ISigningKey
                 return sig.ToArray();
             }
 
-            // RFC 5656 §3.1.2: the ECDSA signature blob holds two mpints, r and s.
-            var er = new SshReader(sig, "SSH ECDSA signature");
-            ReadOnlySpan<byte> rr = er.ReadMpint(), ss = er.ReadMpint();
-            er.ThrowIfNotEmpty();
-            int n = (PublicKey.KeySizeBits + 7) / 8;
-            if (rr.Length > n || ss.Length > n)
-            {
-                throw new AgentProtocolException("The agent's ECDSA signature is longer than the curve allows.");
-            }
-
+            byte[] p1363 = SshAgentProtocol.ReadEcdsaSignature(sig, PublicKey.KeySizeBits);
+            int n = p1363.Length / 2;
             if (spec.Format == EcdsaSignatureFormat.Der)
             {
-                return DerWriter.Sequence(DerWriter.UnsignedInteger(rr), DerWriter.UnsignedInteger(ss));
+                return DerWriter.Sequence(DerWriter.UnsignedInteger(p1363.AsSpan(0, n)), DerWriter.UnsignedInteger(p1363.AsSpan(n)));
             }
 
-            var p1363 = new byte[2 * n];
-            rr.CopyTo(p1363.AsSpan(n - rr.Length, rr.Length));
-            ss.CopyTo(p1363.AsSpan((2 * n) - ss.Length, ss.Length));
             return p1363;
         }
         catch (SshParseException e)
