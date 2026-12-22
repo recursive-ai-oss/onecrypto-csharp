@@ -55,6 +55,9 @@ public sealed class CmpInteropTests
 
         public int Port { get; }
 
+        /// <summary>Whether the server process is still there. It waits a moment, so that what it wrote while failing has arrived.</summary>
+        public string State => _process.WaitForExit(500) ? "exited with " + _process.ExitCode.ToString(System.Globalization.CultureInfo.InvariantCulture) : "running";
+
         public Uri Url => new($"http://127.0.0.1:{Port}/");
 
         public string Log
@@ -161,7 +164,7 @@ public sealed class CmpInteropTests
             }
             catch (EnrollmentException ex)
             {
-                throw new InvalidOperationException(ex.Message + " | server: " + string.Join(" / ", Server.Log.Split('\n').Where(static l => l.Contains("rror", StringComparison.Ordinal) || l.Contains("CMP", StringComparison.Ordinal)).TakeLast(6)), ex);
+                throw new InvalidOperationException(ex.Message + " | server: " + Server.State + " / " + string.Join(" / ", Server.Log.Split('\n', StringSplitOptions.RemoveEmptyEntries).TakeLast(12)), ex);
             }
         }
 
