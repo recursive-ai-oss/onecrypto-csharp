@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Security;
@@ -48,8 +49,8 @@ public sealed class HttpTransport : ITransport, IDisposable
     private static readonly HttpRequestOptionsKey<NetworkGuard> GuardKey = new("OneCrypto.Guard");
 
     private readonly HttpTransportOptions _options;
-    private readonly ConcurrentDictionary<NetworkGuard, HttpClient> _guarded = new();
-    private readonly Lazy<HttpClient> _open;
+    // One client per guard (null: none) and per whether it may reuse connections.
+    private readonly ConcurrentDictionary<(NetworkGuard? Guard, bool Fresh), Lazy<HttpClient>> _clients = new();
     private int _disposed;
 
     /// <summary>Creates a transport.</summary>
@@ -57,7 +58,6 @@ public sealed class HttpTransport : ITransport, IDisposable
     public HttpTransport(HttpTransportOptions? options = null)
     {
         _options = options ?? new HttpTransportOptions();
-        _open = new Lazy<HttpClient>(() => CreateClient(guarded: false));
     }
 
     /// <inheritdoc />
@@ -65,7 +65,10 @@ public sealed class HttpTransport : ITransport, IDisposable
     {
         ArgumentNullException.ThrowIfNull(request);
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-        HttpClient client = request.Guard is { } g && !OperatingSystem.IsBrowser() ? _guarded.GetOrAdd(g, _ => CreateClient(guarded: true)) : _open.Value;
+        // The header alone does not do it: the handler would still send this request on an idle connection an earlier one left behind.
+        bool fresh = request.Headers.Any(h => h.Key.Equals("Connection", StringComparison.OrdinalIgnoreCase) && h.Value.Equals("close", StringComparison.OrdinalIgnoreCase));
+        var key = (OperatingSystem.IsBrowser() ? null : request.Guard, fresh && !OperatingSystem.IsBrowser());
+        HttpClient client = _clients.GetOrAdd(key, k => new Lazy<HttpClient>(() => CreateClient(guarded: k.Guard is not null, k.Fresh))).Value;
         using var message = new HttpRequestMessage(new HttpMethod(request.Method), request.Uri);
         if (request.Guard is { } guard)
         {
@@ -153,14 +156,9 @@ public sealed class HttpTransport : ITransport, IDisposable
             return;
         }
 
-        if (_open.IsValueCreated)
+        foreach (Lazy<HttpClient> c in _clients.Values.Where(static c => c.IsValueCreated))
         {
-            _open.Value.Dispose();
-        }
-
-        foreach (HttpClient c in _guarded.Values)
-        {
-            c.Dispose();
+            c.Value.Dispose();
         }
     }
 
@@ -191,18 +189,18 @@ public sealed class HttpTransport : ITransport, IDisposable
         return new TransportException(kind, ex.InnerException is { } inner ? ex.Message + " (" + inner.Message + ")" : ex.Message, ex);
     }
 
-    private HttpClient CreateClient(bool guarded)
+    private HttpClient CreateClient(bool guarded, bool fresh)
     {
         if (OperatingSystem.IsBrowser())
         {
             return new HttpClient();
         }
 
-        return CreateNativeClient(guarded);
+        return CreateNativeClient(guarded, fresh);
     }
 
     [UnsupportedOSPlatform("browser")]
-    private HttpClient CreateNativeClient(bool guarded)
+    private HttpClient CreateNativeClient(bool guarded, bool fresh)
     {
         var handler = new SocketsHttpHandler
         {
@@ -210,7 +208,7 @@ public sealed class HttpTransport : ITransport, IDisposable
             UseProxy = false,
             UseCookies = false,
             AutomaticDecompression = DecompressionMethods.None,
-            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            PooledConnectionLifetime = fresh ? TimeSpan.Zero : TimeSpan.FromMinutes(2), // zero: nothing is pooled
             ConnectTimeout = _options.ConnectTimeout,
             SslOptions = new SslClientAuthenticationOptions { EnabledSslProtocols = SslProtocols.None },
         };

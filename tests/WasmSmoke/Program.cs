@@ -95,6 +95,20 @@ using (var xb4 = RecursiveAI.OneCrypto.Primitives.X448PrivateKey.Generate())
     }
 }
 
+// Finite-field Diffie-Hellman: agree both ways in the 2048-bit group.
+using (var da = RecursiveAI.OneCrypto.Primitives.FiniteFieldDiffieHellman.Generate(RecursiveAI.OneCrypto.Primitives.FiniteFieldDhGroup.Modp2048))
+using (var db = RecursiveAI.OneCrypto.Primitives.FiniteFieldDiffieHellman.Generate(RecursiveAI.OneCrypto.Primitives.FiniteFieldDhGroup.Modp2048))
+{
+    byte[] k1 = new byte[256], k2 = new byte[256];
+    da.DeriveSharedSecret(db.ExportPublicKey(), k1);
+    db.DeriveSharedSecret(da.ExportPublicKey(), k2);
+    if (!k1.AsSpan().SequenceEqual(k2))
+    {
+        Console.Error.WriteLine("finite-field Diffie-Hellman failed");
+        return 1;
+    }
+}
+
 // SLH-DSA (FIPS 205): the SHAKE and the SHA2 instantiation of the fast 128-bit set, key generation, signing, verification and a rejection.
 foreach (var variant in new[] { RecursiveAI.OneCrypto.Primitives.SlhDsaVariant.Shake128f, RecursiveAI.OneCrypto.Primitives.SlhDsaVariant.Sha2128f })
 {
@@ -178,6 +192,12 @@ if (!OneCrypto.Smoke.MlKemSmoke.Run())
     return 1;
 }
 
+if (!OneCrypto.Smoke.Sntrup761Smoke.Run())
+{
+    Console.Error.WriteLine("sntrup761 gave a wrong result");
+    return 1;
+}
+
 if (!OneCrypto.Smoke.PostQuantumSmoke.Run())
 {
     Console.Error.WriteLine("post-quantum certificates or CMS gave a wrong result");
@@ -208,6 +228,45 @@ if (!OneCrypto.Smoke.FilesSmoke.Run())
 {
     Console.Error.WriteLine("the file formats (minisign, SSHSIG, age, Sigstore) failed in the browser runtime");
     return 1;
+}
+
+// The raw ChaCha20 and Poly1305 run in the browser; AES-CTR and UMAC need the platform's AES and say so.
+byte[] streamData = new byte[1500];
+byte[] polyTag = new byte[16];
+using (var chacha = new RecursiveAI.OneCrypto.Primitives.ChaCha20(new byte[32]))
+{
+    chacha.SetNonce(new byte[8]);
+    chacha.Transform(streamData, streamData);
+    // The first keystream byte for the zero key and nonce (draft-agl-tls-chacha20poly1305, section 7).
+    bool first = streamData[0] == 0x76;
+    chacha.SetNonce(new byte[8]);
+    chacha.Transform(streamData, streamData);
+    RecursiveAI.OneCrypto.Primitives.Poly1305.ComputeTag(new byte[32], streamData, polyTag);
+    if (!first || streamData.AsSpan().ContainsAnyExcept((byte)0) || polyTag.AsSpan().ContainsAnyExcept((byte)0))
+    {
+        Console.Error.WriteLine("ChaCha20 or Poly1305 gave a wrong result");
+        return 1;
+    }
+}
+
+try
+{
+    new RecursiveAI.OneCrypto.Primitives.AesCtr(new byte[16], new byte[16]).Dispose();
+    Console.Error.WriteLine("AES-CTR did not report the missing AES");
+    return 1;
+}
+catch (AlgorithmNotSupportedException)
+{
+}
+
+try
+{
+    new RecursiveAI.OneCrypto.Primitives.Umac(new byte[16], 8).Dispose();
+    Console.Error.WriteLine("UMAC did not report the missing AES");
+    return 1;
+}
+catch (AlgorithmNotSupportedException)
+{
 }
 
 Console.WriteLine("OneCrypto WASM smoke: ok");

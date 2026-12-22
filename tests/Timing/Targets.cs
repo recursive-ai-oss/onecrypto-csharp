@@ -27,6 +27,9 @@ internal static class Targets
         .. SlhDsaTargets.Targets(),
         .. MlDsaTargets.Targets(),
         .. AgeTargets.Targets(),
+        .. StreamTargets.Targets(),
+        .. FiniteFieldDhTargets.Targets(),
+        .. Sntrup761Targets.Targets(),
     ];
 }
 

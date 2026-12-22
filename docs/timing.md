@@ -588,3 +588,21 @@ Apple M2 (8 cores), .NET 10.0.403, exclusive benchmark lease, `tools/gate-rows.s
 - **SLH-DSA SHA2, 1,500 signatures per target, no flag**: SHA2-128f `sign-sk-prf` 2.20, `keygen-sk-seed` 1.11, `sign-sk-seed` 1.73, `-control` 2.04, `-matched` 2.25; SHA2-192f `sign-sk-prf` 3.66, `keygen-sk-seed` 2.11, `sign-sk-seed` 3.08, `-control` 1.23, `-matched` 2.77.
 - **Age and glue, 300,000 calls**: age X25519 identity unwrap 2.63, X-Wing decapsulate 2.40, ML-KEM-768 key interface decrypt (the call KEMRecipientInfo uses) 3.25.
 - x64 SHA2-192f `sign-sk-seed` at 4,000 signatures (bench lease, same machine as above): 2.48, `-control` 2.22, `-matched` 1.94.
+
+## Finite-field Diffie-Hellman (indicative)
+
+Targets `FFDH/agree-<bits>` (`tests/Timing/FiniteFieldDhTargets.cs`), for 2048, 4096 and 8192 bits: the secret is the 512-bit private
+exponent, the group and peer value are the same in both classes. Each size has a fixed-against-random target, a `-sparse` one whose
+fixed exponent is all zero windows but one, and an A/A `-control`. Run with `timing run FFDH --only agree-2048 --n 60000`.
+
+Run so far: 2048 bits only. Heavy lease (4 cores) on a shared Linux x64 host, AMD Ryzen 9 7950X3D, load average 12 to 16, .NET
+10.0.403, full-opt JIT, threshold 4.5. Indicative, not publishable.
+
+| target | N | max abs t | mean fixed / random | result |
+|---|---|---|---|---|
+| `agree-2048` | 60,000 | 1.76 | 1.983 / 1.983 ms | pass |
+| `agree-2048-sparse` | 60,000 | 2.39 | 1.967 / 1.966 ms | pass |
+| `agree-2048-control` | 60,000 | 2.43 | 2.020 / 2.016 ms | pass |
+| self-check (leaky compare / `FixedTimeEquals`) | 100,000 | 927 / 2.87 | | flagged / clean |
+
+Not run: 4096 and 8192 bits, arm64, a publishable exclusive run.

@@ -205,6 +205,35 @@ if (Convert.ToHexString(ocbCipher) + Convert.ToHexString(ocbTag) != "6820B3657B6
     return 1;
 }
 
+// The raw stream primitives: each vector path runs, and UMAC gives the RFC 4418 tag.
+byte[] streamData = new byte[1500];
+using (var chacha = new ChaCha20(new byte[32]))
+using (var ctr = new AesCtr(new byte[32], new byte[16]))
+{
+    chacha.SetNonce(new byte[12]);
+    chacha.Transform(streamData, streamData);
+    chacha.SetNonce(new byte[12]);
+    chacha.Transform(streamData, streamData);
+    ctr.Transform(streamData, streamData);
+    ctr.SetCounter(new byte[16]);
+    ctr.Transform(streamData, streamData);
+}
+
+byte[] polyTag = new byte[16];
+Poly1305.ComputeTag(new byte[32], streamData, polyTag);
+byte[] umacTag = new byte[8];
+using (var umac = new Umac("abcdefghijklmnop"u8, 8))
+{
+    umac.AppendData("aaa"u8);
+    umac.GetTagAndReset("bcdefghi"u8, umacTag);
+}
+
+if (streamData.AsSpan().ContainsAnyExcept((byte)0) || polyTag.AsSpan().ContainsAnyExcept((byte)0) || Convert.ToHexString(umacTag) != "44B5CB542F220104")
+{
+    Console.Error.WriteLine("stream primitives gave a wrong result");
+    return 1;
+}
+
 // Hostile input is refused, not thrown.
 if (Asn1Element.TryRead(new byte[] { 0x30, 0x84, 0xFF, 0xFF, 0xFF, 0xFF }, out _, out _, out _)
     || Rfc3161.TryExtractToken([0x30, 0x80], HashAlgorithmName.SHA256, new byte[32], new byte[8], out _, out _))
@@ -354,6 +383,20 @@ using (var xb4 = RecursiveAI.OneCrypto.Primitives.X448PrivateKey.Generate())
     }
 }
 
+// Finite-field Diffie-Hellman: agree both ways in the 2048-bit group.
+using (var da = RecursiveAI.OneCrypto.Primitives.FiniteFieldDiffieHellman.Generate(RecursiveAI.OneCrypto.Primitives.FiniteFieldDhGroup.Modp2048))
+using (var db = RecursiveAI.OneCrypto.Primitives.FiniteFieldDiffieHellman.Generate(RecursiveAI.OneCrypto.Primitives.FiniteFieldDhGroup.Modp2048))
+{
+    byte[] k1 = new byte[256], k2 = new byte[256];
+    da.DeriveSharedSecret(db.ExportPublicKey(), k1);
+    db.DeriveSharedSecret(da.ExportPublicKey(), k2);
+    if (!k1.AsSpan().SequenceEqual(k2))
+    {
+        Console.Error.WriteLine("finite-field Diffie-Hellman failed");
+        return 1;
+    }
+}
+
 // SLH-DSA (FIPS 205): the SHAKE and the SHA2 instantiation of the fast 128-bit set, key generation, signing, verification and a rejection.
 foreach (var variant in new[] { RecursiveAI.OneCrypto.Primitives.SlhDsaVariant.Shake128f, RecursiveAI.OneCrypto.Primitives.SlhDsaVariant.Sha2128f })
 {
@@ -447,6 +490,12 @@ if (!OneCrypto.Smoke.LoadSmoke.Run(true))
 if (!OneCrypto.Smoke.MlKemSmoke.Run())
 {
     Console.Error.WriteLine("ML-KEM gave a wrong result");
+    return 1;
+}
+
+if (!OneCrypto.Smoke.Sntrup761Smoke.Run())
+{
+    Console.Error.WriteLine("sntrup761 gave a wrong result");
     return 1;
 }
 

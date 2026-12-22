@@ -28,6 +28,9 @@ public enum SshKeyType
 
     /// <summary><c>sk-ecdsa-sha2-nistp256@openssh.com</c>: a P-256 key held on a FIDO authenticator.</summary>
     SkEcdsaP256,
+
+    /// <summary><c>ssh-dss</c> (RFC 4253 §6.6): a 1024-bit DSA key with a 160-bit q. Legacy: the standard policy refuses its signatures.</summary>
+    Dsa,
 }
 
 /// <summary>The result of checking an OpenSSH signature.</summary>
@@ -47,7 +50,7 @@ public enum SshSignatureStatus
 /// An OpenSSH public key: the wire blob of RFC 4253 §6.6 with its type-specific fields, and the <c>authorized_keys</c> and RFC 4716
 /// text forms. The blob is kept as received.
 /// </summary>
-public sealed class SshPublicKey : IEquatable<SshPublicKey>
+public sealed partial class SshPublicKey : IEquatable<SshPublicKey>
 {
     private readonly byte[] _blob;
     private readonly byte[] _a;
@@ -107,6 +110,7 @@ public sealed class SshPublicKey : IEquatable<SshPublicKey>
         SshKeyType.EcdsaP256 or SshKeyType.SkEcdsaP256 => 256,
         SshKeyType.EcdsaP384 => 384,
         SshKeyType.EcdsaP521 => 521,
+        SshKeyType.Dsa => 1024,
         _ => 256,
     };
 
@@ -128,6 +132,9 @@ public sealed class SshPublicKey : IEquatable<SshPublicKey>
     {
         switch (name)
         {
+            case "ssh-dss":
+                return ReadDsaFields(ref r, blobForThis);
+
             case "ssh-rsa":
             {
                 byte[] e = r.ReadMpint().ToArray();
@@ -396,12 +403,15 @@ public sealed class SshPublicKey : IEquatable<SshPublicKey>
         return sb.ToString();
     }
 
-    /// <summary>The key as a <c>SubjectPublicKeyInfo</c> (RSA, ECDSA and Ed25519 keys).</summary>
+    /// <summary>The key as a <c>SubjectPublicKeyInfo</c> (RSA, ECDSA, Ed25519 and DSA keys).</summary>
     /// <exception cref="NotSupportedException">The key is a FIDO key, which has no SubjectPublicKeyInfo form.</exception>
     public PublicKeyInfo ToPublicKeyInfo()
     {
         switch (Type)
         {
+            case SshKeyType.Dsa:
+                return DsaPublicKeyInfo();
+
             case SshKeyType.Rsa:
             {
                 // Built from the key's numbers rather than through the platform's RSA, so it works where the platform has none (RFC 8017 A.1.1).
@@ -465,11 +475,16 @@ public sealed class SshPublicKey : IEquatable<SshPublicKey>
         return Platform.CreateEcdsa(p, "EC public key import");
     }
 
-    /// <summary>The public key of a <see cref="PublicKeyInfo"/> (RSA, P-256/384/521 and Ed25519).</summary>
+    /// <summary>The public key of a <see cref="PublicKeyInfo"/> (RSA, P-256/384/521, Ed25519 and 1024-bit DSA).</summary>
     /// <exception cref="NotSupportedException">The algorithm has no OpenSSH key type.</exception>
     public static SshPublicKey FromPublicKeyInfo(PublicKeyInfo key)
     {
         ArgumentNullException.ThrowIfNull(key);
+        if (key.Algorithm.Oid == DsaOid)
+        {
+            return FromDsaPublicKeyInfo(key);
+        }
+
         using var w = new SshWriter();
         switch (key.KeyAlgorithm)
         {
@@ -558,22 +573,9 @@ public sealed class SshPublicKey : IEquatable<SshPublicKey>
                     return SshSignatureStatus.UnsupportedAlgorithm;
                 case SshKeyType.EcdsaP256 or SshKeyType.EcdsaP384 or SshKeyType.EcdsaP521 when alg == TypeName:
                 {
-                    var sr = new SshReader(sig, "SSH ECDSA signature");
-                    ReadOnlySpan<byte> rr = sr.ReadMpint();
-                    ReadOnlySpan<byte> ss = sr.ReadMpint();
-                    sr.ThrowIfNotEmpty();
                     int n = (_a.Length - 1) / 2;
-                    if (rr.Length > n || ss.Length > n)
-                    {
-                        return SshSignatureStatus.Invalid;
-                    }
-
-                    byte[] p1363 = new byte[2 * n];
-                    rr.CopyTo(p1363.AsSpan(n - rr.Length, rr.Length));
-                    ss.CopyTo(p1363.AsSpan((2 * n) - ss.Length, ss.Length));
-                    using ECDsa ec = ToECDsa();
                     HashAlgorithmName h = Type == SshKeyType.EcdsaP256 ? HashAlgorithmName.SHA256 : Type == SshKeyType.EcdsaP384 ? HashAlgorithmName.SHA384 : HashAlgorithmName.SHA512;
-                    return ec.VerifyData(data, p1363, h) ? SshSignatureStatus.Valid : SshSignatureStatus.Invalid;
+                    return VerifyEcdsa(data, sig, n, h) ? SshSignatureStatus.Valid : SshSignatureStatus.Invalid;
                 }
 
                 default:

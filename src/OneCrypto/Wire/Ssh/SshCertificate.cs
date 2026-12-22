@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Text;
 
 namespace RecursiveAI.OneCrypto.Wire.Ssh;
@@ -13,16 +14,89 @@ public enum SshCertificateType
 }
 
 /// <summary>A named option or extension of an OpenSSH certificate: its name and the raw data string that follows it.</summary>
-public sealed record SshCertificateOption(string Name, ReadOnlyMemory<byte> Data);
+public sealed record SshCertificateOption(string Name, ReadOnlyMemory<byte> Data)
+{
+    /// <summary>The five <c>permit-*</c> extensions that <c>ssh-keygen</c> puts in a user certificate by default, for a CA that wants the same.</summary>
+    public static IReadOnlyList<SshCertificateOption> StandardUserExtensions { get; } = Array.AsReadOnly(
+    [
+        Flag("permit-X11-forwarding"), Flag("permit-agent-forwarding"), Flag("permit-port-forwarding"), Flag("permit-pty"), Flag("permit-user-rc"),
+    ]);
+
+    /// <summary>An option or extension with no data.</summary>
+    public static SshCertificateOption Flag(string name) => new(name, ReadOnlyMemory<byte>.Empty);
+
+    /// <summary>An option whose data is one <c>string</c> holding <paramref name="value"/> (UTF-8).</summary>
+    public static SshCertificateOption WithText(string name, string value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        using var w = new SshWriter();
+        w.WriteString(System.Text.Encoding.UTF8.GetBytes(value));
+        return new SshCertificateOption(name, w.ToArray());
+    }
+
+    /// <summary>The <c>force-command</c> critical option: the command that replaces whatever the user asks for.</summary>
+    public static SshCertificateOption ForceCommand(string command)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(command);
+        return WithText("force-command", command);
+    }
+
+    /// <summary>The <c>source-address</c> critical option: the CIDR ranges the certificate is accepted from. The server checks them.</summary>
+    public static SshCertificateOption SourceAddress(params string[] cidrs)
+    {
+        ArgumentNullException.ThrowIfNull(cidrs);
+        if (cidrs.Length == 0 || cidrs.Any(c => string.IsNullOrEmpty(c) || c.Contains(',', StringComparison.Ordinal)))
+        {
+            throw new ArgumentException("Give one or more address ranges, each on its own.", nameof(cidrs));
+        }
+
+        return WithText("source-address", string.Join(',', cidrs));
+    }
+
+    /// <summary>The <c>verify-required</c> critical option: FIDO signatures must show user verification.</summary>
+    public static SshCertificateOption VerifyRequired { get; } = Flag("verify-required");
+
+    /// <summary>The <c>no-touch-required</c> extension: FIDO signatures need not show user presence.</summary>
+    public static SshCertificateOption NoTouchRequired { get; } = Flag("no-touch-required");
+
+    /// <summary>Reads data that is exactly one UTF-8 <c>string</c>, as <c>force-command</c> and <c>source-address</c> carry.</summary>
+    public bool TryReadText([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? value)
+    {
+        value = null;
+        try
+        {
+            var r = new SshReader(Data.Span, "certificate option");
+            ReadOnlySpan<byte> s = r.ReadString();
+            r.ThrowIfNotEmpty();
+            if (s.Contains((byte)0))
+            {
+                return false;
+            }
+
+            value = new System.Text.UTF8Encoding(false, throwOnInvalidBytes: true).GetString(s);
+            return true;
+        }
+        catch (Exception e) when (e is SshParseException or System.Text.DecoderFallbackException)
+        {
+            return false;
+        }
+    }
+}
 
 /// <summary>
 /// An OpenSSH certificate (<c>*-cert-v01@openssh.com</c>, format in PROTOCOL.certkeys): a public key signed by a CA key, with an
 /// identity, principals, a validity window, critical options and extensions. Reading does not check the signature; call
-/// <see cref="VerifySignature"/>. The blob is kept as received.
+/// <see cref="VerifySignature"/>. The blob is kept as received. A blob over 256 KiB, more than 256 principals, a key id or principal
+/// that is not UTF-8 or holds a NUL, and options that are repeated or out of order are refused.
 /// </summary>
 public sealed class SshCertificate
 {
     private const string Suffix = "-cert-v01@openssh.com";
+
+    // ssh-keygen refuses to certify more principals than this (observed against OpenSSH 10.6); the size bound is ours.
+    internal const int MaxPrincipals = 256;
+    internal const int MaxSize = 256 * 1024;
+    private static readonly UTF8Encoding s_utf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
     private readonly byte[] _blob;
     private readonly int _signedLength;
 
@@ -108,6 +182,9 @@ public sealed class SshCertificate
     /// <summary>Checks the CA's signature over <see cref="SignedData"/>. It does not decide whether the CA is trusted.</summary>
     public SshSignatureStatus VerifySignature() => SignatureKey.Verify(SignedData.Span, Signature.Span);
 
+    /// <summary>The certificate as a <c>-cert.pub</c> line without a line end.</summary>
+    public string ToLine(string? comment = null) => $"{TypeName} {Convert.ToBase64String(_blob)}{(string.IsNullOrEmpty(comment) ? string.Empty : " " + comment)}";
+
     /// <summary>The SHA-256 fingerprint of the certificate blob.</summary>
     public string Fingerprint => "SHA256:" + Convert.ToBase64String(System.Security.Cryptography.SHA256.HashData(_blob)).TrimEnd('=');
 
@@ -116,6 +193,11 @@ public sealed class SshCertificate
     public static SshCertificate Parse(ReadOnlySpan<byte> blob)
     {
         const string what = "SSH certificate";
+        if (blob.Length > MaxSize)
+        {
+            throw new SshParseException(what, SshError.LimitExceeded, "the certificate is larger than 256 KiB");
+        }
+
         var r = new SshReader(blob, what);
         string name = r.ReadAscii();
         if (!name.EndsWith(Suffix, StringComparison.Ordinal))
@@ -124,6 +206,10 @@ public sealed class SshCertificate
         }
 
         string baseName = name[..^Suffix.Length];
+        if (baseName.StartsWith("sk-", StringComparison.Ordinal))
+        {
+            baseName += "@openssh.com"; // PROTOCOL.u2f: sk-ssh-ed25519-cert-v01@openssh.com certifies sk-ssh-ed25519@openssh.com
+        }
         byte[] nonce = r.ReadString().ToArray();
 
         // Read the subject key's fields, then rebuild its plain public-key blob from the bytes they used.
@@ -143,12 +229,17 @@ public sealed class SshCertificate
             throw new SshParseException(what, SshError.InvalidValue, "the certificate type must be 1 (user) or 2 (host)");
         }
 
-        string keyId = Encoding.UTF8.GetString(r.ReadString());
+        string keyId = Text(r.ReadString(), what);
         var principals = new List<string>();
         var pr = new SshReader(r.ReadString(), what);
         while (pr.HasData)
         {
-            principals.Add(Encoding.UTF8.GetString(pr.ReadString()));
+            if (principals.Count == MaxPrincipals)
+            {
+                throw new SshParseException(what, SshError.LimitExceeded, "more than 256 principals");
+            }
+
+            principals.Add(Text(pr.ReadString(), what));
         }
 
         ulong after = r.ReadUInt64();
@@ -164,6 +255,24 @@ public sealed class SshCertificate
         return new SshCertificate(blob.ToArray(), name, nonce, key, serial, (SshCertificateType)type, keyId, [.. principals], after, until, critical, extensions, reserved, ca, signature, signedLength);
     }
 
+    private static string Text(ReadOnlySpan<byte> bytes, string what)
+    {
+        // A NUL or a replaced byte would make two different names compare equal somewhere downstream.
+        if (bytes.Contains((byte)0))
+        {
+            throw new SshParseException(what, SshError.InvalidValue, "a name holds a NUL");
+        }
+
+        try
+        {
+            return s_utf8.GetString(bytes);
+        }
+        catch (DecoderFallbackException)
+        {
+            throw new SshParseException(what, SshError.InvalidValue, "a name is not valid UTF-8");
+        }
+    }
+
     private static SshCertificateOption[] Options(ReadOnlySpan<byte> data, string what)
     {
         var list = new List<SshCertificateOption>();
@@ -171,6 +280,13 @@ public sealed class SshCertificate
         while (r.HasData)
         {
             string n = r.ReadAscii();
+
+            // PROTOCOL.certkeys: options are in lexical order and each name appears once. Two force-command values must not be possible.
+            if (list.Count > 0 && string.CompareOrdinal(list[^1].Name, n) >= 0)
+            {
+                throw new SshParseException(what, SshError.InvalidValue, "an option is repeated or out of order");
+            }
+
             list.Add(new SshCertificateOption(n, r.ReadString().ToArray()));
         }
 

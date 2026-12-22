@@ -1,3 +1,4 @@
+using System.Net.Sockets;
 using System.Net;
 using System.Text;
 using RecursiveAI.OneCrypto.Online;
@@ -155,6 +156,69 @@ public class HttpTransportTests
         Assert.True((await f.FetchAsync(new FetchRequest { Uri = new Uri($"http://127.0.0.1:{server.Port}/"), Method = "POST", Body = new byte[] { 1 }, Headers = [new("Connection", "close")] })).IsSuccess);
         Assert.True((await f.FetchAsync(new FetchRequest { Uri = new Uri($"http://127.0.0.1:{server.Port}/"), Method = "POST", Body = new byte[] { 1 } })).IsSuccess);
         Assert.Equal(["close", null], seen);
+    }
+
+    // A CMP message must not meet a server that has meanwhile closed an idle connection: it is never sent twice, so that would be a failure.
+    [Fact]
+    public async Task ARequestThatAsksForConnectionCloseDoesNotTakeAPooledConnection()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var connectionOfRequest = new System.Collections.Concurrent.ConcurrentQueue<int>();
+
+        // A server that keeps every connection open and says which one each request came in on.
+        async Task Serve(TcpClient client, int connection)
+        {
+            using (client)
+            {
+                NetworkStream s = client.GetStream();
+                var head = new StringBuilder();
+                var one = new byte[1];
+                while (await s.ReadAsync(one, stop.Token) == 1)
+                {
+                    head.Append((char)one[0]);
+                    if (!head.ToString().EndsWith("\r\n\r\n", StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    if (head.ToString().StartsWith("POST", StringComparison.Ordinal))
+                    {
+                        await s.ReadExactlyAsync(one, stop.Token); // the one-byte body
+                    }
+
+                    head.Clear();
+                    connectionOfRequest.Enqueue(connection);
+                    await s.WriteAsync("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"u8.ToArray(), stop.Token);
+                }
+            }
+        }
+
+        Task accept = Task.Run(async () =>
+        {
+            for (int connection = 1; ; connection++)
+            {
+                _ = Serve(await listener.AcceptTcpClientAsync(stop.Token), connection);
+            }
+        });
+
+        using var transport = new HttpTransport();
+        Fetcher f = Make(transport);
+        var url = new Uri($"http://127.0.0.1:{((IPEndPoint)listener.LocalEndpoint).Port}/");
+        var post = new FetchRequest { Uri = url, Method = "POST", Body = new byte[] { 1 }, Headers = [new("Connection", "close")] };
+        Assert.True((await f.FetchAsync(new FetchRequest { Uri = url })).IsSuccess);
+        Assert.True((await f.FetchAsync(post)).IsSuccess);
+        Assert.True((await f.FetchAsync(post)).IsSuccess);
+        Assert.True((await f.FetchAsync(new FetchRequest { Uri = url })).IsSuccess);
+
+        int[] seen = [.. connectionOfRequest];
+        Assert.Equal(4, seen.Length);
+        Assert.NotEqual(seen[0], seen[1]);
+        Assert.NotEqual(seen[0], seen[2]);
+        Assert.NotEqual(seen[1], seen[2]);
+        Assert.Equal(seen[0], seen[3]); // ordinary requests are still pooled
+        stop.Cancel();
     }
 
     [Fact]

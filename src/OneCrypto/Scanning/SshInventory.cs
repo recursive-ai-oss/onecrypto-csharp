@@ -26,6 +26,8 @@ public static partial class SshInventory
                 return ctx.Algorithm("ECDSA", AlgorithmRole.Signature, key.TypeName, 384, "P-384");
             case SshKeyType.EcdsaP521:
                 return ctx.Algorithm("ECDSA", AlgorithmRole.Signature, key.TypeName, 521, "P-521");
+            case SshKeyType.Dsa:
+                return ctx.Algorithm("DSA", AlgorithmRole.Signature, key.TypeName, 1024);
             case SshKeyType.Ed25519 or SshKeyType.SkEd25519:
                 return ctx.Algorithm("Ed25519", AlgorithmRole.Signature, key.TypeName, 256);
             default:

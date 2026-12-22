@@ -7,6 +7,22 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Added
 
 - `.Keys`: `SshAgentResponder`, the server side of the ssh-agent protocol over signing keys the application holds (RSA, ECDSA, Ed25519, certificates, security keys through a callback), for any duplex stream. It asks the application before signing, verifies `session-bind@openssh.com`, enforces confirmation, lifetime and destination constraints, and refuses changes from the peer by default. See `docs/keys.md`.
+- `ChaCha20` (8-byte and 12-byte nonces), `Poly1305`, `AesCtr` and `Umac` (RFC 4418) in `RecursiveAI.OneCrypto.Primitives`. The ciphers do not authenticate, and Poly1305 keys and UMAC nonces must not repeat. See `docs/stream-primitives.md`.
+- Finite-field Diffie-Hellman (`FiniteFieldDiffieHellman`, `FiniteFieldDhGroup` in `RecursiveAI.OneCrypto.Primitives`): the MODP groups of RFC 2409 and RFC 3526 (768 and 1024 bits only through members named `Legacy`) and caller-supplied safe-prime groups of 2048 to 8192 bits, with a constant-time private-exponent path. See `docs/finite-field-dh.md`.
+- The sntrup761 key-encapsulation mechanism (Streamlined NTRU Prime) in `RecursiveAI.OneCrypto.Primitives`: `Sntrup761`, `Sntrup761EncapsulationKey` and `Sntrup761DecapsulationKey`, with implicit rejection, running on every platform. See `docs/pq.md`.
+- OpenSSH user and host certificate issuance (`SshCertificateBuilder`) with Ed25519, ECDSA and RSA CA keys held anywhere an `ISigningKey` can be.
+- OpenSSH key revocation lists: read, build, update and check (`SshKrl`, `SshKrlBuilder`).
+- `SshPublicKey.VerifySignature`: verifies SSH signature blobs under the algorithm names the caller allows, security keys and WebAuthn included.
+- `ssh-dss` keys and signatures (legacy; refused unless `CryptoPolicy.AllowSshDss`). See `docs/openssh.md`.
+
+### Changed
+
+- `SshCertificate.Parse` refuses oversized certificates, more than 256 principals, names that are not UTF-8 or hold a NUL, and repeated or unordered options.
+
+### Fixed
+
+- Certificates for FIDO (`sk-`) keys are read.
+- `HttpTransport`: a request with `Connection: close` (every CMP message) is now sent on a new connection. It could take an idle connection that an earlier request had left open, and fail if the server had closed it.
 
 ## [1.0.1] - 2026-12-09
 
