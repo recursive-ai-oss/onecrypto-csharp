@@ -4,6 +4,10 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- The sntrup761 key-encapsulation mechanism (Streamlined NTRU Prime) in `RecursiveAI.OneCrypto.Primitives`: `Sntrup761`, `Sntrup761EncapsulationKey` and `Sntrup761DecapsulationKey`, with implicit rejection, running on every platform. See `docs/pq.md`.
+
 ## [1.0.1] - 2026-12-09
 
 A patch release: no API changes. Every package is checked for compatibility against 1.0.0.

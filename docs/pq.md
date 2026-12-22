@@ -273,3 +273,24 @@ internal and external-mu, deterministic and hedged), Wycheproof (`mldsa_{44,65,8
 the C2SP accumulated tests (100 and 10,000 iterations) and the exhaustive field-operation digest, a check of Decompose and
 UseHint against the standard's formulas for every residue, and two-way runs with OpenSSL 3.5 and the platform's own ML-DSA.
 Counts: [conformance.md](conformance.md).
+
+## sntrup761 (Streamlined NTRU Prime)
+
+`RecursiveAI.OneCrypto.Primitives.Sntrup761` (span one-shots), `Sntrup761EncapsulationKey` and `Sntrup761DecapsulationKey` (key objects). It is the lattice half of the SSH key exchange `sntrup761x25519-sha512` (draft-josefsson-ntruprime-ssh); the hybrid itself belongs to the protocol. It is not a NIST standard, so where a standard is required use ML-KEM.
+
+The source is "NTRU Prime: round 3" (submission to the NIST post-quantum project, 7 October 2020), sections 2.3 and 3, with the inversions of Bernstein and Yang, "Fast constant-time gcd computation and modular inversion" (2019). Only the parameter set p = 761, q = 4591, w = 286 is implemented.
+
+| Public key | Secret key | Ciphertext | Shared secret |
+|---|---|---|---|
+| 1158 | 1763 | 1039 | 32 |
+
+- The secret key is the submission's encoding: f, 1/g, the public key, rho and Hash4 of the public key. The specification defines no seed form.
+- Import and `TryDecapsulate` check the length, that f and 1/g use no unused digit, and that the stored hash matches the stored public key. Every 1158-byte string decodes to a public key, so a public key is checked for length only.
+- Decapsulation never reports a forged ciphertext: it returns Hash0(Hash3(rho), C), the implicit-rejection secret.
+- Encapsulation and decapsulation work on the stack and allocate nothing (a few tens of kilobytes of stack).
+
+Verification: the submission's known-answer files (`tools/fetch-ntruprime-vectors.sh`). Their seeded generator is not defined by the specification, so the seed is not replayed; instead each secret key and public key is rebuilt from the f, g and rho in it, encapsulation is rerun on the recorded input r, and decapsulation runs on the recorded key and ciphertext. Key generation and encapsulation were also checked against OpenSSH 10.6p2 as a black box, in `sntrup761x25519-sha512` exchanges in both directions.
+
+Timing: the private-key paths are written without secret-dependent branches, table indices or variable divisors. Sampling shuffles with a sorting network (Knuth, algorithm 5.2.2M), both inversions run a fixed 1521 divsteps with masked swaps, and the weight check and implicit rejection select by mask. Key generation retries when g is not invertible modulo 3, which depends only on discarded values; decoding divides by public moduli and only reads public keys and ciphertexts. This is a description of the construction: the statistical timing targets (`tests/Timing/Sntrup761Targets.cs`, the method of `docs/timing.md`) have not yet produced evidence, so no measured constant-time claim is made.
+
+Patents: the submitters' statements to NIST declare none, and the Product-NTRU/LPR patents discussed around lattice KEMs do not cover this Quotient-NTRU construction.
