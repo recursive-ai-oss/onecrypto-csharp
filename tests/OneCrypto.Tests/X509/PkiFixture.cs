@@ -79,10 +79,11 @@ internal static class Pki
         },
         key.Signer);
 
-    public static Certificate Leaf(TestKey subject, Certificate issuer, TestKey issuerKey, string cn = "leaf.example.test") => CertificateBuilder.Create(
+    public static Certificate Leaf(TestKey subject, Certificate issuer, TestKey issuerKey, string cn = "leaf.example.test", byte[]? serial = null) => CertificateBuilder.Create(
         new CertificateOptions
         {
             Subject = DistinguishedName.Create((KnownOids.CommonName, cn)),
+            SerialNumber = serial,
             PublicKey = subject.Signer.PublicKey,
             NotBefore = Now.AddDays(-1),
             NotAfter = Now.AddYears(1),
