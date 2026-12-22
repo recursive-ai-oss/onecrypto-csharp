@@ -7,6 +7,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Added
 
 - `ChaCha20` (8-byte and 12-byte nonces), `Poly1305`, `AesCtr` and `Umac` (RFC 4418) in `RecursiveAI.OneCrypto.Primitives`. The ciphers do not authenticate, and Poly1305 keys and UMAC nonces must not repeat. See `docs/stream-primitives.md`.
+- Finite-field Diffie-Hellman (`FiniteFieldDiffieHellman`, `FiniteFieldDhGroup` in `RecursiveAI.OneCrypto.Primitives`): the MODP groups of RFC 2409 and RFC 3526 (768 and 1024 bits only through members named `Legacy`) and caller-supplied safe-prime groups of 2048 to 8192 bits, with a constant-time private-exponent path. See `docs/finite-field-dh.md`.
 
 ## [1.0.1] - 2026-12-09
 

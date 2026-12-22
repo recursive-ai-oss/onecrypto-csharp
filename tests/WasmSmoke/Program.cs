@@ -95,6 +95,20 @@ using (var xb4 = RecursiveAI.OneCrypto.Primitives.X448PrivateKey.Generate())
     }
 }
 
+// Finite-field Diffie-Hellman: agree both ways in the 2048-bit group.
+using (var da = RecursiveAI.OneCrypto.Primitives.FiniteFieldDiffieHellman.Generate(RecursiveAI.OneCrypto.Primitives.FiniteFieldDhGroup.Modp2048))
+using (var db = RecursiveAI.OneCrypto.Primitives.FiniteFieldDiffieHellman.Generate(RecursiveAI.OneCrypto.Primitives.FiniteFieldDhGroup.Modp2048))
+{
+    byte[] k1 = new byte[256], k2 = new byte[256];
+    da.DeriveSharedSecret(db.ExportPublicKey(), k1);
+    db.DeriveSharedSecret(da.ExportPublicKey(), k2);
+    if (!k1.AsSpan().SequenceEqual(k2))
+    {
+        Console.Error.WriteLine("finite-field Diffie-Hellman failed");
+        return 1;
+    }
+}
+
 // SLH-DSA (FIPS 205): the SHAKE and the SHA2 instantiation of the fast 128-bit set, key generation, signing, verification and a rejection.
 foreach (var variant in new[] { RecursiveAI.OneCrypto.Primitives.SlhDsaVariant.Shake128f, RecursiveAI.OneCrypto.Primitives.SlhDsaVariant.Sha2128f })
 {
