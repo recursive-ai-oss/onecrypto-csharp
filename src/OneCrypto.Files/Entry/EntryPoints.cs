@@ -122,7 +122,7 @@ public static class Ssh
             return info.KeyAlgorithm switch
             {
                 KeyAlgorithm.Ed25519 => PrivateKey.FromEd25519(info.ToEd25519(), ownsKey: true),
-                KeyAlgorithm.Rsa => PrivateKey.FromRsa(info.ToRsa(), ownsKey: true),
+                KeyAlgorithm.Rsa => PrivateKey.FromOwnRsa(info.ToRsa()),
                 KeyAlgorithm.EllipticCurve => PrivateKey.FromECDsa(info.ToECDsa(), ownsKey: true),
                 _ => throw new CryptographicException($"A {info.KeyAlgorithm} SSH key cannot make SSH signatures."),
             };

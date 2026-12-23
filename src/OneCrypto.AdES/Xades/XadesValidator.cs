@@ -24,9 +24,10 @@ public static class XadesValidator
         ArgumentNullException.ThrowIfNull(policy);
         XmlTree tree = XmlTree.Parse(xml, limits);
         List<SignatureValidationResult> results = [];
+        XmlDigestBudget budget = new();
         foreach (XmlSignature signature in XmlSignature.FindAll(tree))
         {
-            results.Add(SignatureValidator.Validate(XadesValidationInput.Create(tree, signature.Element, resolver, extraCertificates), policy, validationTime, process));
+            results.Add(SignatureValidator.Validate(XadesValidationInput.Create(tree, signature.Element, resolver, extraCertificates, budget, resolver), policy, validationTime, process));
         }
 
         return results;

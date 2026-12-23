@@ -40,19 +40,32 @@ By default the verifier takes no clock and builds no chain: the report says the 
 |---|---|---|
 | `signer-certificate` | a certificate in the message or in `ExtraCertificates` matches the signer identifier (issuer and serial, or subject key identifier) | §5.3 |
 | `digest-algorithm` | the algorithm is available; SHA-1 is a warning | §5.1 |
-| `attributes` | signed attributes are well formed, no attribute is duplicated, content-type and message-digest each have one value | §5.3, §11 |
+| `attributes` | signed attributes are well formed, no attribute is duplicated, content-type and message-digest each have one value; without signed attributes, see below | §5.3, §11 |
 | `content-type` | the attribute equals the encapsulated content type | §11.1 |
 | `message-digest` | the attribute equals the digest of the content, compared in constant time | §11.2 |
 | `signing-time` | readable (a warning otherwise) | §11.3 |
+| `countersigned-signature` | on a countersigner: the signature it countersigns holds (failed or unchecked there means the same here) | §11.4 |
 | `signature` | the signature is valid over the signed attributes (or the content when there are none), and the digest and signature algorithms agree | §5.4 |
-| `algorithm-protection` | when present, matches the digest and signature algorithms of the SignerInfo | RFC 6211 |
+| `algorithm-protection` | when present, has one value that repeats the digest and signature algorithms of the SignerInfo and names no MAC algorithm | RFC 6211 §2, §3 |
 | `key-usage` | a signer certificate with a keyUsage extension has at least one of `AnyOfKeyUsages` (default digitalSignature or nonRepudiation; set to `None` to skip), and, when `RequiredExtendedKeyUsage` is given, that extended key usage; nothing else is assumed (for example PDF signing EKUs are the caller's to ask for) | RFC 5280 §4.2.1.3 |
 | `key-strength` | RSA of 2048 bits or more (a warning below) | CryptoPolicy |
 | `signing-certificate` | ESS signing-certificate or -v2 names the signer certificate by hash | RFC 2634 §5, RFC 5035 |
 | `chain` | only with `Chain` options: the signer's certificate validates to a trust anchor at the options' reference time (`Passed`; `Warning` when valid but revocation stayed unknown; `Unsupported` when the validator could not decide, for example required revocation data is missing; `Failed` otherwise) | RFC 5280 §6 |
-| `countersignatures` | each countersignature verifies over the signature value of its target, to `MaxCountersignatureDepth` | §11.4 |
+| `countersignatures` | each countersignature verifies over the signature value of its target; one that cannot be read or is past `MaxCountersignatureDepth` leaves it undecided | §11.4 |
 
 `Verify(content)`, `Verify(Stream)` and `VerifyStream` hash with every digest algorithm the signers use in one pass. A detached message with no content supplied fails the `content` rule.
+
+### Signing without signed attributes
+
+Without signed attributes the signature covers the content octets; with them it covers the DER of the attribute set (RFC 5652 §5.4). Only the presence of the attributes says which was signed, so:
+
+* A content type other than id-data needs signed attributes (§5.3). The verifier fails such a signer and the builder refuses to make one.
+* Content that is itself one SET of `Attribute` values holding a message-digest, in DER or BER, is neither signed nor accepted without signed attributes. Content-type is not asked for, because the attributes of a countersignature have none (§11.4).
+* Where the content is streamed and there are no signed attributes, the signature cannot be checked and the signer is not valid.
+
+Sign documents with signed attributes, which is the default (`CmsSignerSpec.SignedAttributes`).
+
+**Countersignatures.** A countersignature is made over the signature value of another signer (§11.4). Without signed attributes it is a plain signature over those octets (§5.4), so nothing in it marks it as a countersignature. Keep signed attributes on, and countersign without them only when you have verified the signature being countersigned.
 
 ### Signer chains
 
@@ -80,6 +93,46 @@ Content encryption: AES-128/192/256-CBC (EnvelopedData, EncryptedData), AES-128/
 | PasswordRecipientInfo | PBKDF2-HMAC-SHA-256 (default 600,000 iterations) and RFC 3211 wrapping with AES-CBC | HMAC-SHA-1/256/384/512 PRFs |
 | KEMRecipientInfo (RFC 9629) | ML-KEM with HKDF-SHA-256 and AES-256 key wrap (RFC 9936) on the library's own ML-KEM on every platform, or composite ML-KEM (X25519 or X448 or ECDH with ML-KEM, draft-ietf-lamps-pq-composite-kem); the platform's ML-KEM only in FIPS mode (`CmsRecipient.Kem(certificate, identifier, policy)`) | the same, with HKDF-SHA-256/384/512 |
 | OtherRecipientInfo | preserved on read, not opened | |
+
+### RSA PKCS #1 v1.5 key transport
+
+Read by default (`CmsDecryptOptions.AllowPkcs1V15KeyTransport`). It does not report whether the RSA block was well formed (RFC 3218 §2.3): when no key of a usable length comes out, a stand-in key takes its place and decryption carries on. An encrypted key that is not exactly as long as the modulus is refused first (RFC 8017 §7.2.2).
+
+* The stand-in depends on the encrypted key and on a secret, so the same message gets the same answer each time. For an RSA key in memory the secret comes from the private key; for any other key it is a random value made once per process.
+* **In memory** means the library built the key itself: loaded from PKCS #8, PKCS #12, PEM, OpenSSH or OpenPGP bytes, made from its components (`FromRsaComponents`), or generated. Everything else is **held elsewhere**: a key from a certificate or a store (`PrivateKey.FromCertificate`, `GetRSAPrivateKey()`, including a PFX loaded by the platform), an `RSA` object you pass in (also one from `RSA.Create()`, or from `ToRsa()` on a key you read with `Pkcs12File`), tokens, agents and key services. A held key is used once for each recipient info and is not exported.
+* To have a key in memory, give the library its bytes: `Crypto.Load` on a PEM, PKCS #8, PKCS #12 (with its password) or OpenSSH file, and `CmsDecryptionKey.FromKey(loaded.PrivateKeys[0].Decryption!, certificate)`.
+* CBC content has no integrity of its own, so under a stand-in key (as under any wrong key) about one message in 256 decrypts to unrelated octets without an error. Do not take a CBC decryption that succeeded as proof of anything. An authentication tag or MAC fails under a stand-in key.
+* **Keys held elsewhere** use the per-process secret. After a restart, or on another server with the same key, a message with a bad block can get a different answer than before, while a good block always gets the same one. Someone who can send the same message to both can tell the two apart. Where that matters, load the key bytes through the library, set `AllowPkcs1V15KeyTransport = false`, or serve a key from one long-lived process.
+* **Timing.** The times for a well-formed and a badly formed block are not guaranteed to be equal, and the two kinds of key differ. Both give the same answer. For an RSA key in memory the library runs two successful and two failed private-key operations for every block; in our measurements on x64 Linux no difference between the two was detected, and other platforms were not measured. For a key held elsewhere the difference is not removed: with a test backend that raises for a bad block, a badly formed block measured a few microseconds slower (platform keys passed in as .NET objects, real tokens and services were not measured). The library adds one raise of its own when a backend returns, and what the backend itself does differently remains. A key passed in as a .NET object is held elsewhere even when it is in memory; loading its bytes with `Crypto.Load` avoids that. Otherwise have senders use RSA-OAEP, or set `AllowPkcs1V15KeyTransport = false`.
+* A prompt the user cancels reaches the caller as the platform's `CryptographicException` when Windows reports it as cancelled (`NTE_USER_CANCELLED`, `SCARD_W_CANCELLED_BY_USER` or `ERROR_CANCELLED`). Any other refusal by a held platform key (a different error code, another operating system, a provider that is gone) is not told apart from a block that does not come out: the message is reported as one that could not be decrypted, `AuthenticatedData.Verify` reports a MAC that does not match, and CBC content gives unrelated octets without an error about once in 256. Tokens, agents and services that report such failures as their own exceptions still do (see below).
+* **A service must not tell a sender whether decryption worked**, by an error, a different reply or timing. CBC content can be changed and resubmitted to learn about the plaintext whatever the key transport does; authenticated encryption (AuthEnvelopedData with AES-GCM) avoids that. Recipient infos are not covered by the tag, so they can be moved from an authenticated message into a CBC one under the same key.
+
+### Keys held by a token or a service
+
+`IDecryptionKey` reports a ciphertext it could not use as exactly `CryptographicException`; CMS treats that like any wrong key. Anything else (a locked or removed token, a refused prompt, an unreachable agent or service, a mechanism the token refuses, including `Pkcs11Exception` and `AzureKeyVaultException`) reaches the caller as it is, from `Decrypt`, `DecryptStream` and `AuthenticatedData.Verify`. A custom backend must therefore throw exactly `CryptographicException`, not a subclass of its own, for a bad ciphertext. For a platform RSA key held elsewhere, see the cancelled prompt and other refusals above.
+
+What depends on the backend: a token that reports a bad block as a device, session, PIN or key error is passed through as that error, and so is told apart from a wrong key. SoftHSM2 and gpg-agent do not do this.
+
+### Several recipients and no certificate
+
+A certificate given with the key selects the recipient info. Without one:
+
+1. An RSA PKCS #1 v1.5 recipient info that names the key by a subject key identifier computed from its public key (RFC 5280 §4.2.1.2 methods 1 and 2, RFC 7093 §2) is used, and only such ones count.
+2. `CmsDecryptOptions.RecipientIndex` says which one is the caller's.
+3. Otherwise several v1.5 recipient infos of the key's size are all opened. For CBC content read in one call the key whose padding fits is used; if several fit, the one with strictly the longest padding, when that is at least 4 octets, else the call fails. With a tag or MAC, the one that verifies is used (at most 16).
+4. A stream can be read only once, so `DecryptStream` refuses such a message and asks for the certificate or the position.
+
+`CmsDecryptOptions.TryEveryPkcs1V15Recipient` instead uses a recipient info whose RSA block comes out. It gives up the protection above, so it is only for programs that never tell a sender whether decryption worked. Some tokens, agents and platforms (SoftHSM2 and gpg-agent among them) return made-up octets, instead of an error, for a block that was not made for the key; a stream read this way then fails now and then, when those octets have the length of a content key.
+
+Share of genuine CBC messages that fail in one call when nothing selects the recipient info, computed for content lengths spread evenly over the block size:
+
+| v1.5 recipient infos | fail | wrong output |
+|---|---|---|
+| 2 | 0.07 % | 4e-11 |
+| 10 | 0.65 % | 4e-10 |
+| 50 | 3.3 % | 2e-9 |
+
+Content whose padding is 1 to 3 octets fails more often: 0.4 %, 3.5 % and 17 %.
 
 ### Failing closed
 
@@ -140,7 +193,7 @@ Pinned OpenSSL 3.5.9 for both the command-line tool and the platform libraries, 
 
 ### Signing and decrypting through the key interfaces
 
-* `CmsSignerSpec` takes a `Signer` (an `X509Signer`) or a `Key` (an `ISigningKey`) with an optional `SignatureSpec`. The key is never given the content: for RSA and ECDSA it is handed the digest of the DER signed attributes (`SignDigest`), for Ed25519, Ed448 and ML-DSA the DER of the signed attributes itself (`Sign`). A signer without signed attributes signs the content itself. A bare delegate `X509Signer` still signs the attributes with its function.
+* `CmsSignerSpec` takes a `Signer` (an `X509Signer`) or a `Key` (an `ISigningKey`) with an optional `SignatureSpec`. The key is never given the content: for RSA and ECDSA it is handed the digest of the DER signed attributes (`SignDigest`), for Ed25519, Ed448 and ML-DSA the DER of the signed attributes itself (`Sign`). A signer without signed attributes signs the content itself. The exception is a key that cannot sign a digest (`ISigningKey.CanSignDigest` is false: an ssh-agent key). It is handed what the signature covers, the DER of the signed attributes or, without them, the content (`Sign`), and hashes that itself. An ssh-agent takes RSA PKCS #1 v1.5 with SHA-256 or SHA-512 and ECDSA with the curve's own hash; other specs are refused. What it is sent must fit one agent message (`MaxMessageBytes`, default 256 KiB), which matters only without signed attributes. Two-phase signing (`PreparedSignedData.SignWith`) does not take such an RSA or ECDSA key. A bare delegate `X509Signer` still signs the attributes with its function.
 * **Signing a digest you computed** (PDF byte ranges and the like): `SignedData.DigestAlgorithmFor(spec)` says which hash the signer uses, as an OID; `SignedData.HashAlgorithmFor(spec)` says it as a `HashAlgorithmName`. `DigestNames` maps both ways for the digests core supports (SHA-1, SHA-2, SHA-3 and SHAKE256 with a 512-bit output): `DigestNames.GetOid(HashAlgorithmName.SHA256)`, `DigestNames.GetHashAlgorithmName(oid)`, with `Try` forms. `CreateDetachedFromDigest` and `PrepareDetachedFromDigest` take either form. A digest whose length does not match the named hash, or a hash other than the signer's, raises `DigestMismatchException` (an `ArgumentException`) whose message names both algorithms and whose `Expected` and `Actual` say what was needed and given. `CreateDetachedFromDigest` needs a key or signer on every `CmsSignerSpec`; without one it raises `InvalidOperationException` pointing to `PrepareDetachedFromDigest`, the two-phase path whose `PreparedSignedData.ToSign` any key holder can sign.
 * `CmsDecryptionKey` stays as the adapter the recipient code reads through. `CmsDecryptionKey.FromKey(IKey, certificate, ownsKey)` wraps anything behind `IDecryptionKey` (RSA PKCS #1 v1.5 and OAEP, ML-KEM) or `IAgreementKey` (ECDH, X25519, X448); `FromRsa`, `FromECDiffieHellman`, `FromX25519`, `FromX448` and `FromMLKem` are shortcuts over the platform and library keys and go through the same adapter. A failed unwrap of any kind becomes "no key", so the RFC 3218 §2.3 random content key and the uniform `DecryptionFailed` hold for every backend.
 * Key operations are synchronous calls on the adapter; only the stream I/O of the async twins is asynchronous. Signing keys are asked through `SignAsync`/`SignDigestAsync` by `SignStreamAsync`.

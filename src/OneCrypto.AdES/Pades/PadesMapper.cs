@@ -27,6 +27,9 @@ public sealed class PadesSignatureView
 
     /// <summary>Where this signature sits in the file (the offset where its second byte range starts). A document time-stamp covers the signatures whose position is smaller than its own.</summary>
     public required long Position { get; init; }
+
+    /// <summary>The change check of the parser that made the view; null when the view carries none. Null is not a pass: the result then warns that changes made after signing were not checked.</summary>
+    internal Func<PadesTrust, PadesChange>? CheckChanges { get; init; }
 }
 
 /// <summary>
@@ -111,11 +114,26 @@ public static class PadesMapper
         ToInputs(signatures, dss?.ToMaterial(out _));
 
     /// <summary>Builds one input per signature with validation material the caller already read.</summary>
+    /// <remarks>
+    /// For views made by the <c>.Pdf</c> package, a signature followed by a change that is not permitted, or that could not be checked, gets a fatal <c>pades.changes</c> format finding,
+    /// so validating the input cannot pass (<see cref="PadesValidator"/> reports the finer indications). Views a caller fills itself carry no change information: their inputs get a
+    /// non-fatal <c>pades.changes</c> finding that says so, and the caller has to check what was changed after signing (ISO 32000-2 §12.8).
+    /// </remarks>
     /// <param name="signatures">Every signature and document time-stamp of the file.</param>
     /// <param name="material">Certificates and revocation data, or null.</param>
     public static IReadOnlyList<SignatureValidationInput> ToInputs(IReadOnlyList<PadesSignatureView> signatures, ValidationMaterial? material)
     {
         ArgumentNullException.ThrowIfNull(signatures);
+        return
+        [
+            .. Map(signatures, material).Select(static m => m.Change is not { } c ? m.Input : m.Input.CloneWith(
+                m.Input.Format, m.Input.Id, [.. m.Input.FormatFindings, new FormatFinding("pades.changes", c.Reason, "ISO 32000-2 §12.8")], m.Input.TimeStamps, m.Input.ValidationData)),
+        ];
+    }
+
+    /// <summary>The inputs, each with the worst change finding that is not a pass: its own, or that of a document time-stamp made after it, which is also a change after the signature.</summary>
+    internal static List<(SignatureValidationInput Input, PadesChange? Change)> Map(IReadOnlyList<PadesSignatureView> signatures, ValidationMaterial? material, PadesTrust? trust = null)
+    {
         var stamps = new List<(PadesSignatureView View, SignedData Token)>();
         foreach (PadesSignatureView v in signatures.Where(static v => v.SubFilter == "ETSI.RFC3161"))
         {
@@ -125,10 +143,25 @@ public static class PadesMapper
             }
         }
 
-        var inputs = new List<SignatureValidationInput>();
+        var inputs = new List<(SignatureValidationInput, PadesChange?)>();
+        // One check per view and call: the answer depends on what this caller trusts.
+        var changes = new Dictionary<PadesSignatureView, PadesChange?>(ReferenceEqualityComparer.Instance);
+        PadesChange? ChangeOf(PadesSignatureView s) => changes.TryGetValue(s, out PadesChange? known) ? known : changes[s] = s.CheckChanges?.Invoke(trust ?? PadesTrust.None);
         foreach (PadesSignatureView v in signatures.Where(static v => v.SubFilter != "ETSI.RFC3161").OrderBy(static v => v.Position))
         {
-            inputs.Add(Build(v, stamps.Where(s => s.View.Position > v.Position).OrderBy(static s => s.View.Position).ToList(), material ?? ValidationMaterial.Empty));
+            SignatureValidationInput input = Build(v, stamps.Where(s => s.View.Position > v.Position).OrderBy(static s => s.View.Position).ToList(), material ?? ValidationMaterial.Empty);
+            PadesChange? worst = signatures.Where(s => ReferenceEquals(s, v) || (s.SubFilter == "ETSI.RFC3161" && s.Position > v.Position))
+                .Select(ChangeOf)
+                .Where(static c => c is not null && c.Status != PadesChangeStatus.Permitted)
+                .MaxBy(static c => c!.Status);
+            if (v.CheckChanges is null)
+            {
+                input = input.CloneWith(input.Format, input.Id,
+                    [.. input.FormatFindings, new FormatFinding("pades.changes", "What was added to the file after this signature has not been checked.", "ISO 32000-2 §12.8", Fatal: false)],
+                    input.TimeStamps, input.ValidationData);
+            }
+
+            inputs.Add((input, worst));
         }
 
         return inputs;
@@ -262,6 +295,12 @@ public static class PadesMapper
 }
 
 /// <summary>Runs the EN 319 102-1 validation process over every signature of a PDF file, given as <see cref="PadesSignatureView"/>s. Nothing is fetched and no clock is read.</summary>
+/// <remarks>
+/// Whether what was added to the file after a signature is permitted (ISO 32000-2 §12.8) is decided by the PDF parser, not here. Views made by the <c>.Pdf</c> package carry that check,
+/// and a signature with a change that is not permitted, or not checked, does not pass. The check is made with the trust anchors of the policy at the validation time: a later signature that
+/// shows on the page counts only when it leads to one of them. Views a caller fills itself carry none: each result has a warning that says so, and
+/// TOTAL-PASSED then says nothing about later changes.
+/// </remarks>
 public static class PadesValidator
 {
     /// <summary>Validates every signature, in file order.</summary>
@@ -273,7 +312,25 @@ public static class PadesValidator
     /// <returns>One result per signature (document time-stamps are evidence, not results); each can be written as a TS 119 102-2 report with <see cref="ValidationReportWriter"/>.</returns>
     public static IReadOnlyList<SignatureValidationResult> ValidateAll(IReadOnlyList<PadesSignatureView> signatures, PadesDss? dss, ValidationPolicy policy, DateTimeOffset validationTime, ValidationProcess process = ValidationProcess.Auto)
     {
+        ArgumentNullException.ThrowIfNull(signatures);
         ArgumentNullException.ThrowIfNull(policy);
-        return [.. PadesMapper.ToInputs(signatures, dss).Select(i => SignatureValidator.Validate(i, policy, validationTime, process))];
+        return Validate(signatures, dss?.ToMaterial(out _), policy, validationTime, process);
     }
+
+    private static PadesTrust TrustOf(ValidationPolicy policy, DateTimeOffset at) =>
+        new([.. policy.TrustSource.GetAnchors(at).Select(static a => a.Certificate).OfType<Certificate>()], [.. policy.ExtraCertificates], at);
+
+    internal static SignatureValidationResult[] Validate(IReadOnlyList<PadesSignatureView> signatures, ValidationMaterial? material, ValidationPolicy policy, DateTimeOffset validationTime, ValidationProcess process = ValidationProcess.Auto) =>
+    [
+        .. PadesMapper.Map(signatures, material, TrustOf(policy, validationTime)).Select(m =>
+        {
+            SignatureValidationResult result = SignatureValidator.Validate(m.Input, policy, validationTime, process);
+            if (m.Change is { } change)
+            {
+                PadesChanges.Apply(result, change);
+            }
+
+            return result;
+        }),
+    ];
 }

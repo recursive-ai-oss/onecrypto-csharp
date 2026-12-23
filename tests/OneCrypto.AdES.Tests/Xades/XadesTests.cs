@@ -256,6 +256,37 @@ public class XadesTests
     }
 
     [Fact]
+    public void SignaturesPastTheLimitAreReportedAsNotVerified()
+    {
+        using TestIdentity id = s_kit.Signer();
+        byte[] two = XadesSigner.Sign(XadesSignRequest.Enveloped(XmlTree.Parse(SignEnveloped(id))), SignOptions(id), id.Key);
+
+        IReadOnlyList<XadesReport> at = XadesVerifier.VerifyAll(two, VerifyOptions(), new XmlLimits { MaxSignatures = 2 });
+        Assert.Equal(XadesVerifier.VerifyAll(two, VerifyOptions()).Select(static r => r.Status), at.Select(static r => r.Status));
+        Assert.Equal(2, at.Count);
+
+        IReadOnlyList<XadesReport> past = XadesVerifier.VerifyAll(two, VerifyOptions(), new XmlLimits { MaxSignatures = 1 });
+        Assert.Equal(2, past.Count);
+        Assert.Equal(at[0].Status, past[0].Status);
+        Assert.Equal(XadesStatus.Invalid, past[1].Status);
+        Assert.Contains("MaxSignatures", Assert.Single(past[1].Checks).Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ATimestampThatCannotBeReadIsReported()
+    {
+        using TestIdentity id = s_kit.Signer();
+        byte[] t = await XadesAugmenter.AugmentAsync(SignEnveloped(id), XadesLevel.Timestamped, new XadesAugmentOptions { Timestamp = s_kit.Tsa(s_kit.Now.AddMinutes(5)) });
+        string text = Encoding.UTF8.GetString(t);
+        int start = text.IndexOf('>', text.IndexOf("EncapsulatedTimeStamp", StringComparison.Ordinal)) + 1;
+        byte[] odd = Encoding.UTF8.GetBytes(text[..start] + "?" + text[start..]);
+
+        XadesReport r = XadesVerifier.VerifyAll(odd, VerifyOptions()).Single();
+        Assert.False(Assert.Single(r.SignatureTimeStamps).IsValid);
+        Assert.Equal(XadesStatus.Invalid, r.Status);
+    }
+
+    [Fact]
     public void ExpiredCertificateIsInvalidAtALaterReferenceTime()
     {
         using TestIdentity id = s_kit.Signer();
@@ -322,5 +353,26 @@ public class XadesTests
         AdesValidation.SignatureValidationResult bad = Assert.Single(XadesValidator.ValidateAll(Encoding.UTF8.GetBytes(text), policy, at));
         Assert.False(bad.IsValid);
         Assert.Throws<XmlSignatureParseException>(() => XadesValidator.ValidateAll("<!DOCTYPE a [<!ENTITY e 'x'>]><a>&e;</a>"u8.ToArray(), policy, at));
+    }
+
+    [Fact]
+    public void ACanonicalFormOverTheLimitIsAResultNotAnException()
+    {
+        using TestIdentity id = s_kit.Signer();
+        // Exclusive canonicalisation writes the long namespace name again on every sibling that uses it.
+        string big = "<big xmlns:p=\"urn:" + new string('x', 4000) + "\">" + string.Concat(Enumerable.Repeat("<p:a/>", 40_000)) + "</big>";
+        string unsigned = "<xades:UnsignedProperties><xades:UnsignedSignatureProperties>" + big
+            + "<v141:ArchiveTimeStamp xmlns:v141=\"http://uri.etsi.org/01903/v1.4.1#\"><xades:EncapsulatedTimeStamp>AAAA</xades:EncapsulatedTimeStamp></v141:ArchiveTimeStamp>"
+            + "</xades:UnsignedSignatureProperties></xades:UnsignedProperties></xades:QualifyingProperties>";
+        byte[] signed = Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(SignEnveloped(id)).Replace("</xades:QualifyingProperties>", unsigned, StringComparison.Ordinal));
+
+        XadesReport verified = Assert.Single(XadesVerifier.VerifyAll(signed, VerifyOptions()));
+        Assert.Equal(XadesStatus.Invalid, verified.Status);
+        Assert.Contains("canonical", verified.Find("structure")!.Reason, StringComparison.OrdinalIgnoreCase);
+
+        AdesValidation.ValidationPolicy policy = new() { TrustSource = AdesValidation.StaticTrustSource.FromCertificates("test", [s_kit.Root.Certificate]) };
+        AdesValidation.SignatureValidationResult processed = Assert.Single(XadesValidator.ValidateAll(signed, policy, s_kit.Now.AddHours(2)));
+        Assert.False(processed.IsValid);
+        Assert.Equal(AdesValidation.ValidationSubIndication.FormatFailure, processed.SubIndication);
     }
 }

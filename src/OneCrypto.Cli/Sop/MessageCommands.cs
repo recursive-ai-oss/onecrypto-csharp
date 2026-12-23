@@ -53,6 +53,12 @@ internal static class MessageCommands
                     throw new SopException(SopExit.BadData, $"{d} holds a certificate where a secret key is needed");
                 }
 
+                // draft-dkg-openpgp-stateless-cli §7.2: certificate inputs hold no secret key material.
+                if (!secret && c.HasSecretKeyMaterial)
+                {
+                    throw new SopException(SopExit.BadData, $"{d} holds a secret key where a certificate is needed");
+                }
+
                 list.Add(c);
                 origins?.Add(c, d);
             }
@@ -161,7 +167,14 @@ internal static class MessageCommands
         internal SpoolForSop()
         {
             string path = Path.Combine(Path.GetTempPath(), "onecrypto-sop-" + Guid.NewGuid().ToString("N"));
-            _file = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 1 << 16, FileOptions.DeleteOnClose);
+            // The held content may be private: the file is owner-only from the moment it exists.
+            var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.ReadWrite, Share = FileShare.None, BufferSize = 1 << 16, Options = FileOptions.DeleteOnClose };
+            if (!OperatingSystem.IsWindows())
+            {
+                options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            }
+
+            _file = new FileStream(path, options);
         }
 
         internal Stream Stream => _file;
@@ -483,7 +496,7 @@ internal static class MessageCommands
         DateTimeOffset now = Now();
         List<PgpCertificate> recipients = LoadCerts(o, io, o.Positionals, secret: false);
         List<PgpSecretKey> signers = UnlockSigners(LoadCerts(o, io, signWith, secret: true), keyPw, now);
-        Stream? keyOut = sessionOut is null ? null : SopIo.OpenOutput(sessionOut);
+        Stream? keyOut = sessionOut is null ? null : SopIo.OpenOutput(sessionOut, secret: true);
         try
         {
             using Stream? spool = ValidatedText(o, io.Stdin, mode == "text");
@@ -564,7 +577,7 @@ internal static class MessageCommands
         List<PgpCertificate> keys = LoadCerts(o, io, o.Positionals, secret: true);
         var origins = new CertOrigins();
         List<PgpCertificate> verifiers = LoadCerts(o, io, verifyWith, secret: false, origins);
-        Stream? keyOut = sessionOut is null ? null : SopIo.OpenOutput(sessionOut);
+        Stream? keyOut = sessionOut is null ? null : SopIo.OpenOutput(sessionOut, secret: true);
         Stream? vstream = vout is null ? null : SopIo.OpenOutput(vout);
         var opts = new PgpReadOptions
         {

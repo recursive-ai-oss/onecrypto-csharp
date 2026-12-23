@@ -52,10 +52,26 @@ public sealed record TimingResult(
     /// <summary>Each half is half the data, so its t is about 1/sqrt(2) of the whole run's for a steady difference: 4.5 becomes 3.2.</summary>
     public const double HalfThreshold = 3.2;
 
+    /// <summary>The crop on which <see cref="DetectableTicks"/> is computed: the fastest 90% of the calls.</summary>
+    public const double DetectableQuantile = 0.9;
+
+    /// <summary>
+    /// The difference between the class means that would have reached <see cref="Threshold"/> with the spread this run measured:
+    /// 4.5 * sqrt(var0 / n0 + var1 / n1), over the calls no slower than the <see cref="DetectableQuantile"/> quantile of all calls.
+    /// The verdict takes the largest |t| over many crops, so this is a description of the run's sensitivity, not a bound on it.
+    /// </summary>
+    public double DetectableTicks { get; init; }
+
+    /// <summary>The fixed class's mean less the random class's over the same calls as <see cref="DetectableTicks"/>.</summary>
+    public double CroppedDifferenceTicks { get; init; }
+
+    /// <summary>The mean time per call over the same calls as <see cref="DetectableTicks"/>, both classes together.</summary>
+    public double CroppedMeanTicks { get; init; }
+
     /// <summary>A one-line summary.</summary>
     public string Summary() =>
         FormattableString.Invariant(
-            $"{Primitive}/{Operation}: N={Measurements} max|t|={MaxAbsT:F2} (crop {CropAtMax}) mean fixed={MeanTicksFixed * 1e9 / TicksPerSecond:F1}ns random={MeanTicksRandom * 1e9 / TicksPerSecond:F1}ns halves={FirstHalfAbsT:F2}/{SecondHalfAbsT:F2} => {(Leak ? "LEAK" : "pass")}{(Replicated ? " replicated" : "")}");
+            $"{Primitive}/{Operation}: N={Measurements} max|t|={MaxAbsT:F2} (crop {CropAtMax}) mean fixed={MeanTicksFixed * 1e9 / TicksPerSecond:F1}ns random={MeanTicksRandom * 1e9 / TicksPerSecond:F1}ns halves={FirstHalfAbsT:F2}/{SecondHalfAbsT:F2} => {(Leak ? "LEAK" : "pass")}{(Replicated ? " replicated" : "")} diff={CroppedDifferenceTicks * 1e9 / TicksPerSecond:F2}ns detectable={DetectableTicks * 1e9 / TicksPerSecond:F2}ns ({(CroppedMeanTicks > 0 ? 100 * DetectableTicks / CroppedMeanTicks : 0):F3}% of {CroppedMeanTicks * 1e9 / TicksPerSecond:F1}ns)");
 }
 
 /// <summary>
@@ -139,9 +155,19 @@ public static class Dudect
         double first = MaxOverCrops(times[..half], classes[..half], out _, out _, out _);
         double second = MaxOverCrops(times[half..], classes[half..], out _, out _, out _);
 
+        var sorted = (long[])times.Clone();
+        Array.Sort(sorted);
+        long limit = sorted[Math.Min(sorted.Length - 1, (int)(TimingResult.DetectableQuantile * sorted.Length))];
+        double detectable = TimingResult.Threshold * StandardError(times, classes, limit, out double croppedMean, out double croppedDifference);
+
         return new TimingResult(
             target.Primitive, target.Operation, times.Length, max, maxCrop, !(max < TimingResult.Threshold),
-            meanFixed, meanRandom, Stopwatch.Frequency, first, second);
+            meanFixed, meanRandom, Stopwatch.Frequency, first, second)
+        {
+            DetectableTicks = detectable,
+            CroppedMeanTicks = croppedMean,
+            CroppedDifferenceTicks = croppedDifference,
+        };
     }
 
     private static double MaxOverCrops(long[] times, TimingClass[] classes, out int maxCrop, out double meanFixed, out double meanRandom)
@@ -164,6 +190,31 @@ public static class Dudect
         }
 
         return max;
+    }
+
+    // The standard error of the difference between the class means, and the mean of both classes, at or below a limit.
+    private static double StandardError(long[] times, TimingClass[] classes, long limit, out double mean, out double difference)
+    {
+        Span<double> sum = [0, 0];
+        Span<double> squares = [0, 0];
+        Span<long> count = [0, 0];
+        for (int i = 0; i < times.Length; i++)
+        {
+            if (times[i] <= limit)
+            {
+                int c = (int)classes[i];
+                count[c]++;
+                double d = times[i] - sum[c];
+                sum[c] += d / count[c]; // the running mean
+                squares[c] += d * (times[i] - sum[c]);
+            }
+        }
+
+        difference = sum[0] - sum[1];
+        mean = ((sum[0] * count[0]) + (sum[1] * count[1])) / Math.Max(1, count[0] + count[1]);
+        return count[0] < 2 || count[1] < 2
+            ? 0
+            : Math.Sqrt((squares[0] / (count[0] - 1) / count[0]) + (squares[1] / (count[1] - 1) / count[1]));
     }
 
     /// <summary>|t| of Welch's t-test between the classes, using only measurements at or below <paramref name="limit"/>.</summary>

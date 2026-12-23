@@ -48,6 +48,7 @@ public static class AsicXades
         }
 
         // A reference is a relative URI naming a container entry (EN 319 162-1 §6.2.2 point 4); the percent-encoding is undone to find the entry, and nothing else is resolved.
+        // A file the container does not hold is null, so the signed data is not found (EN 319 102-1 §5.2.7.4): never the empty octets of a file that is there and empty.
         XmlReferenceResolver resolver = uri =>
         {
             string name;
@@ -60,15 +61,16 @@ public static class AsicXades
                 return null;
             }
 
-            return container.Find(name) is { IsDirectory: false } entry ? entry.Content : null;
+            return container.Find(name) is { IsDirectory: false } entry ? entry.Content : (ReadOnlyMemory<byte>?)null;
         };
 
         var inputs = new List<SignatureValidationInput>();
+        XmlDigestBudget budget = new();
         foreach (XmlSignature signature in XmlSignature.FindAll(tree))
         {
-            SignatureValidationInput input = XadesValidationInput.Create(tree, signature.Element, resolver);
+            SignatureValidationInput input = XadesValidationInput.Create(tree, signature.Element, resolver, null, budget, resolver);
             inputs.Add(input);
-            if (covered is null || input.References.Count != signature.References.Count)
+            if (covered is null || input.References.Count < signature.References.Count)
             {
                 continue;
             }

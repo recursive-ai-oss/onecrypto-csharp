@@ -11,11 +11,7 @@ public class SshDsaTests
 {
     private static readonly CryptoPolicy s_legacy = CryptoPolicy.Standard with { AllowSshDss = true };
 
-    private static PrivateKeyInfo NewKey()
-    {
-        using DSA dsa = DSA.Create(1024);
-        return PrivateKeyInfo.Parse(dsa.ExportPkcs8PrivateKey());
-    }
+    private static PrivateKeyInfo NewKey() => PrivateKeyInfo.Parse(DsaPkcs8);
 
     [Theory]
     [InlineData("")]
@@ -42,7 +38,7 @@ public class SshDsaTests
     [Fact]
     public void OnlyTheSshSizeIsAccepted()
     {
-        using DSA dsa = DSA.Create(1024);
+        using DSA dsa = Dsa();
         DSAParameters p = dsa.ExportParameters(false);
         byte[] big = new byte[256];
         big[0] = 0x80;

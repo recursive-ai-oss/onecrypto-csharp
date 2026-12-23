@@ -180,6 +180,39 @@ internal static class CadesArchive
         return missing;
     }
 
+    /// <summary>Whether the ats-hash-index-v3 lists this value of this unsigned attribute (§5.5.2).</summary>
+    public static bool Lists(ReadOnlyMemory<byte> hashIndex, CmsAttributeEntry attribute, ReadOnlyMemory<byte> value)
+    {
+        try
+        {
+            var r = new Asn1Reader(hashIndex.Span, Asn1Rules.Ber);
+            Asn1Reader seq = r.ReadSequence();
+            AlgorithmIdentifierOid(seq.ReadEncodedValue(), out string oid);
+            if (!DigestNames.TryGetHashAlgorithmName(oid, out HashAlgorithmName alg))
+            {
+                return false;
+            }
+
+            seq.ReadEncodedValue(); // certificate hashes
+            seq.ReadEncodedValue(); // revocation value hashes
+            byte[] wanted = AdesDigest.Hash(alg, [.. AttributeType(attribute), .. value.Span]);
+            Asn1Reader list = seq.ReadSequence();
+            while (list.HasData)
+            {
+                if (list.ReadOctetString().SequenceEqual(wanted))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+        catch (Asn1ParseException)
+        {
+            return false;
+        }
+    }
+
     private static void Check(ref Asn1Reader seq, HashSet<string> present, string what, List<string> missing)
     {
         Asn1Reader list = seq.ReadSequence();

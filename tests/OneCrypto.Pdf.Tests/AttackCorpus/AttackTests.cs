@@ -519,18 +519,16 @@ public class AttackTests
     private const string AppearanceStream = "<< /Type /XObject /Subtype /Form /BBox [0 0 100 40] /Length 38 >>\nstream\nBT /F1 14 Tf 2 10 Td (Pay 9999) Tj ET\nendstream";
 
     [Fact]
-    public void ShadowReplaceByFormFieldValueIsAllowedAtLevel2AndListed()
+    public void ShadowReplaceByFormFieldValueIsNotCheckedAtLevel2()
     {
-        // Advisory: the specification lets a certified document's fields be filled, and a changed value changes what is shown.
+        // Advisory: a field that already showed a value when it was signed shows another one afterwards, which cannot be confirmed harmless.
         byte[] file = Certified(2);
         using var editable = Shadow.Open(file, new PdfOpenOptions { AllowEditing = true });
         editable.Form!.FindField("Name")!.SetValue("Pay 9999");
         using var ms = new MemoryStream();
         editable.SaveIncremental(ms);
         PdfSignatureVerification v = Check(ms.ToArray());
-        Assert.True(v.IsValid);
-        Assert.Equal(PdfSignatureCoverage.EarlierRevisionAllowedChanges, v.Coverage);
-        Assert.Contains(v.Changes, static c => c.Category == PdfChangeCategory.FormFieldValue && c.Allowed && c.ObjectNumber == 8);
+        AssertNotChecked(v, PdfChangeCategory.FormFieldValue);
 
         using var after = Shadow.Open(ms.ToArray());
         Assert.Equal("Pay 9999", after.Form!.FindField("Name")!.Value);
@@ -551,10 +549,10 @@ public class AttackTests
     }
 
     [Fact]
-    public void ShadowReplaceByPreparedAppearanceIsAllowedAtLevel2AndListed()
+    public void ShadowReplaceByPreparedAppearanceIsNotCheckedAtLevel2()
     {
-        // An unused appearance stream was put in the file before signing; the update points a field's /AP at it. Allowed by the
-        // level, so only advisory: the change is in the list under the field's object.
+        // An unused appearance stream was put in the file before signing; the update points a field's /AP at it. What the field showed when signed is
+        // replaced, so it cannot be confirmed harmless.
         var o = new SignedPdf.Options { ExtraObjects = new Dictionary<int, string> { [14] = AppearanceStream } };
         byte[] file = Certified(2, o);
         byte[] attacked = SignedPdf.Append(file, new Dictionary<int, string>
@@ -562,8 +560,7 @@ public class AttackTests
             [8] = "<< /Type /Annot /Subtype /Widget /FT /Tx /T (Name) /Rect [10 100 100 120] /P 3 0 R /F 4 /V (initial) /DA (/Helv 10 Tf 0 g) /AP << /N 14 0 R >> >>",
         }, 15);
         PdfSignatureVerification v = Check(attacked);
-        Assert.True(v.IsValid);
-        Assert.Contains(v.Changes, static c => c.ObjectNumber == 8 && c.Category == PdfChangeCategory.FormFieldValue && c.Allowed);
+        AssertNotChecked(v, PdfChangeCategory.FormFieldValue);
     }
 
     [Fact]
@@ -629,6 +626,15 @@ public class AttackTests
         }, 14);
     }
 
+    // Refused only because OnePDF could not check visible content: the answer this package turns into an undecided verdict.
+    private static void AssertNotChecked(PdfSignatureVerification v, PdfChangeCategory category)
+    {
+        Assert.False(v.IsValid);
+        Assert.Equal(PdfSignatureCoverage.EarlierRevisionDisallowedChanges, v.Coverage);
+        Assert.True(v.HasOnlyUncheckedVisibleContent);
+        Assert.Contains(v.Changes, c => c.Category == category && !c.Allowed && c.IsUncheckedVisibleContent);
+    }
+
     private const string EvilAnnotation = "<< /Type /Annot /Subtype /Stamp /Rect [10 200 110 240] /F 4 /AP << /N 13 0 R >> >>";
 
     private const string EvilWidget = "<< /Type /Annot /Subtype /Widget /FT /Tx /T (Evil) /V (Pay 9999) /Rect [10 200 110 240] /P 3 0 R /F 4 /AP << /N 13 0 R >> >>";
@@ -648,22 +654,19 @@ public class AttackTests
     }
 
     [Fact]
-    public void EaaAnnotationAddedAtLevel3IsAllowedAndListed()
+    public void EaaAnnotationAddedAtLevel3IsNotChecked()
     {
-        // Advisory: level 3 permits annotations, including one that covers the page. The result lists it as an allowed annotation change.
+        // Advisory: level 3 permits annotations, but markup added after signing can cover the page, so it cannot be confirmed harmless.
         PdfSignatureVerification v = Check(WithAnnotation(Certified(3, WithAppearanceObject()), EvilAnnotation));
-        Assert.True(v.IsValid);
-        Assert.Equal(PdfSignatureCoverage.EarlierRevisionAllowedChanges, v.Coverage);
-        Assert.Contains(v.Changes, static c => c.ObjectNumber == 12 && c.Category == PdfChangeCategory.Annotation && c.Allowed);
+        AssertNotChecked(v, PdfChangeCategory.Annotation);
     }
 
     [Fact]
-    public void EaaAnnotationDisguisedAsAFormWidgetIsAllowedAtLevel2AndListedAsAFieldChange()
+    public void EaaAnnotationDisguisedAsAFormWidgetIsNotCheckedAtLevel2()
     {
-        // Advisory: a new form field (with an appearance that draws text) is a permitted form change at level 2.
+        // Advisory: a new form field with a box draws on the page, so it cannot be confirmed harmless.
         PdfSignatureVerification v = Check(WithAnnotation(Certified(2, WithAppearanceObject()), EvilWidget));
-        Assert.True(v.IsValid);
-        Assert.Contains(v.Changes, static c => c.ObjectNumber == 12 && c.Category == PdfChangeCategory.FormFieldValue && c.Allowed);
+        AssertNotChecked(v, PdfChangeCategory.FormFieldValue);
     }
 
     [Fact]
@@ -674,12 +677,11 @@ public class AttackTests
     }
 
     [Fact]
-    public void SsaUnsignedSignatureFieldWithAnAppearanceIsAllowedAtLevel2AndListed()
+    public void SsaUnsignedSignatureFieldWithAnAppearanceIsNotCheckedAtLevel2()
     {
-        // Advisory: adding a signature field is a permitted form change at level 2; nothing is signed, but the field draws.
+        // Advisory: nothing is signed, but the added field has a box and draws, so it cannot be confirmed harmless.
         PdfSignatureVerification v = Check(WithAnnotation(Certified(2, WithAppearanceObject()), UnsignedSignatureField));
-        Assert.True(v.IsValid);
-        Assert.Contains(v.Changes, static c => c.ObjectNumber == 12 && c.Allowed);
+        AssertNotChecked(v, PdfChangeCategory.FormFieldValue);
         using var doc = Shadow.Open(WithAnnotation(Certified(2, WithAppearanceObject()), UnsignedSignatureField));
         Assert.Single(doc.GetSignatures());
     }

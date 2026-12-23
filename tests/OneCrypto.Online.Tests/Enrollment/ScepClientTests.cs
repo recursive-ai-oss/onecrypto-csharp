@@ -26,21 +26,57 @@ internal sealed class FakeScepServer : ITransport
     private int _polls;
     private CertificateSigningRequest? _pending;
 
-    public FakeScepServer(string capabilities = "POSTPKIOperation\nSHA-256\nAES\nRenewal")
+    public FakeScepServer(string capabilities = "POSTPKIOperation\nSHA-256\nAES\nRenewal", bool caMayDecrypt = false)
     {
         Capabilities = capabilities;
-        _ca = CertificateAuthority.CreateRoot(DistinguishedName.Parse("CN=Fake SCEP CA"), X509Signer.FromRsa(_caKey, HashAlgorithmName.SHA256), DateTimeOffset.UtcNow.AddDays(-1), TimeSpan.FromDays(3650));
+        X509Signer signer = X509Signer.FromRsa(_caKey, HashAlgorithmName.SHA256);
+        _ca = caMayDecrypt
+            ? new CertificateAuthority(CertificateBuilder.CreateSelfSigned(new CertificateOptions
+            {
+                Subject = DistinguishedName.Parse("CN=Fake SCEP CA"),
+                PublicKey = signer.PublicKey,
+                NotBefore = DateTimeOffset.UtcNow.AddDays(-1),
+                NotAfter = DateTimeOffset.UtcNow.AddDays(3650),
+                Extensions =
+                [
+                    Extension.Create(new BasicConstraints(true), true),
+                    Extension.Create(new KeyUsageExtension(KeyUsages.KeyCertSign | KeyUsages.CrlSign | KeyUsages.DigitalSignature | KeyUsages.KeyEncipherment), true),
+                ],
+            }, signer), signer)
+            : CertificateAuthority.CreateRoot(DistinguishedName.Parse("CN=Fake SCEP CA"), signer, DateTimeOffset.UtcNow.AddDays(-1), TimeSpan.FromDays(3650));
     }
+
+    public CertificateAuthority Authority => _ca;
+
+    /// <summary>Certificates listed beside the CA in the answer to GetCACert.</summary>
+    public List<Certificate> Listed { get; } = [];
+
+    /// <summary>Who signs the answers, and may read requests, in place of the CA.</summary>
+    public (Certificate Certificate, RSA Key)? Responder { get; set; }
+
+    /// <summary>Who issues certificates, in place of the CA; its certificate goes with the answer.</summary>
+    public CertificateAuthority? Issuer { get; set; }
+
+    /// <summary>The certificate the last request was encrypted to.</summary>
+    public Certificate? LastRecipient { get; private set; }
 
     public string Capabilities { get; }
 
     public Certificate Ca => _ca.Certificate;
+
+    public RSA CaKey => _caKey;
 
     /// <summary>Answer the first enrolment with PENDING and the poll after it with SUCCESS.</summary>
     public bool PendFirst { get; set; }
 
     /// <summary>Answer every enrolment with FAILURE badRequest.</summary>
     public bool Refuse { get; set; }
+
+    /// <summary>Leave the content out of an answer that has none (RFC 8894 §3.3.2), instead of sending an empty one.</summary>
+    public bool OmitEmptyContent { get; set; }
+
+    /// <summary>The digest of the answers' signatures.</summary>
+    public string ReplyDigest { get; set; } = KnownOids.Sha256;
 
     /// <summary>Echo a wrong recipientNonce.</summary>
     public bool BreakNonce { get; set; }
@@ -65,7 +101,9 @@ internal sealed class FakeScepServer : ITransport
         Reply reply = op switch
         {
             "GetCACaps" => Reply.Ok(Encoding.ASCII.GetBytes(Capabilities), "text/plain"),
-            "GetCACert" => Reply.Ok(_ca.Certificate.Encoded.ToArray(), "application/x-x509-ca-cert"),
+            "GetCACert" => Listed.Count == 0
+                ? Reply.Ok(_ca.Certificate.Encoded.ToArray(), "application/x-x509-ca-cert")
+                : Reply.Ok(Degenerate([.. Listed, _ca.Certificate], []), "application/x-x509-ca-ra-cert"),
             "PKIOperation" => PkiOperation(request, query),
             _ => Reply.Code(400),
         };
@@ -85,8 +123,7 @@ internal sealed class FakeScepServer : ITransport
         LastMessageType = type;
         Certificate client = sd.Certificates[0];
 
-        using CmsDecryptionKey key = CmsDecryptionKey.FromRsa(_caKey, _ca.Certificate);
-        byte[] inner = EnvelopedData.Parse(sd.EncapsulatedContent).Decrypt(key);
+        byte[] inner = Open(EnvelopedData.Parse(sd.EncapsulatedContent));
         if (Refuse)
         {
             return Rep(client, txid, nonce, "2", "2", null);
@@ -98,22 +135,23 @@ internal sealed class FakeScepServer : ITransport
             {
                 _polls++;
                 _pending = CertificateSigningRequest.Parse(inner);
+                Issued = null;
                 return Rep(client, txid, nonce, "3", null, null);
             }
 
             CertificateSigningRequest csr = CertificateSigningRequest.Parse(inner);
-            Issued = _ca.Issue(csr, new CertificateIssueOptions { Profile = CertificateProfile.TlsClient, NotBefore = DateTimeOffset.UtcNow.AddMinutes(-1), Validity = TimeSpan.FromDays(30) });
-            return Rep(client, txid, nonce, "0", null, Degenerate(WrongKey ? [_ca.Certificate] : [Issued, _ca.Certificate], []));
+            Issued = (Issuer ?? _ca).Issue(csr, new CertificateIssueOptions { Profile = CertificateProfile.TlsClient, NotBefore = DateTimeOffset.UtcNow.AddMinutes(-1), Validity = TimeSpan.FromDays(30) });
+            return Rep(client, txid, nonce, "0", null, Degenerate(WrongKey ? [_ca.Certificate] : Chain(Issued), []));
         }
 
         if (type == "20")
         {
             if (_pending is not null && Issued is null)
             {
-                Issued = _ca.Issue(_pending, new CertificateIssueOptions { Profile = CertificateProfile.TlsClient, NotBefore = DateTimeOffset.UtcNow.AddMinutes(-1), Validity = TimeSpan.FromDays(30) });
+                Issued = (Issuer ?? _ca).Issue(_pending, new CertificateIssueOptions { Profile = CertificateProfile.TlsClient, NotBefore = DateTimeOffset.UtcNow.AddMinutes(-1), Validity = TimeSpan.FromDays(30) });
             }
 
-            return Issued is null ? Rep(client, txid, nonce, "2", "4", null) : Rep(client, txid, nonce, "0", null, Degenerate([Issued, _ca.Certificate], []));
+            return Issued is null ? Rep(client, txid, nonce, "2", "4", null) : Rep(client, txid, nonce, "0", null, Degenerate(Chain(Issued), []));
         }
 
         if (type == "21")
@@ -123,6 +161,26 @@ internal sealed class FakeScepServer : ITransport
 
         CertificateRevocationList crl = _ca.IssueCrl(new CrlIssueOptions { ThisUpdate = DateTimeOffset.UtcNow.AddMinutes(-1), NextUpdate = DateTimeOffset.UtcNow.AddDays(1), Number = 1 });
         return Rep(client, txid, nonce, "0", null, Degenerate([], [crl]));
+    }
+
+    private Certificate[] Chain(Certificate issued) => Issuer is null ? [issued, _ca.Certificate] : [_ca.Certificate, Issuer.Certificate, issued];
+
+    private byte[] Open(EnvelopedData enveloped)
+    {
+        try
+        {
+            using CmsDecryptionKey own = CmsDecryptionKey.FromRsa(_caKey, _ca.Certificate);
+            byte[] content = enveloped.Decrypt(own);
+            LastRecipient = _ca.Certificate;
+            return content;
+        }
+        catch (Exception ex) when (ex is CryptographicException or CmsParseException && Responder is not null)
+        {
+            using CmsDecryptionKey other = CmsDecryptionKey.FromRsa(Responder.Value.Key, Responder.Value.Certificate);
+            byte[] content = enveloped.Decrypt(other);
+            LastRecipient = Responder.Value.Certificate;
+            return content;
+        }
     }
 
     private Reply Rep(Certificate client, string txid, byte[] senderNonce, string status, string? fail, byte[]? degenerate)
@@ -157,9 +215,15 @@ internal sealed class FakeScepServer : ITransport
             signerKey = PrivateKey.FromRsa(impostorKey);
         }
 
+        if (Responder is { } responder)
+        {
+            signerCert = responder.Certificate;
+            signerKey = PrivateKey.FromRsa(responder.Key);
+        }
+
         SignedData sd = SignedData.Create(content,
-            [new CmsSignerSpec { Certificate = signerCert, Key = signerKey, DigestAlgorithm = KnownOids.Sha256, AdditionalSignedAttributes = attrs, SigningCertificate = EssSigningCertificate.None }],
-            new SignedDataOptions { Certificates = [signerCert] });
+            [new CmsSignerSpec { Certificate = signerCert, Key = signerKey, DigestAlgorithm = ReplyDigest, AdditionalSignedAttributes = attrs, SigningCertificate = EssSigningCertificate.None }],
+            new SignedDataOptions { Certificates = [signerCert], Detached = OmitEmptyContent && content.Length == 0 });
         return Reply.Ok(sd.Encoded.ToArray(), "application/x-pki-message");
     }
 

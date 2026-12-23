@@ -35,9 +35,16 @@ public sealed record SshCertificateOption(string Name, ReadOnlyMemory<byte> Data
     }
 
     /// <summary>The <c>force-command</c> critical option: the command that replaces whatever the user asks for.</summary>
+    /// <exception cref="ArgumentException">The command is empty, holds a NUL or is not valid UTF-16.</exception>
     public static SshCertificateOption ForceCommand(string command)
     {
         ArgumentException.ThrowIfNullOrEmpty(command);
+        if (command.Contains('\0', StringComparison.Ordinal))
+        {
+            throw new ArgumentException("The command holds a NUL.", nameof(command));
+        }
+
+        _ = new System.Text.UTF8Encoding(false, throwOnInvalidBytes: true).GetByteCount(command);
         return WithText("force-command", command);
     }
 
@@ -179,7 +186,32 @@ public sealed class SshCertificate
     /// <summary>True when <paramref name="at"/> is within the validity window (inclusive of the start, exclusive of the end).</summary>
     public bool IsValidAt(DateTimeOffset at) => at >= ValidAfter && at < ValidBefore;
 
-    /// <summary>Checks the CA's signature over <see cref="SignedData"/>. It does not decide whether the CA is trusted.</summary>
+    /// <summary>
+    /// Checks the CA's signature over <see cref="SignedData"/>, by the rules of <see cref="SshPublicKey.VerifySignature"/> under
+    /// <see cref="Policy.CryptoPolicy.Standard"/>: <c>ssh-rsa</c> (SHA-1), <c>ssh-dss</c> and RSA keys under 1024 or over 16384 bits
+    /// are <see cref="SshSignatureStatus.UnsupportedAlgorithm"/>.
+    /// </summary>
+    /// <remarks>
+    /// <b><see cref="SshSignatureStatus.Valid"/> alone does not make the certificate acceptable.</b> There is no one call that does,
+    /// and a step left out accepts what it should not. Before accepting a certificate, check all of these:
+    /// <list type="number">
+    /// <item><description><see cref="SignatureKey"/> is a CA you trust for this use.</description></item>
+    /// <item><description>This method returns <see cref="SshSignatureStatus.Valid"/>.</description></item>
+    /// <item><description><see cref="CertificateType"/> is the one expected: user or host.</description></item>
+    /// <item><description>The time is at or after <see cref="ValidAfter"/> and before <see cref="ValidBefore"/>.</description></item>
+    /// <item><description><see cref="Principals"/> holds the user or host name asked for. An empty list is valid for <i>any</i> name;
+    /// decide whether you accept that.</description></item>
+    /// <item><description>Every one of <see cref="CriticalOptions"/> is one you know and enforce; refuse the certificate otherwise.
+    /// Check the data too: <c>force-command</c> and <c>source-address</c> must pass <see cref="SshCertificateOption.TryReadText"/>
+    /// (do not use the raw bytes), and <c>verify-required</c> carries none.</description></item>
+    /// <item><description>Neither the certificate nor the CA is revoked (<see cref="SshKrl.Check(SshCertificate)"/>).</description></item>
+    /// <item><description>For a security-key CA, this method does not require that a person touched the key, verified who it was, or
+    /// used a given web origin. If that matters, call <see cref="SshPublicKey.VerifySignature"/> on <see cref="SignatureKey"/> with
+    /// <see cref="SignedData"/> and <see cref="Signature"/> and check what it reports.</description></item>
+    /// <item><description>The peer proves it holds the private key of <see cref="PublicKey"/>, by the protocol's own signature.</description></item>
+    /// </list>
+    /// </remarks>
+    /// <exception cref="AlgorithmNotSupportedException">The platform lacks the algorithm.</exception>
     public SshSignatureStatus VerifySignature() => SignatureKey.Verify(SignedData.Span, Signature.Span);
 
     /// <summary>The certificate as a <c>-cert.pub</c> line without a line end.</summary>

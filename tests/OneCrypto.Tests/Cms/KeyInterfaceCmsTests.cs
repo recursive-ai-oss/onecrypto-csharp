@@ -173,11 +173,27 @@ public class KeyInterfaceCmsTests
     public void AWrongRsaKeyStillFailsUniformly()
     {
         RecipientKit kit = RecipientKit.Get(RecipKind.Rsa);
-        EnvelopedData ed = EnvelopedData.Create(Doc, [CmsRecipient.KeyTransport(kit.Certificate, KeyTransportScheme.Pkcs1V15)], new CmsEncryptOptions { AllowLegacy = true });
         using RSA other = RSA.Create(2048);
         using CmsDecryptionKey wrong = CmsDecryptionKey.FromKey(PrivateKey.FromRsa(other));
-        CmsParseException e = Assert.Throws<CmsParseException>(() => ed.Decrypt(wrong));
-        Assert.Equal(CmsError.DecryptionFailed, e.Error);
+
+        // A wrong key gives a stand-in content key (RFC 3218 §2.3.2), and about one CBC message in 256 then has well-formed padding by chance
+        // (docs/cms.md): it decrypts to unrelated octets. So several messages, never the content, and one error for the rest.
+        int refused = 0;
+        for (int i = 0; i < 8; i++)
+        {
+            EnvelopedData ed = EnvelopedData.Create(Doc, [CmsRecipient.KeyTransport(kit.Certificate, KeyTransportScheme.Pkcs1V15)], new CmsEncryptOptions { AllowLegacy = true });
+            try
+            {
+                Assert.NotEqual(Doc, ed.Decrypt(wrong));
+            }
+            catch (CmsParseException e)
+            {
+                Assert.Equal(CmsError.DecryptionFailed, e.Error);
+                refused++;
+            }
+        }
+
+        Assert.True(refused > 0, "no message was refused");
     }
 
     [Fact]
@@ -480,13 +496,14 @@ public class KeyInterfaceCmsTests
         Assert.Null(plain.Policy);
         SignatureVerification y2010 = old.VerifySignature(old.PublicKey, CryptoPolicy.Standard, new DateTimeOffset(2010, 1, 1, 0, 0, 0, TimeSpan.Zero));
         Assert.True(y2010.IsValid);
+        // A certificate signature is a PKI signature, so it follows the PKI dates: flagged until 2017, refused from then on.
+        SignatureVerification y2016 = old.VerifySignature(old.PublicKey, CryptoPolicy.Standard, new DateTimeOffset(2016, 1, 1, 0, 0, 0, TimeSpan.Zero));
+        Assert.True(y2016.IsValid);
+        Assert.Equal(PolicyVerdict.Flagged, y2016.Policy!.Verdict);
         SignatureVerification y2020 = old.VerifySignature(old.PublicKey, CryptoPolicy.Standard, new DateTimeOffset(2020, 1, 1, 0, 0, 0, TimeSpan.Zero));
-        Assert.True(y2020.IsValid);
-        Assert.Equal(PolicyVerdict.Flagged, y2020.Policy!.Verdict);
-        SignatureVerification y2032 = old.VerifySignature(old.PublicKey, CryptoPolicy.Standard, new DateTimeOffset(2032, 1, 1, 0, 0, 0, TimeSpan.Zero));
-        Assert.False(y2032.IsValid);
-        Assert.Equal(SignatureStatus.PolicyRejected, y2032.Status);
-        Assert.Contains("hash.sha-1.rejected-from", y2032.Reason);
+        Assert.False(y2020.IsValid);
+        Assert.Equal(SignatureStatus.PolicyRejected, y2020.Status);
+        Assert.Contains("hash.sha-1.pki.rejected-from", y2020.Reason);
     }
 
     // ---- OCSP in two phases ----

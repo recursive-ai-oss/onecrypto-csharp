@@ -49,7 +49,11 @@ public sealed class FixRequest
     /// <summary>The content of a detached signature (re-sign).</summary>
     public string? DetachedContent { get; init; }
 
-    /// <summary>Certificates the original signature is checked against before it is re-signed (OpenPGP: the old signer's certificate).</summary>
+    /// <summary>
+    /// Files with the certificates of the signers the caller vouches for (re-sign). The original is signed again only when every signature on it is good and was made with
+    /// one of these keys, with the key of <see cref="SignerCertificate"/> (OpenPGP: of <see cref="SignerKey"/>), or, for CMS and PDF, with a certificate that a CA among
+    /// these issued directly. To renew or replace your own key, name the old certificate here. <see cref="CaCertificate"/> does not count unless it is also named here.
+    /// </summary>
     public IReadOnlyList<string> VerifyCertificates { get; init; } = [];
 
     /// <summary>The private key that opens the old message (re-encrypt).</summary>
@@ -64,7 +68,7 @@ public sealed class FixRequest
     /// <summary>Replace instead of adding beside (re-sign).</summary>
     public bool Replace { get; init; }
 
-    /// <summary>Re-sign an original that does not verify (re-sign); needs <see cref="ForceReason"/>.</summary>
+    /// <summary>Re-sign an original that does not verify, or that somebody signed whom the caller does not vouch for (re-sign); needs <see cref="ForceReason"/>.</summary>
     public bool Force { get; init; }
 
     /// <summary>Why <see cref="Force"/> is used; copied into the report.</summary>
@@ -268,10 +272,16 @@ internal static class FixWriter
             }
 
             Directory.CreateDirectory(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(path))!);
-            File.WriteAllBytes(path, bytes);
-            if (role is "private-key" && !OperatingSystem.IsWindows())
+            // A new file every time. A private key is owner-only from the moment it exists; on Windows it takes the directory's permissions.
+            var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
+            if (role.EndsWith("private-key", StringComparison.Ordinal) && !OperatingSystem.IsWindows())
             {
-                File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+                options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            }
+
+            using (var file = new FileStream(path, options))
+            {
+                file.Write(bytes);
             }
 
             written.Add(path);

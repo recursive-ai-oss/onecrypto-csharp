@@ -35,7 +35,7 @@ For each asset that needs action there is one finding with a severity (`Info` to
 | Verb | For | Command shape |
 |---|---|---|
 | `reissue` | certificates and keys from our CA or ACME | `onecrypto fix reissue <location> --to ml-dsa-65` |
-| `re-sign` | signed PDFs, CMS, OpenPGP and code-signing artefacts | `onecrypto fix re-sign <location> --to ml-dsa-65` |
+| `re-sign` | signed PDFs, CMS, OpenPGP and code-signing artefacts | `onecrypto fix re-sign <location> --verify-cert SIGNER-CERTIFICATE --to ml-dsa-65` (the printed command carries `--verify-cert SIGNER-CERTIFICATE`: put the signer you vouch for there, see [fix.md](fix.md#re-sign)) |
 | `re-encrypt` | CMS/S-MIME, OpenPGP, age, encrypted archives | `onecrypto fix re-encrypt <location> --to x25519-ml-kem-768` |
 | `rotate` | SSH and OpenPGP keys | `onecrypto fix rotate <location> --to ed25519` |
 | `reconfigure` | TLS endpoints | change the server's key-exchange groups |

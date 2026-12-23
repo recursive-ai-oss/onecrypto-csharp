@@ -15,7 +15,7 @@ internal static class FiniteFieldDhTargets
 
     public static IEnumerable<TimingTarget> Targets()
     {
-        foreach (FiniteFieldDhGroup group in new[] { FiniteFieldDhGroup.Modp2048, FiniteFieldDhGroup.Modp4096, FiniteFieldDhGroup.Modp8192 })
+        foreach (FiniteFieldDhGroup group in new[] { FiniteFieldDhGroup.Modp2048, FiniteFieldDhGroup.Modp3072, FiniteFieldDhGroup.Modp4096, FiniteFieldDhGroup.Modp6144, FiniteFieldDhGroup.Modp8192 })
         {
             byte[] peer = RandomNumberGenerator.GetBytes(group.Size);
             peer[0] = 0x7F; // below p, whose top bits are all ones

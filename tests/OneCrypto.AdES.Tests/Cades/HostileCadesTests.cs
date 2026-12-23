@@ -50,6 +50,9 @@ public class HostileCadesTests
         public bool SendBerLengths { get; set; }
 
         public byte[]? UnsignedAttributes { get; set; }
+
+        /// <summary>Sent as the signature value in place of the real one.</summary>
+        public byte[]? SignatureValue { get; set; }
     }
 
     private static byte[] Attr(string oid, params byte[][] values) => DerWriter.Sequence(DerWriter.Oid(oid), DerWriter.SetOf(values));
@@ -110,7 +113,7 @@ public class HostileCadesTests
         implicitAttrs[0] = 0xA0;
         byte[] sid = DerWriter.Sequence(Cert.Issuer.Encoded.ToArray(), DerWriter.UnsignedInteger(Cert.SerialNumber.Span));
         byte[] sha256 = DerWriter.Sequence(DerWriter.Oid(KnownOids.Sha256), DerWriter.Null());
-        var signerInfo = new List<byte[]> { DerWriter.SignedInteger(1), sid, sha256, implicitAttrs, DerWriter.Sequence(DerWriter.Oid(KnownOids.RsaEncryption), DerWriter.Null()), DerWriter.OctetString(signature) };
+        var signerInfo = new List<byte[]> { DerWriter.SignedInteger(1), sid, sha256, implicitAttrs, DerWriter.Sequence(DerWriter.Oid(KnownOids.RsaEncryption), DerWriter.Null()), DerWriter.OctetString(s.SignatureValue ?? signature) };
         if (s.UnsignedAttributes is not null)
         {
             signerInfo.Add(DerWriter.Tlv(0xA1, s.UnsignedAttributes));
@@ -156,6 +159,98 @@ public class HostileCadesTests
         CadesReport r = Check(Build(new Spec()));
         Assert.True(r.Verdict == CadesVerdict.Valid, Describe.Why(r));
         Assert.Equal(CadesLevel.Basic, r.Signers[0].Level);
+    }
+
+    // A SignerInfo to carry as a countersignature over <paramref name="countersigned"/>, with no attributes or with the ones given (RFC 5652 §11.4).
+    private static byte[] Countersigned(byte[] countersigned, params byte[][] attributes) => Nesting(countersigned, null, attributes);
+
+    private static byte[] Nesting(byte[] countersigned, byte[]? nested, params byte[][] attributes)
+    {
+        byte[]? set = attributes.Length == 0 ? null : DerWriter.SetOf(attributes);
+        byte[] signature = Key.SignData(set ?? countersigned, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        byte[] sid = DerWriter.Sequence(Cert.Issuer.Encoded.ToArray(), DerWriter.UnsignedInteger(Cert.SerialNumber.Span));
+        var signerInfo = new List<byte[]> { DerWriter.SignedInteger(1), sid, DerWriter.Sequence(DerWriter.Oid(KnownOids.Sha256), DerWriter.Null()) };
+        if (set is not null)
+        {
+            byte[] implicitSet = [.. set];
+            implicitSet[0] = 0xA0;
+            signerInfo.Add(implicitSet);
+        }
+
+        signerInfo.Add(DerWriter.Sequence(DerWriter.Oid(KnownOids.RsaEncryption), DerWriter.Null()));
+        signerInfo.Add(DerWriter.OctetString(signature));
+        if (nested is not null)
+        {
+            byte[] unsigned = DerWriter.SetOf([nested]);
+            unsigned[0] = 0xA1;
+            signerInfo.Add(unsigned);
+        }
+
+        return Attr("1.2.840.113549.1.9.6", DerWriter.Sequence([.. signerInfo]));
+    }
+
+    private static SignatureValidationResult Counter(CadesReport report) => Assert.Single(report.Signers[0].Validation.CounterSignatures);
+
+    [Fact]
+    public void NestedCountersignaturesAreListedAndTheOneTooDeepIsNotPassed()
+    {
+        byte[] value = SignedData.Parse(Build(new Spec())).Signers[0].Signature.ToArray();
+        List<byte[]> signed = [value];
+        for (int i = 0; i < 4; i++)
+        {
+            signed.Add(Key.SignData(signed[i], HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1));
+        }
+
+        byte[]? chain = null;
+        for (int i = 4; i >= 0; i--)
+        {
+            chain = Nesting(signed[i], chain);
+        }
+
+        CadesReport report = Check(Build(new Spec { SignatureValue = value, UnsignedAttributes = chain }));
+        SignatureValidationResult counter = Counter(report);
+        for (int level = 1; level <= 4; level++)
+        {
+            Assert.Equal(ValidationIndication.TotalPassed, counter.Indication);
+            counter = Assert.Single(counter.CounterSignatures);
+        }
+
+        Assert.Equal(ValidationIndication.Indeterminate, counter.Indication);
+        Assert.Contains("was not checked", counter.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ACountersignatureThatCannotBeReadIsListedAsNotPassed()
+    {
+        CadesReport report = Check(Build(new Spec { UnsignedAttributes = Attr("1.2.840.113549.1.9.6", DerWriter.Sequence()) }));
+        Assert.Equal(ValidationSubIndication.FormatFailure, Counter(report).SubIndication);
+    }
+
+    [Fact]
+    public void ACountersignatureHoldsOnlyUnderASignatureThatHolds()
+    {
+        // The signature value is a function of the key and the message, so the countersignature can be made after a first pass has fixed it.
+        byte[] value = SignedData.Parse(Build(new Spec())).Signers[0].Signature.ToArray();
+        byte[] cms = Build(new Spec { SignatureValue = value, UnsignedAttributes = Countersigned(value) });
+
+        Assert.Equal(ValidationIndication.TotalPassed, Counter(Check(cms)).Indication);
+        Assert.NotEqual(ValidationIndication.TotalPassed, Counter(Check(cms, "another document"u8.ToArray())).Indication);
+    }
+
+    [Fact]
+    public void ACountersignatureWithoutAttributesOverAnAttributeSetIsRefused()
+    {
+        byte[] value = DerWriter.SetOf([Attr(CmsOids.MessageDigest, DerWriter.OctetString(SHA256.HashData(Content)))]);
+        SignatureValidationResult counter = Counter(Check(Build(new Spec { SignatureValue = value, UnsignedAttributes = Countersigned(value) })));
+        Assert.Equal(ValidationSubIndication.FormatFailure, counter.SubIndication);
+    }
+
+    [Fact]
+    public void ACountersignatureWithAContentTypeAttributeIsRefused()
+    {
+        byte[] value = SignedData.Parse(Build(new Spec())).Signers[0].Signature.ToArray();
+        byte[] counterSignature = Countersigned(value, Attr(CmsOids.ContentType, DerWriter.Oid(CmsOids.Data)), Attr(CmsOids.MessageDigest, DerWriter.OctetString(SHA256.HashData(value))));
+        Assert.Equal(ValidationSubIndication.FormatFailure, Counter(Check(Build(new Spec { SignatureValue = value, UnsignedAttributes = counterSignature }))).SubIndication);
     }
 
     [Fact]

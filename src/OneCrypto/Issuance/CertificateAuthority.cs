@@ -314,6 +314,12 @@ public sealed class CertificateAuthority
             validity = TimeSpan.FromTicks(Math.Min(p.MaxValidityAt(notBefore).Ticks, (ca.NotAfter - notBefore).Ticks));
         }
 
+        // CA/B Forum Baseline Requirements §6.3.2 count both ends of the validity period, so the longest certificate ends one second early.
+        if (p.ValiditySchedule.Count > 0)
+        {
+            validity = TimeSpan.FromTicks(Math.Min(validity.Ticks, (p.MaxValidityAt(notBefore) - TimeSpan.FromSeconds(1)).Ticks));
+        }
+
         // A CA may only issue CA certificates under its own path length constraint (RFC 5280 §4.2.1.9, §6.1.4(l)).
         int? pathLength = null;
         if (p.IsCa)

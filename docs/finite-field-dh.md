@@ -62,8 +62,10 @@ derived from the exchange (RFC 4419 section 6.2), so an SSH implementation passe
 - A protocol that strips leading zeros from the shared secret before hashing it (SSH's `mpint`) makes the hash's time depend on how
   many there are. The Raccoon attack needs a key pair that is reused; use a new one for every exchange.
 
-Timing evidence has been gathered for the 2048-bit group only ([timing.md](timing.md)). For the other sizes the statement above rests
-on the construction: the same code with more limbs.
+Our timing tests found no difference on arm64 (Apple M2): two passes of 200,000 measurements per target at 2048 bits; at 20,000,
+which can miss a smaller difference, two passes at 3072 and 4096 bits, at 6144 bits two passes for the secret-exponent target and
+one for its variant and control, and one pass at 8192 bits. x64 has only an earlier indicative run at 2048 bits
+([timing.md](timing.md)). This is test evidence, not a proof.
 
 ## Checks
 

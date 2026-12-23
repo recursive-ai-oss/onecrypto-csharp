@@ -8,9 +8,9 @@ public class SignatureModificationTests
 
     private static readonly int[] RectValues = [200, 200, 220, 220];
 
-    private static byte[] Certified(int level, string extraField = "", string extraSig = "")
+    private static byte[] Certified(int level, string extraField = "", string extraSig = "", string nameValue = "initial")
     {
-        byte[] file = SignedPdf.BaseFile(new SignedPdf.Options { CertifyLevel = level, ExtraFieldEntries = extraField, ExtraSigEntries = extraSig }, out _);
+        byte[] file = SignedPdf.BaseFile(new SignedPdf.Options { CertifyLevel = level, ExtraFieldEntries = extraField, ExtraSigEntries = extraSig, NameValue = nameValue }, out _);
         return SignedPdf.SignWith(file, Pki.RsaSigner, new CmsSpec { Cades = false });
     }
 
@@ -32,6 +32,15 @@ public class SignatureModificationTests
         Assert.Equal(PdfCheckStatus.Valid, v.Integrity);
         Assert.Equal(PdfCheckStatus.Valid, v.SignatureCheck);
         return v;
+    }
+
+    // Refused only because OnePDF could not check visible content: the answer this package turns into an undecided verdict.
+    private static void AssertNotChecked(PdfSignatureVerification v, PdfChangeCategory category)
+    {
+        Assert.False(v.IsValid);
+        Assert.Equal(PdfSignatureCoverage.EarlierRevisionDisallowedChanges, v.Coverage);
+        Assert.True(v.HasOnlyUncheckedVisibleContent);
+        Assert.Contains(v.Changes, c => c.Category == category && !c.Allowed && c.IsUncheckedVisibleContent);
     }
 
     private static byte[] FillName(byte[] file) => Edit(file, d => d.Form!.FindField("Name")!.SetValue("Alice"));
@@ -60,9 +69,9 @@ public class SignatureModificationTests
     });
 
     [Fact]
-    public void FormFillAfterCertificationAtLevel2IsAllowed()
+    public void FillingAnEmptyFieldAfterCertificationAtLevel2IsAllowed()
     {
-        PdfSignatureVerification v = First(FillName(Certified(2)));
+        PdfSignatureVerification v = First(FillName(Certified(2, nameValue: string.Empty)));
         Assert.Equal(2, v.DocMdpPermission);
         Assert.True(v.HasLaterRevisions);
         Assert.True(v.Coverage == PdfSignatureCoverage.EarlierRevisionAllowedChanges, Dump(v));
@@ -93,16 +102,16 @@ public class SignatureModificationTests
     }
 
     [Fact]
-    public void AnnotationIsAllowedAtLevel3AndNotAtLevel2()
+    public void AnnotationIsNotCheckedAtLevel3AndRefusedAtLevel2()
     {
+        // A note is markup: the level permits it, but it can cover the page, so it cannot be confirmed harmless.
         PdfSignatureVerification three = First(AddAnnotation(Certified(3)));
-        Assert.Equal(PdfSignatureCoverage.EarlierRevisionAllowedChanges, three.Coverage);
-        Assert.Contains(three.Changes, static c => c.Category == PdfChangeCategory.Annotation && c.Allowed);
-        Assert.All(three.Changes, static c => Assert.True(c.Allowed, c.Description));
+        AssertNotChecked(three, PdfChangeCategory.Annotation);
 
         PdfSignatureVerification two = First(AddAnnotation(Certified(2)));
         Assert.Equal(PdfSignatureCoverage.EarlierRevisionDisallowedChanges, two.Coverage);
         Assert.Contains(two.Changes, static c => c.Category == PdfChangeCategory.Annotation && !c.Allowed);
+        Assert.False(two.HasOnlyUncheckedVisibleContent);
     }
 
     [Fact]
@@ -168,7 +177,9 @@ public class SignatureModificationTests
     public void ApprovalSignatureWithoutCertificationUsesTheDefaultLevel()
     {
         byte[] file = SignedPdf.SignWith(SignedPdf.BaseFile(new SignedPdf.Options(), out _), Pki.RsaSigner, new CmsSpec());
-        PdfSignatureVerification fill = First(FillName(file));
+        PdfSignatureVerification refill = First(FillName(file));
+        AssertNotChecked(refill, PdfChangeCategory.FormFieldValue);
+        PdfSignatureVerification fill = First(FillName(SignedPdf.SignWith(SignedPdf.BaseFile(new SignedPdf.Options { NameValue = string.Empty }, out _), Pki.RsaSigner, new CmsSpec())));
         Assert.Null(fill.DocMdpPermission);
         Assert.Equal(PdfSignatureCoverage.EarlierRevisionAllowedChanges, fill.Coverage);
         PdfSignatureVerification content = First(ChangeContent(file));

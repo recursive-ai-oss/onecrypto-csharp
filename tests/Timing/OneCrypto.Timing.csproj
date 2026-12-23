@@ -12,10 +12,21 @@
     <Using Include="System.Linq" />
   </ItemGroup>
 
-  <ItemGroup>
+  <ItemGroup Condition="'$(TimingBaseline)' == ''">
     <ProjectReference Include="../../src/OneCrypto/OneCrypto.csproj" />
     <ProjectReference Include="../../src/OneCrypto.OpenPgp/OneCrypto.OpenPgp.csproj" />
     <ProjectReference Include="../../src/OneCrypto.Files/OneCrypto.Files.csproj" />
+  </ItemGroup>
+
+  <!-- -p:TimingBaseline=1.0.1 builds the CMS key transport targets alone against that published package, to compare on the same machine. Give it its own
+       artifacts directory. -->
+  <PropertyGroup Condition="'$(TimingBaseline)' != ''">
+    <DefineConstants>$(DefineConstants);TIMING_BASELINE</DefineConstants>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TimingBaseline)' != ''">
+    <Compile Include="Program.cs;Dudect.cs;TimingTarget.cs;Targets.cs;PlantedLeakTargets.cs;CmsKeyTransportTargets.cs" />
+    <PackageReference Include="RecursiveAI.OneCrypto" VersionOverride="$(TimingBaseline)" />
   </ItemGroup>
 
 </Project>

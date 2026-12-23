@@ -42,7 +42,32 @@ The signature on a server-generated key's CMS wrapper is not checked: the key ar
 
 ## SCEP (RFC 8894)
 
-`ScepClient` offers `GetCapabilitiesAsync`, `GetCaCertificatesAsync` (optionally pinned by a SHA-256 fingerprint), `EnrollAsync` (PKCSReq), `RenewAsync` (RenewalReq signed by the current certificate), `PollAsync` (CertPoll), `GetCertificateAsync` and `GetCrlAsync`, over POST when the server advertises it and GET otherwise. Messages are CMS built by the library's own CMS layer: AES-CBC content encryption (3DES only with `AllowTripleDes`), SHA-256 or stronger signatures (SHA-1 only with `AllowSha1`), RSA PKCS #1 v1.5 key transport. An answer is accepted only when it is signed by the pinned CA or recipient certificate and echoes the transaction id and the request's sender nonce as `recipientNonce`; anything else is `VerificationFailed`. A success answer to an enrolment or renewal must hold a certificate for the requested key. The challenge password is a CSR attribute the caller adds.
+`ScepClient` offers `GetCapabilitiesAsync`, `GetCaCertificatesAsync` (optionally pinned by a SHA-256 fingerprint), `EnrollAsync` (PKCSReq), `RenewAsync` (RenewalReq signed by the current certificate), `PollAsync` (CertPoll), `GetCertificateAsync` and `GetCrlAsync`, over POST when the server advertises it and GET otherwise. Messages are CMS built by the library's own CMS layer: AES-CBC content encryption (3DES only with `AllowTripleDes`), SHA-256 or stronger signatures (SHA-1 only with `AllowSha1`), RSA PKCS #1 v1.5 key transport. An answer is accepted only when it is signed by a certificate that may answer for the CA (below) and echoes the transaction id and the request's sender nonce as `recipientNonce`; anything else is `VerificationFailed`. The challenge password is a CSR attribute the caller adds.
+
+### Who may answer for the CA
+
+`GetCACert` travels over plain HTTP, so pass the CA certificate's SHA-256 fingerprint to `GetCaCertificatesAsync` (RFC 8894 §2.2). With it:
+
+- The CA is the certificate with that fingerprint, which must be in its validity period, together with the listed CA certificates issued under it (intermediates).
+- Another listed certificate may sign answers and receive requests only as a registration authority: in its validity period, and either issued by the CA with the extended key usage id-kp-cmcRA or Microsoft's certificate request agent (as NDES issues), or named in `ScepOptions.RegistrationAuthoritySha256`.
+- Every other listed certificate is ignored. In particular a request is never encrypted to it.
+
+RFC 8894 itself defines no registration authority role, and some servers use an RA certificate with only a key usage, or a self-signed decryption certificate (step-ca with a separate decrypter is one). The client then refuses with `VerificationFailed`, and the message names each certificate turned down with its SHA-256. To continue, ask the CA's operator for the SHA-256 of the registration authority certificate by a channel you trust, compare it with the one in the message, and add it to `RegistrationAuthoritySha256`. Do not copy it from the error message unconfirmed: the list came over an unprotected connection. A certificate named this way must be in its validity period; it need not be issued by the pinned CA.
+
+When such a certificate was turned down and the CA's own key usage does not allow key encipherment, nothing is sent.
+
+Without a fingerprint (an empty one), the check is skipped: every listed certificate in its validity period is believed, and whoever can alter that one answer controls the enrolment.
+
+### A CA that is renewed or replaced
+
+The client does not implement `GetNextCACert` (RFC 8894 §4.7): it reports the capability and leaves rollover to the caller.
+
+- **An intermediate between the pinned root and the issuing CA** needs nothing: list the root's fingerprint. The intermediates the server returns from `GetCACert`, or sends with an issued certificate, are followed up to it. An RA certificate issued by an intermediate counts when `GetCACert` lists that intermediate (RFC 8894 §2.2). A replaced intermediate under the same root is followed the same way.
+- **The CA certificate is renewed or the CA is replaced, and the server lists only the new certificate:** the old fingerprint matches nothing and `GetCaCertificatesAsync` fails. Get the new fingerprint from the CA's operator.
+- **The server lists the old and the new CA certificate:** with the old fingerprint the new one is believed only if the old CA's key signed it (a cross-certificate, or a renewal with the same key and name). Otherwise certificates it issues are refused; pin the new fingerprint.
+- **The pinned certificate has expired:** it is refused. Pin its successor.
+
+A success answer to an enrolment, renewal or poll must hold a certificate for the requested key, signed by the CA or by an intermediate under it; it is returned first in `ScepResult.Certificates`. The certificate returned by `GetCertificateAsync` must be signed the same way. The other certificates in the list are not checked. A revocation list from `GetCrlAsync` is returned as received: validate it before use.
 
 SCEP needs RSA on the server side for key transport, so the client is RSA-only; an ML-DSA CSR cannot be sent through it.
 
@@ -54,7 +79,18 @@ SCEP needs RSA on the server side for key transport, so the client is RSA-only; 
 - `Pbmac1` (RFC 9483 §3.1, PBKDF2 with HMAC-SHA-256 and HMAC-SHA-256);
 - `Signature` with the sender's certificate and key (any key the library can sign with, post-quantum and composite keys included).
 
-Proof of possession is a signature over the CRMF `CertRequest` (RFC 4211 §4.1). A response is checked for the transaction id, the nonce echo, the protection (MAC, or a signature by a pinned server certificate or a certificate one level below a pinned issuer, which must then be inside its validity period) and that the certificate carries the requested key. HMAC-SHA-1 protection is accepted on responses because OpenSSL's server uses it by default. An unprotected error message is surfaced as an error and never as success.
+Proof of possession is a signature over the CRMF `CertRequest` (RFC 4211 §4.1). A response is checked for the transaction id, the nonce echo, the protection (MAC, or a signature by a certificate that may answer for the server, below) and that the certificate carries the requested key. Who issued the certificate is not checked: validate it against the CA you expect. HMAC-SHA-1 protection is accepted on responses because OpenSSL's server uses it by default. An unprotected error message is surfaced as an error and never as success.
+
+### Who may sign a response
+
+With `CmpProtection.Signature`, list whom you trust in `CmpOptions.TrustedServerCertificates`. A response is accepted when its signature verifies and the signer is:
+
+- a certificate in that list (with the digitalSignature key usage, if it has a key usage and is not a CA certificate; RFC 9483 §3.5); or
+- a certificate in its validity period with a valid path (RFC 5280) to a CA certificate in that list, which is either a CA certificate itself or carries the extended key usage id-kp-cmcRA or id-kp-cmcCA (RFC 9810 §4.5), with digitalSignature if it has a key usage and is not a CA certificate. Revocation is not checked.
+
+A CA also certifies devices and servers, so an ordinary certificate of a trusted CA may not answer for it. If your server signs with a certificate that has neither usage, the client refuses with `VerificationFailed`; add the server's certificate to `TrustedServerCertificates`, or have the CA issue it with id-kp-cmcRA. A listed server certificate vouches for itself only, not for certificates it issued.
+
+With a shared-secret protection the response must carry the MAC, and the list is not used.
 
 Not implemented: the KEM proof of possession of RFC 9810 (an ML-KEM or other KEM key enrolled with a `KEMRecipientInfo` challenge). No server or reference implementation supports it yet, so there is nothing to test it against. A KEM key cannot sign a request, so an encryption-only key cannot be enrolled through CMP yet.
 
@@ -78,7 +114,7 @@ Each client takes `MaxResponseBytes` (default 4 MiB); the fetcher also bounds ti
 | ACME | Pebble v2.10.3 (Go): issue, renew (replaces), revoke by account and by certificate key, ARI, external account binding, key rollover and deactivation, 40% random `badNonce`, real `http-01` and `dns-01` (wildcard) validations, the `Acme` entry point, `fix reissue --acme` |
 | ACME | Let's Encrypt staging, opt-in (`ONECRYPTO_ONLINE_LIVE=1`): one throwaway account, one order for a name nobody here controls, the authorization with its `http-01` and `dns-01` challenges, the account deactivated. Issuance itself needs a public name and was not run |
 | EST | the globalsign EST test server 1.0.7: `cacerts`, `simpleenroll`, `simplereenroll` with TLS client authentication, `serverkeygen`, `csrattrs` |
-| SCEP | step-ca 0.30.2 (SCEP provisioner, RSA decrypter, AES-256-CBC, challenge password): `GetCACaps`, `GetCACert`, PKCSReq, RenewalReq, a wrong challenge answered as FAILURE |
+| SCEP | step-ca 0.30.2 (SCEP provisioner, separate self-signed RSA decrypter, named in `RegistrationAuthoritySha256` when the CA is pinned, AES-256-CBC, challenge password): `GetCACaps`, `GetCACert`, PKCSReq, RenewalReq, a wrong challenge answered as FAILURE |
 | CMP | OpenSSL's `cmp -port` mock server: `ir` with PBM, `p10cr`, `kur` and `rr` with signatures, `rr` with a MAC, a wrong secret, a wrong key, ML-DSA-65 keys |
 
 Every client also runs offline: the ACME, EST and SCEP sessions above were recorded through the replay transport and are replayed in the test suite (`testdata/online/enrollment/`). SCEP and CMP answers echo a random nonce from the request, so only the capabilities and CA certificate calls of SCEP replay; the rest runs against an in-process SCEP server built on the library's own CMS and CA, and the CMP tests run the OpenSSL mock as a local process.

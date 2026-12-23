@@ -15,8 +15,11 @@ public sealed class TrustedListXmlSignatureVerifier : ITrustedListSignatureVerif
     private readonly DateTimeOffset _referenceTime;
     private readonly XmlLimits? _limits;
 
+    // Also the instant a set loaded with this verifier judges NextUpdate at.
+    internal DateTimeOffset ReferenceTime => _referenceTime;
+
     /// <summary>Creates the verifier.</summary>
-    /// <param name="referenceTime">The instant the algorithm policy judges the signature at. There is no wall-clock default.</param>
+    /// <param name="referenceTime">The instant the algorithm policy judges the signature at, and at which <see cref="TrustedListSet"/> checks that the list of lists is not past its NextUpdate. There is no wall-clock default.</param>
     /// <param name="limits">XML parse limits; the defaults when null.</param>
     public TrustedListXmlSignatureVerifier(DateTimeOffset referenceTime, XmlLimits? limits = null)
     {

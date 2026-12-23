@@ -446,10 +446,13 @@ public sealed partial class EnvelopedData
 
             CmsCiphers.ReadParameters(cipher, alg, out byte[] iv, out _);
             CmsPolicyChecks.BeforeDecrypt(options, cipher, key);
-            if (!RecipientOpener.TryOpen(recipients, key, cipher.KeyBytes, options, out byte[] cek, out bool real, out bool matched))
+            OpenedKeys opened = RecipientOpener.Open(recipients, key, cipher.KeyBytes, cipher.KeyBytes, 1, options);
+            if (opened.Keys.Count == 0)
             {
-                throw matched ? DecryptionFailed("EnvelopedData") : new CmsParseException("EnvelopedData", CmsError.NoMatchingRecipient, "no recipient info matches the key");
+                throw opened.Matched ? DecryptionFailed("EnvelopedData") : new CmsParseException("EnvelopedData", CmsError.NoMatchingRecipient, "no recipient info matches the key");
             }
+
+            byte[] cek = opened.Keys[0];
 
             try
             {
@@ -489,7 +492,7 @@ public sealed partial class EnvelopedData
                     ok = false;
                 }
 
-                if (!ok || !real)
+                if (!ok || opened.Reject)
                 {
                     throw DecryptionFailed("EnvelopedData");
                 }

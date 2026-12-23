@@ -7,7 +7,7 @@ onecrypto fix <verb> <file> [--to TARGET] [options]
 onecrypto fix --from scan.json [options]       # every finding of 'scan --json'
 ```
 
-**Dry run by default.** Without `--apply` the command checks everything it can without writing (keys load, recipients suit, the original verifies) and reports what it would do. With `--apply` the results go beside the input as `<name>.pq.<ext>` (or to `--out`, a directory or the principal file name). An existing file is never overwritten, a private key is written with mode 0600, and the original is never touched. A fix that fails writes nothing: streamed output goes to `<name>.partial` and is deleted on any error.
+**Dry run by default.** Without `--apply` the command checks everything it can without writing (keys load, recipients suit, the original verifies) and reports what it would do. With `--apply` the results go beside the input as `<name>.pq.<ext>` (or to `--out`, a directory or the principal file name). An existing file is never overwritten, a private key (including a new signer key) is created with mode 0600, never widened and narrowed afterwards (on Windows it takes the permissions of the directory it is written to), and the original is never touched. A fix that fails writes nothing: streamed output goes to `<name>.partial` and is deleted on any error.
 
 **Targets.** `ml-dsa-44|65|87`, `ml-dsa-65-ed25519` (composite), `ml-kem-512|768|1024`, `x25519-ml-kem-768`, `x448-ml-kem-1024`, `ed25519` (the names the scan prints). Without `--to` the crypto policy decides (`CryptoPolicy.NewSignatureSuite` and `NewKemSuite`): `--policy standard` (default) composite ML-DSA-65 with Ed25519 for signatures and ML-KEM-768 with X25519 for encryption; `--policy cnsa2` ML-DSA-87 and ML-KEM-1024. In OpenPGP the same choice means the RFC 9980 profiles (ML-DSA-65 with Ed25519 and ML-KEM-768 with X25519; ML-DSA-87 with Ed448 and ML-KEM-1024 with X448 under `cnsa2`). A signature target for an encryption certificate (or the reverse) is refused. New keys are generated on OneCrypto's own implementations and written as unencrypted PKCS #8 (RFC 9881 and RFC 9935 seed form).
 
@@ -30,7 +30,35 @@ For a certificate, a certification request or a bare private key.
 
 CMS and S/MIME SignedData (attached or detached, DER or PEM), OpenPGP signatures and signed PDFs.
 
-**The original is verified first, and an invalid one is refused** (`InvalidOriginal`): CMS through the structured verifier at `--at`; OpenPGP against `--verify-cert`; PDF by its byte-range, digest and signature checks (trust in the signer's chain is reported but does not block, because the fix has no anchors). `--force REASON` signs anyway and writes the reason into the report. The content is always the original octets, never a re-encoding.
+**The original is verified first.** A new signature says that the caller stands behind the content, so re-signing is refused (`InvalidOriginal`, naming the file and the signer) unless every signature on the original is good **and** was made by the caller or by somebody the caller vouches for. A good signature alone shows only that somebody holds a key (RFC 5652 §5.6, RFC 9580 §5.2).
+
+The caller is what the caller supplies; nothing read from the file counts, neither a name, an identifier nor a certificate inside it. For each signature, the key it verifies with has to be one of these:
+
+| | CMS and PDF | OpenPGP |
+|---|---|---|
+| The new signer's own key | the public key of `--signer-cert` (a renewed certificate on the same key counts) | the key in `--signer-key` |
+| A certificate or key named with `--verify-cert` (repeatable) | the same public key | the signing key or a subkey of that certificate |
+| Issued by a CA named with `--verify-cert` | issued **directly** by it (basic constraints CA, key usage keyCertSign if present); the CA's signature is judged by the policy at the certificate's start date | no CA concept |
+
+- **Chain and PKCS #12 files:** a `--verify-cert` file that holds an end-entity certificate vouches with its end-entity certificates only, so naming the old certificate as `fullchain.pem` or a PFX does not vouch for everything its CA issued. A file of CA certificates only vouches as above.
+- **A key being replaced** (the usual reason to run a fix): name the old certificate with `--verify-cert`. With no `--signer-cert` a new key is made, which signed nothing, so `--verify-cert` is then always needed.
+- **A renewed certificate:** on the same key, nothing to add beyond `--signer-cert`. On a new key, name the old certificate or its CA.
+- `--ca` only issues the new certificate; it vouches for nobody unless it is also given as `--verify-cert`.
+- Public roots and chain anchors vouch for nobody. Revocation of the old signer's certificate is not checked: do not name a CA whose revoked certificates may still be in use.
+- **PDF:** every signature must pass as above (document time-stamps are not signatures on the content), and one of them must cover the document as it is now, apart from validation data and later signatures or time-stamps. A file that carries only time-stamps, or a signature that cannot be checked, is refused.
+
+**`--force REASON`** signs anyway, a stranger's content included; the report records the reason and names each signer nobody vouched for. In a batch (`--from`), a refused file does not stop the others and the exit status is 1. CMS is checked at `--at`; PDF by its byte-range, digest and signature checks (trust in the signer's chain is reported but does not block, because the fix has no anchors). The content is always the original octets, never a re-encoding.
+
+**A mixed batch.** One list of `--verify-cert` options serves CMS, PDF and OpenPGP files together: the CMS and PDF fixes use the X.509 files and pass over OpenPGP keys, the OpenPGP fix does the reverse, and a file that is neither is refused by name. The signer options are not shared (`--signer-key` is an OpenPGP secret key for one kind and goes with `--signer-cert` for the other), so run the same list twice:
+
+```
+# CMS and PDF (OpenPGP signatures are refused: no --signer-key)
+onecrypto fix --from scan.json --apply --verify-cert old-cert.pem --verify-cert old-release-key.asc
+# OpenPGP (CMS and PDF are refused: --signer-key without --signer-cert)
+onecrypto fix --from scan.json --apply --verify-cert old-cert.pem --verify-cert old-release-key.asc --signer-key new-release-key.asc
+```
+
+Both runs exit 1 because of the refused files.
 
 | Format | What happens to the old signature |
 |---|---|
@@ -39,7 +67,9 @@ CMS and S/MIME SignedData (attached or detached, DER or PEM), OpenPGP signatures
 | OpenPGP cleartext and inline-signed | Replaced: those formats carry one set of signatures |
 | PDF | **Kept**: a new signature is appended as an incremental update (ISO 32000-2 §12.8); the old bytes do not change, so the old signatures still verify. `--replace` does not apply |
 
-The new signer is `--signer-cert` with `--signer-key` (OpenPGP: `--signer-key`, a secret key file). With neither, a CMS or PDF fix makes a new key for the old signer's subject, issued by `--ca` when given and **self-signed otherwise**; it says which, because whoever verifies has to trust a self-signed signer directly. `--tsa URL` time-stamps the new signature (RFC 3161): the only network access of the command.
+The new signer is `--signer-cert` with `--signer-key` (OpenPGP: `--signer-key`, a secret key file). With neither, a CMS or PDF fix makes a new key for the old signer's subject, issued by `--ca` when given (see below) and **self-signed otherwise**; it says which, because whoever verifies has to trust a self-signed signer directly. `--tsa URL` time-stamps the new signature (RFC 3161): the only network access of the command.
+
+**What your CA certifies.** When `--ca` would issue the new signer's certificate (CMS and PDF), its names come only from the certificate of a signature that is accepted without force: the signature is good, and that end-entity certificate is one you named with `--verify-cert` (that certificate itself, not only another on the same key) or was issued directly by a CA you named. With several signers, the names are those of the first such signature, whatever order the certificates are in. A signer certificate marked as a CA (basic constraints, as `openssl req -x509` writes by default) does not count, even when you name it, because the new certificate would carry its basic constraints and usages over; the way out is to give the new signer with `--signer-cert` and `--signer-key` (and keep `--verify-cert` naming the old certificate). If there is none, the fix is refused (`InvalidOriginal`) and nothing is issued or written, a dry run included. `--force` does not change this: give the new signer with `--signer-cert` and `--signer-key`.
 
 ## re-encrypt
 
@@ -67,7 +97,7 @@ CMS EnvelopedData and AuthEnvelopedData (DER or PEM) and OpenPGP messages. `--ke
 
 ## Library
 
-`CertificateFix.Reissue`, `CmsFix.ReSign` and `CmsFix.ReEncrypt`, `SshFix.Rotate` take objects and return a `FixResult` (files by role, and report lines: written, kept, skipped with a reason). `Fix.Run(request, handlers)` and `Fix.ApplyList(findings, template, handlers)` work on files; `PgpFixHandler` (`.OpenPgp`) and `PdfFixHandler` (`.Pdf`) are the handlers for their packages. Nothing reads the clock: every request carries `Now`.
+`CertificateFix.Reissue`, `CmsFix.ReSign` (vouch with `ReSignOptions.VerifyCertificates`) and `CmsFix.ReEncrypt`, `SshFix.Rotate` take objects and return a `FixResult` (files by role, and report lines: written, kept, skipped with a reason). `Fix.Run(request, handlers)` and `Fix.ApplyList(findings, template, handlers)` work on files; `PgpFixHandler` (`.OpenPgp`) and `PdfFixHandler` (`.Pdf`) are the handlers for their packages. Nothing reads the clock: every request carries `Now`.
 
 ## Checked against
 

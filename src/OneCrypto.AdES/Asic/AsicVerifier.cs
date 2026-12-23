@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using RecursiveAI.OneCrypto.AdES.Cades;
 using RecursiveAI.OneCrypto.AdES.Validation;
+using RecursiveAI.OneCrypto.Policy;
 using RecursiveAI.OneCrypto.Tsp;
 using RecursiveAI.OneCrypto.Validation;
 using RecursiveAI.OneCrypto.Wire.Cms;
@@ -200,6 +201,8 @@ public static class AsicVerifier
         {
             await VerifyExtended(container, evidence, options, findings, signatures, covered, cancellationToken).ConfigureAwait(false);
         }
+
+        CheckManifestDigests(container, options, findings);
 
         List<string> uncovered = [.. container.DataFiles.Select(static e => e.Name).Where(n => !covered.Contains(n))];
         foreach (string u in uncovered)
@@ -428,6 +431,28 @@ public static class AsicVerifier
     }
 
     // ---- ASiC-E -------------------------------------------------------------------------------------------------------------
+
+    // A manifest's digests are what bind the files to the signature over the manifest, so the policy judges them like any digest of signed content.
+    private static void CheckManifestDigests(AsicContainer container, AsicVerifyOptions options, List<AsicFinding> findings)
+    {
+        foreach (AsicEntry entry in container.Entries.Where(e => e.IsMetadata && e.Content.Length <= options.Limits.MaxMetadataBytes && e.Name.Contains("Manifest", StringComparison.Ordinal)))
+        {
+            if (!AsicManifest.TryParse(entry.Content.Span, out AsicManifest? manifest, out _) || manifest is null)
+            {
+                continue;
+            }
+
+            foreach (string uri in manifest.DataObjects.Select(static r => r.DigestMethod).Distinct(StringComparer.Ordinal))
+            {
+                if (AsicZip.AlgorithmFor(uri) is { } hash
+                    && options.Policy.CheckHash(hash, CryptoUse.SignatureHash, options.ReferenceTime) is { Verdict: not PolicyVerdict.Accepted } decision)
+                {
+                    findings.Add(new AsicFinding(AsicIssue.BadManifest, entry.Name, $"The manifest {entry.Name} digests with {hash.Name}: {decision.Reason}", decision.Reference,
+                        Fatal: decision.Verdict == PolicyVerdict.Rejected));
+                }
+            }
+        }
+    }
 
     private static async ValueTask VerifyExtended(AsicContainer container, List<(AsicEntry Entry, AsicEvidenceKind Kind)> evidence, AsicVerifyOptions options, List<AsicFinding> findings,
         List<AsicSignatureReport> signatures, HashSet<string> covered, CancellationToken ct)

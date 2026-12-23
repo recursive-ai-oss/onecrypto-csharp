@@ -10,7 +10,7 @@ One package for XML, CMS and container signatures, where every format is judged 
 | XAdES | B-B, B-T, B-LT, B-LTA, archive time-stamp renewal, two-phase signing | `XadesVerifier` (signature level), `XadesValidator` (the process, `ValidateAll` for every signature) | [xades.md](xades.md) |
 | CAdES | B-B to B-LTA, attached and detached, other producers' signatures can be augmented | `CadesVerifier` takes its verdict from the process | [cades.md](cades.md) |
 | ASiC-S / ASiC-E | CAdES or XAdES signatures, time-stamp tokens and archive manifests (long-term chains, EN 319 162-1 §A.7) over OneArchive's zip | XAdES references resolve against the container's own entries; ASiC-E with XAdES needs `META-INF/manifest.xml`; archive chains are checked and feed the process as archive evidence | [asic.md](asic.md) |
-| PAdES | signing and augmentation in `.Pdf` | `PadesMapper` and `PadesValidator` here take a PDF-neutral `PadesSignatureView` per signature and run the same process; `.Pdf` fills the views from OnePDF (`PdfDocument.ValidateEtsi`) | [pdf.md](pdf.md) |
+| PAdES | signing and augmentation in `.Pdf` | `PadesMapper` and `PadesValidator` here take a PDF-neutral `PadesSignatureView` per signature and run the same process; `.Pdf` fills the views from OnePDF (`PdfDocument.ValidateEtsi`); whether later changes to the file are permitted is the PDF parser's answer, asked with the trust anchors of the policy `PadesValidator` is given, so views you fill yourself leave that check to you | [pdf.md](pdf.md) |
 
 ## One validation process
 

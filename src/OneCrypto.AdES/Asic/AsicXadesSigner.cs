@@ -7,8 +7,8 @@ namespace RecursiveAI.OneCrypto.AdES.Asic;
 
 /// <summary>
 /// Makes and raises ASiC containers whose signatures are XAdES (ETSI EN 319 162-1 §6.2.2 for ASiC-S, §6.3.2 for ASiC-E; the signature files are
-/// <c>META-INF/signatures*.xml</c> and hold <c>asic:XAdESSignatures</c>). Each data file is covered by its own detached XAdES signature whose
-/// <c>ds:Reference</c> names the file by its percent-encoded path, and an ASiC-E container carries the OpenDocument <c>META-INF/manifest.xml</c> that lists its
+/// <c>META-INF/signatures*.xml</c> and hold <c>asic:XAdESSignatures</c>). One detached XAdES signature covers every data file it is asked to sign, with a
+/// <c>ds:Reference</c> that names each file by its percent-encoded path, and an ASiC-E container carries the OpenDocument <c>META-INF/manifest.xml</c> that lists its
 /// files (§4.4.3.2 item 5b). Verification is <see cref="AsicVerifier"/>, which hands every signature to the EN 319 102-1 process.
 /// </summary>
 public static class AsicXadesSigner
@@ -32,7 +32,7 @@ public static class AsicXadesSigner
             throw new ArgumentException("The data file of an ASiC-S container sits at the root: a plain name that is not mimetype.", nameof(fileName));
         }
 
-        string xml = await SignFile(fileName, content, sign, key, level, augment, cancellationToken).ConfigureAwait(false);
+        string xml = await SignFiles([new AsicEntry(fileName, content)], sign, key, level, augment, cancellationToken).ConfigureAwait(false);
         return new AsicContainer(
         [
             new AsicEntry("mimetype", Encoding.ASCII.GetBytes(AsicContainer.SimpleMimeType)),
@@ -41,7 +41,7 @@ public static class AsicXadesSigner
         ]);
     }
 
-    /// <summary>Makes an ASiC-E container: the data files, the OpenDocument manifest and <c>META-INF/signatures.xml</c> with one XAdES signature per data file.</summary>
+    /// <summary>Makes an ASiC-E container: the data files, the OpenDocument manifest and <c>META-INF/signatures.xml</c> with one XAdES signature over all the data files.</summary>
     /// <param name="files">The data files; names are paths inside the container, outside META-INF.</param>
     /// <param name="sign">The signer certificate, time and algorithms.</param>
     /// <param name="key">The signing key.</param>
@@ -56,17 +56,13 @@ public static class AsicXadesSigner
         var entries = new List<AsicEntry> { new("mimetype", Encoding.ASCII.GetBytes(AsicContainer.ExtendedMimeType)) };
         entries.AddRange(files.Select(static f => new AsicEntry(f.Name, f.Content)));
         entries.Add(new AsicEntry("META-INF/manifest.xml", OpenDocumentManifest(files)));
-        var signatures = new List<string>();
-        foreach (AsicEntry f in files)
-        {
-            signatures.Add(await SignFile(f.Name, f.Content, sign, key, level, augment, cancellationToken).ConfigureAwait(false));
-        }
-
-        entries.Add(new AsicEntry("META-INF/signatures.xml", Wrap(signatures)));
+        // EN 319 162-1 §4.4.3.2 item 2: the signature references the signed files, all of them, so none can be taken out unnoticed.
+        string signature = await SignFiles(files, sign, key, level, augment, cancellationToken).ConfigureAwait(false);
+        entries.Add(new AsicEntry("META-INF/signatures.xml", Wrap([signature])));
         return new AsicContainer(entries);
     }
 
-    /// <summary>Adds one more signature file (<c>META-INF/signatures001.xml</c> and so on) with a signature per named data file; existing entries stay as they are.</summary>
+    /// <summary>Adds one more signature file (<c>META-INF/signatures001.xml</c> and so on) with one signature over the named data files; existing entries stay as they are.</summary>
     /// <param name="container">An ASiC-E container.</param>
     /// <param name="dataObjects">The data files to cover; null covers all of them.</param>
     /// <param name="sign">The signer certificate, time and algorithms.</param>
@@ -95,11 +91,7 @@ public static class AsicXadesSigner
             throw new ArgumentException("There is no data file to sign.", nameof(dataObjects));
         }
 
-        var signatures = new List<string>();
-        foreach (AsicEntry f in targets)
-        {
-            signatures.Add(await SignFile(f.Name, f.Content, sign, key, level, augment, cancellationToken).ConfigureAwait(false));
-        }
+        string signature = await SignFiles(targets, sign, key, level, augment, cancellationToken).ConfigureAwait(false);
 
         string name2 = "META-INF/signatures.xml";
         for (int i = 1; container.Find(name2) is not null; i++)
@@ -107,7 +99,7 @@ public static class AsicXadesSigner
             name2 = "META-INF/signatures" + i.ToString("000", System.Globalization.CultureInfo.InvariantCulture) + ".xml";
         }
 
-        AsicContainer result = container.With(new AsicEntry(name2, Wrap(signatures)));
+        AsicContainer result = container.With(new AsicEntry(name2, Wrap([signature])));
         if (container.Find("META-INF/manifest.xml") is null && container.MimeType == AsicContainer.ExtendedMimeType)
         {
             result = result.With(new AsicEntry("META-INF/manifest.xml", OpenDocumentManifest([.. container.DataFiles])));
@@ -125,6 +117,7 @@ public static class AsicXadesSigner
     /// <param name="options">The time-stamp function and validation data. Its <see cref="XadesAugmentOptions.Resolver"/> and <see cref="XadesAugmentOptions.SignatureId"/> are set here.</param>
     /// <param name="cancellationToken">Cancels the calls to the time-stamp function and the sources.</param>
     /// <exception cref="ArgumentException">A signature cannot be raised: it has no Id to name it by, or it is not XAdES.</exception>
+    /// <exception cref="InvalidOperationException">At B-LT and above, revocation data is missing for a certificate below the trust anchor.</exception>
     public static async ValueTask<AsicContainer> AugmentAsync(AsicContainer container, XadesLevel target, XadesAugmentOptions options, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(container);
@@ -133,7 +126,7 @@ public static class AsicXadesSigner
         {
             try
             {
-                return container.Find(Uri.UnescapeDataString(uri)) is { IsDirectory: false } e ? e.Content : null;
+                return container.Find(Uri.UnescapeDataString(uri)) is { IsDirectory: false } e ? e.Content : (ReadOnlyMemory<byte>?)null;
             }
             catch (UriFormatException)
             {
@@ -197,7 +190,7 @@ public static class AsicXadesSigner
         }
     }
 
-    private static async ValueTask<string> SignFile(string name, ReadOnlyMemory<byte> data, XadesSignOptions sign, ISigningKey key, XadesLevel level, XadesAugmentOptions? augment, CancellationToken ct)
+    private static async ValueTask<string> SignFiles(IReadOnlyList<AsicEntry> files, XadesSignOptions sign, ISigningKey key, XadesLevel level, XadesAugmentOptions? augment, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(sign);
         ArgumentNullException.ThrowIfNull(key);
@@ -207,8 +200,9 @@ public static class AsicXadesSigner
         }
 
         // EN 319 162-1 §6.2.2: the reference is the file's path relative to the container root, percent-encoded.
-        string uri = string.Join('/', name.Split('/').Select(Uri.EscapeDataString));
-        byte[] signature = await XadesSigner.SignAsync(XadesSignRequest.Detached(uri, data, MediaTypes.For(name) ?? "application/octet-stream"), sign, key, ct).ConfigureAwait(false);
+        static string UriOf(string name) => string.Join('/', name.Split('/').Select(Uri.EscapeDataString));
+        XadesSignRequest request = XadesSignRequest.DetachedAll([.. files.Select(static f => (UriOf(f.Name), f.Content, MediaTypes.For(f.Name) ?? "application/octet-stream"))]);
+        byte[] signature = await XadesSigner.SignAsync(request, sign, key, ct).ConfigureAwait(false);
         if (level > XadesLevel.Basic)
         {
             signature = await XadesAugmenter.AugmentAsync(signature, level, new XadesAugmentOptions
@@ -217,7 +211,7 @@ public static class AsicXadesSigner
                 TimestampHash = augment.TimestampHash,
                 Canonicalization = augment.Canonicalization,
                 ValidationData = augment.ValidationData,
-                Resolver = u => Uri.UnescapeDataString(u) == name ? data : null,
+                Resolver = u => files.FirstOrDefault(f => f.Name == Uri.UnescapeDataString(u)) is { } found ? found.Content : null,
             }, ct).ConfigureAwait(false);
         }
 

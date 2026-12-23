@@ -64,6 +64,34 @@ public sealed class ScepStepCaTests
     }
 
     [Fact]
+    public async Task WithTheRootPinnedTheSeparateDecrypterIsNamedByTheCaller()
+    {
+        using StepCaHarness h = StepCaHarness.Start();
+        byte[] root = h.Root.ComputeFingerprint(HashAlgorithmName.SHA256);
+        using var rsa = RSA.Create(2048);
+        using IRsaKey key = PrivateKey.FromRsa(rsa);
+        byte[] challenge = [0x0C, (byte)StepCaHarness.ScepChallenge.Length, .. System.Text.Encoding.UTF8.GetBytes(StepCaHarness.ScepChallenge)];
+        CertificateSigningRequest csr = CertificateSigningRequestBuilder.Create(
+            new CertificateSigningRequestOptions { Subject = DistinguishedName.Parse("CN=device-3.example.test"), Attributes = [new CsrAttributeInfo("1.2.840.113549.1.9.7", [challenge])] },
+            X509Signer.FromKey(key));
+
+        // The decrypter is self-signed: the pin does not vouch for it, and the elliptic-curve CA cannot take its place.
+        var unnamed = new ScepClient(h.ScepUrl);
+        ScepCaCertificates ca = await unnamed.GetCaCertificatesAsync(root);
+        EnrollmentException refused = await Assert.ThrowsAsync<EnrollmentException>(async () => await unnamed.EnrollAsync(ca, csr, key));
+        Assert.Equal(EnrollmentFailure.VerificationFailed, refused.Failure);
+
+        var client = new ScepClient(h.ScepUrl, new ScepOptions { RegistrationAuthoritySha256 = [h.Decrypter.ComputeFingerprint(HashAlgorithmName.SHA256)] });
+        ca = await client.GetCaCertificatesAsync(root);
+        ScepResult r = await client.EnrollAsync(ca, csr, key);
+        Assert.True(r.Status == ScepStatus.Success, $"{r.Status} {r.FailInfo}\n{h.Log}");
+        CertificateSigningRequest again = CertificateSigningRequestBuilder.Create(
+            new CertificateSigningRequestOptions { Subject = DistinguishedName.Parse("CN=device-3.example.test"), Attributes = [new CsrAttributeInfo("1.2.840.113549.1.9.7", [challenge])] },
+            X509Signer.FromKey(key));
+        Assert.Equal(ScepStatus.Success, (await client.RenewAsync(ca, again, r.Certificates[0], key)).Status);
+    }
+
+    [Fact]
     public async Task AWrongChallengeIsRefusedAsAFailureNotAnException()
     {
         using StepCaHarness h = StepCaHarness.Start();

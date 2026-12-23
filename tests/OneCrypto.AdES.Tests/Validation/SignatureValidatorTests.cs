@@ -131,6 +131,17 @@ public class SignatureValidatorTests
     }
 
     [Fact]
+    public void RevocationDataSuppliedToTheValidationDoesNotRaiseTheLevel()
+    {
+        var (cert, key) = Kit.Signer(At(2024, 1, 1), TimeSpan.FromDays(825));
+        SignatureValidationInput input = Signature(cert, key, Content, Chain, stampsFor: v => [Kit.Stamp("sigts", TimeStampKind.Signature, v, At(2024, 6, 2))]);
+        var policy = new ValidationPolicy { TrustSource = Kit.Trust, ExtraRevocation = Kit.Crls(At(2024, 7, 1)) };
+        SignatureValidationResult r = SignatureValidator.Validate(input, policy, At(2024, 7, 2));
+        Assert.True(r.IsValid, r + " " + r.Reason);
+        Assert.Equal(SignatureLevel.BaselineT, r.Level);
+    }
+
+    [Fact]
     public void ATimeStampAfterTheCertificateExpiredProvesTheSignatureIsExpired()
     {
         var (cert, key) = Kit.Signer(At(2024, 1, 1), TimeSpan.FromDays(366));

@@ -201,7 +201,8 @@ public class CertificateAuthorityTests
         Assert.Equal(TimeSpan.FromDays(47), p.MaxValidityAt(new DateTimeOffset(2031, 1, 1, 0, 0, 0, TimeSpan.Zero)));
         // Without a requested validity the CA takes the longest the schedule allows.
         Certificate c = Kit.Intermediate.Issue(CmsKeys.Get(SigKind.P256).Signer.PublicKey, Name("schedule"), new CertificateIssueOptions { Profile = p, NotBefore = T0, SubjectAlternativeNames = SanFor(p) });
-        Assert.Equal(TimeSpan.FromDays(200), c.NotAfter - c.NotBefore);
+        // Both ends count towards the validity period, so the certificate is exactly 200 days long with notAfter one second early.
+        Assert.Equal(TimeSpan.FromDays(200) - TimeSpan.FromSeconds(1), c.NotAfter - c.NotBefore);
     }
 
     [Fact]

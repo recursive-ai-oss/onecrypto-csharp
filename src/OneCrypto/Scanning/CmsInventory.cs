@@ -91,6 +91,13 @@ public static class CmsInventory
             certIds.Add((c, ctx.Add(ca)));
         }
 
+        // A SEQUENCE in the certificate set is an X.509 certificate (RFC 5652 §10.2.2): one that cannot be read is missing from the list above.
+        int unread = sd.CertificateElements.Count(static e => !e.IsEmpty && e.Span[0] == 0x30) - index;
+        if (unread > 0)
+        {
+            ctx.Issue(where, ScanIssueKind.Malformed, $"{unread} certificate(s) in the message cannot be read and are not listed.");
+        }
+
         bool timestamp = sd.EncapsulatedContentType == CmsOids.TstInfo;
         int n = 0;
         foreach (SignerInfo si in sd.Signers)

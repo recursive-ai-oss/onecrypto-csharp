@@ -76,8 +76,10 @@ public static partial class PgpMessageReader
             Packet? pk;
             while ((pk = reader.ReadPacket()) is not null)
             {
+                UnrecognizedPacket.RejectCritical(pk);
                 if (pk is SignaturePacket sp)
                 {
+                    SignatureChecker.RequireCount(sigs.Count + 1);
                     sigs.Add(sp);
                 }
                 else if (pk is not (MarkerPacket or PaddingPacket or UnrecognizedPacket))
@@ -551,6 +553,7 @@ internal sealed class MessageProcessor : IDisposable
                         if (f.ReadPacket() is OnePassSignaturePacket op)
                         {
                             bool text = op.SignatureTypeId == (byte)SignatureType.Text;
+                            SignatureChecker.RequireCount(++_hashedSignatures);
                             ops.Add(new OpsEntry { Op = op, Hasher = new SigHasher(op.Hash, op.Salt.Span, text) });
                         }
 
@@ -566,6 +569,7 @@ internal sealed class MessageProcessor : IDisposable
 
                         if (!layerLiteral && ops.Count == 0)
                         {
+                            SignatureChecker.RequireCount(++_hashedSignatures);
                             prefixPending.Add(sig);
                         }
                         else
@@ -754,12 +758,20 @@ internal sealed class MessageProcessor : IDisposable
 
     // ---- encryption ----
 
+    private static PgpException Protected() => new(PgpFailure.KeyIsProtected, "A secret key that could open the message is protected and no password unlocks it.");
+
+    // Keys the substitute session keys of external secret keys, whose own material is not available.
+    private static readonly byte[] s_substituteKey = RandomNumberGenerator.GetBytes(32);
+
     /// <summary>
     /// A session key to try. A <paramref name="Decoy"/> stands for a public-key session-key packet that was addressed to one of our keys but could
-    /// not be unwrapped (bad padding, bad checksum, failed key unwrap): it is replaced by a random key of the right size and sent through the same
-    /// check as every recovered key, so a failed recovery and a wrong recovered key end in the same failure after the same steps (RFC 9580 §13.5).
+    /// not be unwrapped (bad padding, bad checksum, failed key unwrap): it is replaced by a secret substitute of the right size, the same every time
+    /// for the same packet and private key, and sent through the same check as every recovered key, so a failed recovery and a wrong recovered key end in the same failure after the same steps (RFC 9580 §13.5).
     /// </summary>
-    private readonly record struct Candidate(SymmetricAlgorithm? Cipher, byte[] Key, bool Decoy = false);
+    private readonly record struct Candidate(SymmetricAlgorithm? Cipher, byte[] Key, bool Decoy = false, byte[]? Substitute = null);
+
+    // Signatures that hash the content, over all layers of the message.
+    private int _hashedSignatures;
 
     // String-to-key work spent on this message's password packets so far (OpenPgpLimits.MaxS2kWork), and whether any packet was skipped for its cost.
     private long _s2kWork;
@@ -787,13 +799,13 @@ internal sealed class MessageProcessor : IDisposable
         }
 
         List<Candidate> candidates = Candidates(usablePkesks, usableSkesks);
-        if (!candidates.Exists(static c => !c.Decoy) && _lockedSeen)
-        {
-            throw new PgpException(PgpFailure.KeyIsProtected, "A secret key that could open the message is protected and no password unlocks it.");
-        }
-
         if (candidates.Count == 0)
         {
+            if (_lockedSeen)
+            {
+                throw Protected();
+            }
+
             if (_limitHit)
             {
                 throw new PgpException(PgpFailure.LimitExceeded, "The password session key packets exceed the key derivation limits.");
@@ -805,29 +817,38 @@ internal sealed class MessageProcessor : IDisposable
 
         Stream plain;
         PgpProtection protection;
-        if (f.Tag == PacketTag.SymmetricallyEncryptedData)
+        try
         {
-            plain = OpenSed(body, candidates);
-            protection = PgpProtection.None;
+            if (f.Tag == PacketTag.SymmetricallyEncryptedData)
+            {
+                plain = OpenSed(body, candidates);
+                protection = PgpProtection.None;
+            }
+            else if (f.Tag == PacketTag.OcbEncryptedData)
+            {
+                plain = OpenOcbEd(body, version, candidates);
+                protection = PgpProtection.OcbEncryptedData;
+            }
+            else if (version == 2)
+            {
+                plain = OpenSeipd2(body, candidates);
+                protection = PgpProtection.Aead;
+            }
+            else if (version == 1)
+            {
+                plain = OpenSeipd1(body, candidates);
+                protection = PgpProtection.Mdc;
+            }
+            else
+            {
+                throw new PgpException(PgpFailure.Unsupported, "Unknown SEIPD version.");
+            }
         }
-        else if (f.Tag == PacketTag.OcbEncryptedData)
+        catch (PgpException e) when (e.Failure == PgpFailure.CannotDecrypt && _lockedSeen)
         {
-            plain = OpenOcbEd(body, version, candidates);
-            protection = PgpProtection.OcbEncryptedData;
-        }
-        else if (version == 2)
-        {
-            plain = OpenSeipd2(body, candidates);
-            protection = PgpProtection.Aead;
-        }
-        else if (version == 1)
-        {
-            plain = OpenSeipd1(body, candidates);
-            protection = PgpProtection.Mdc;
-        }
-        else
-        {
-            throw new PgpException(PgpFailure.Unsupported, "Unknown SEIPD version.");
+            // Which of two failures is reported must not depend on whether a session-key packet unwrapped (RFC 9580 §13.5): with a locked key in
+            // play, every failure to open the data is reported the same way.
+            throw Protected();
         }
 
         // With nested encryption the report carries the weakest layer.
@@ -892,7 +913,7 @@ internal sealed class MessageProcessor : IDisposable
 
         foreach (PublicKeyEncryptedSessionKeyPacket p in pkesks)
         {
-            bool tried = false;
+            PgpSecretKey? tried = null;
             bool recovered = false;
             foreach (PgpCertificate cert in _o.SecretKeys)
             {
@@ -916,7 +937,7 @@ internal sealed class MessageProcessor : IDisposable
                         continue;
                     }
 
-                    tried = true;
+                    tried = unlocked;
                     if (_policy.FipsMode && PqcSessionKeys.IsPostQuantum(unlocked.Key.Algorithm))
                     {
                         throw PqcSessionKeys.FipsRefusal(unlocked.Key.Algorithm);
@@ -926,7 +947,7 @@ internal sealed class MessageProcessor : IDisposable
                     if (rec is { } r)
                     {
                         recovered = true;
-                        list.Add(new Candidate(r.Cipher, r.Key));
+                        list.Add(new Candidate(r.Cipher, r.Key, Substitute: SubstituteKey(tried, p)));
                     }
                 }
             }
@@ -938,7 +959,7 @@ internal sealed class MessageProcessor : IDisposable
                     continue;
                 }
 
-                tried = true;
+                tried = external;
                 if (_policy.FipsMode && PqcSessionKeys.IsPostQuantum(external.Key.Algorithm))
                 {
                     throw PqcSessionKeys.FipsRefusal(external.Key.Algorithm);
@@ -948,14 +969,14 @@ internal sealed class MessageProcessor : IDisposable
                 if (rec is { } r)
                 {
                     recovered = true;
-                    list.Add(new Candidate(r.Cipher, r.Key));
+                    list.Add(new Candidate(r.Cipher, r.Key, Substitute: SubstituteKey(tried, p)));
                 }
             }
 
             // RFC 9580 §13.5: a packet that was addressed to us and could not be unwrapped must not be told apart from one that unwrapped to a wrong key.
-            if (tried && !recovered)
+            if (tried is not null && !recovered)
             {
-                list.Add(new Candidate(null, [], Decoy: true));
+                list.Add(new Candidate(null, [], Decoy: true, Substitute: SubstituteKey(tried, p)));
             }
         }
 
@@ -974,28 +995,51 @@ internal sealed class MessageProcessor : IDisposable
         return list;
     }
 
+    // 32 octets that depend on the private key and the session-key packet: the same on every attempt, unpredictable to anyone without the key.
+    // An RSA ciphertext counts by its value, so writing it with fewer or more leading zero octets gives the same substitute.
+    internal static byte[] SubstituteKey(PgpSecretKey key, PublicKeyEncryptedSessionKeyPacket p)
+    {
+        byte[] mac;
+        if (key.External is null)
+        {
+            using var secret = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            foreach (byte[] part in key.SecretParts())
+            {
+                secret.AppendData(part);
+            }
+
+            mac = secret.GetHashAndReset();
+        }
+        else
+        {
+            mac = s_substituteKey;
+        }
+
+        using var h = IncrementalHash.CreateHMAC(HashAlgorithmName.SHA256, mac);
+        h.AppendData(key.Key.Fingerprint);
+        bool integer = p.Algorithm is PublicKeyAlgorithm.Rsa or PublicKeyAlgorithm.RsaEncryptOnly;
+        foreach (ReadOnlyMemory<byte> value in p.Values)
+        {
+            h.AppendData(integer ? value.Span.TrimStart((byte)0) : value.Span);
+        }
+
+        return h.GetHashAndReset();
+    }
+
     /// <summary>
-    /// Gives every decoy a random key of the size the payload asks for. <paramref name="headerCipher"/> is the cipher the payload header names (SEIPD v2,
-    /// OCB Encrypted Data); null for payloads whose cipher comes with the session key, where a decoy stands in with an AES-128 key.
+    /// Gives every decoy its substitute key at the size the payload asks for. <paramref name="headerCipher"/> is the cipher the payload header names
+    /// (SEIPD v2, OCB Encrypted Data), where a recovered key of another size is replaced too, so that it costs the same as any wrong key; null for
+    /// payloads whose cipher comes with the session key, where a decoy stands in with an AES-128 key.
     /// </summary>
     private static List<Candidate> Resolve(List<Candidate> candidates, SymmetricAlgorithm? headerCipher)
     {
-        if (!candidates.Exists(static c => c.Decoy))
-        {
-            return candidates;
-        }
-
+        SymmetricAlgorithm size = headerCipher ?? SymmetricAlgorithm.Aes128;
+        int length = PgpAlgorithms.KeySize(size);
         var resolved = new List<Candidate>(candidates.Count);
         foreach (Candidate c in candidates)
         {
-            if (!c.Decoy)
-            {
-                resolved.Add(c);
-                continue;
-            }
-
-            SymmetricAlgorithm size = headerCipher ?? SymmetricAlgorithm.Aes128;
-            resolved.Add(new Candidate(headerCipher is null ? size : null, RandomNumberGenerator.GetBytes(PgpAlgorithms.KeySize(size))));
+            bool replace = c.Substitute is not null && (c.Decoy || (headerCipher is not null && c.Key.Length != length));
+            resolved.Add(replace ? new Candidate(headerCipher is null ? size : null, c.Substitute.AsSpan(0, length).ToArray()) : c);
         }
 
         return resolved;

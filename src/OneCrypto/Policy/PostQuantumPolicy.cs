@@ -122,7 +122,7 @@ public sealed partial record CryptoPolicy
             ? throw Internal.Platform.NotSupported("composite ML-KEM", "FIPS mode sends post-quantum operations to the platform, which has no composite ML-KEM")
             : Keys.PrivateKey.FromCompositeMlKem(Primitives.CompositeMlKemPrivateKey.Generate(Primitives.CompositeMlKemSet.MlKem768X25519), ownsKey: true),
         PostQuantumKemSuite.MlKem1024 => Keys.PrivateKey.GenerateMlKem(Primitives.MlKemSet.MlKem1024, this),
-        _ => Keys.PrivateKey.FromRsa(System.Security.Cryptography.RSA.Create(3072), ownsKey: true),
+        _ => Keys.PrivateKey.FromOwnRsa(System.Security.Cryptography.RSA.Create(3072)),
     };
 
     /// <summary>

@@ -240,12 +240,15 @@ public sealed class PgpFixHandler : IFixHandler
         return res;
     }
 
+    // Every signature must be good under a certificate the caller supplied: those of --verify-cert, and the signing key's own. A signature that verifies under a key read
+    // from anywhere else says nothing about whose content this is.
     private static void VerifyOriginal(FixRequest r, FixResult res, Func<PgpReadOptions, PgpReadResult> verify)
     {
-        List<PgpCertificate> certs = [.. r.VerifyCertificates.SelectMany(p => PgpCertificate.ParseAll(File.ReadAllBytes(p)))];
-        if (certs.Count == 0 && !r.Force)
+        List<PgpCertificate> certs = [.. r.VerifyCertificates.SelectMany(p => VerifyCertificates(p, r))];
+        bool named = certs.Count > 0;
+        if (r.SignerKey is not null && PgpCertificate.ParseAll(File.ReadAllBytes(r.SignerKey)).FirstOrDefault(static c => c.HasSecretKeyMaterial) is { } own)
         {
-            throw new FixException(FixFailure.MissingInput, "The original signature is checked first: give the old signer's certificate with --verify-cert.");
+            certs.Add(own);
         }
 
         PgpReadResult rr;
@@ -255,18 +258,21 @@ public sealed class PgpFixHandler : IFixHandler
         }
         catch (PgpException e)
         {
-            throw new FixException(FixFailure.InvalidOriginal, "The original could not be read as a signed message: " + e.Message, e);
+            throw new FixException(FixFailure.InvalidOriginal, $"'{r.Path}': The original could not be read as a signed message: {e.Message}", e);
         }
 
-        if (rr.HasValidSignature)
+        if (rr.Signatures.Count > 0 && rr.Signatures.All(static s => s.IsValid))
         {
             return;
         }
 
-        string why = rr.Signatures.Count == 0 ? "it carries no signature" : string.Join("; ", rr.Signatures.Select(static s => s.Status + (s.Reasons.Count > 0 ? ": " + s.Reasons[0] : string.Empty)));
+        string why = rr.Signatures.Count == 0 ? "it carries no signature" : string.Join("; ", rr.Signatures.Where(static s => !s.IsValid).Select(static s => $"{SignerName(s)}: {s.Status}" + (s.Reasons.Count > 0 ? ", " + s.Reasons[0] : string.Empty)));
         if (!r.Force)
         {
-            throw new FixException(FixFailure.InvalidOriginal, "The original signature does not verify, so it is not re-signed: " + why);
+            const string How = "Give the certificate of each signer you vouch for with --verify-cert (VerifyCertificates), or force with a reason (--force).";
+            throw new FixException(
+                named ? FixFailure.InvalidOriginal : FixFailure.MissingInput,
+                $"'{r.Path}': The original has a signature that does not verify against your certificates, so it is not re-signed: {why}. {How}");
         }
 
         if (string.IsNullOrWhiteSpace(r.ForceReason))
@@ -276,6 +282,49 @@ public sealed class PgpFixHandler : IFixHandler
 
         res.Add(FixAction.Skipped, "original-check", $"Forced. The original did not verify ({why}). Reason given: {r.ForceReason}");
     }
+
+    // One --verify-cert list serves a batch of both kinds: an X.509 file is left to the CMS and PDF fixes, anything else must hold OpenPGP certificates.
+    private static IReadOnlyList<PgpCertificate> VerifyCertificates(string path, FixRequest r)
+    {
+        byte[] data = File.ReadAllBytes(path);
+        string problem = "it holds none";
+        try
+        {
+            IReadOnlyList<PgpCertificate> found = PgpCertificate.ParseAll(data);
+            if (found.Count > 0)
+            {
+                return found;
+            }
+        }
+        catch (OpenPgpParseException e)
+        {
+            problem = e.Message;
+        }
+
+        if (Crypto.TryLoad(data, out LoadedItems? items, out CryptoLoadException? error, r.Password) && items is not null)
+        {
+            using (items)
+            {
+                if (items.Certificates.Count > 0)
+                {
+                    return [];
+                }
+            }
+        }
+        else if (error?.Error is CryptoLoadError.WrongPasswordOrCorrupt or CryptoLoadError.PasswordRequired)
+        {
+            // A protected PKCS #12 file, which is the other kind; its password is not this fix's.
+            return [];
+        }
+
+        throw new FixException(FixFailure.MissingInput, $"'{path}' (--verify-cert) holds no certificate that can be read: {problem}");
+    }
+
+    private static string SignerName(PgpSignatureResult s) =>
+        s.Signer is { } k ? $"\"{k.Certificate.UserIds.FirstOrDefault()}\", fingerprint {Convert.ToHexString(k.Certificate.Fingerprint)}"
+        : s.Signature.IssuerFingerprint is { } f ? $"unknown signer, fingerprint {Convert.ToHexString(f.Span[1..])}"
+        : s.Signature.IssuerKeyId is { } id ? $"unknown signer, key ID {Convert.ToHexString(id.Span)}"
+        : "unknown signer";
 
     private static PgpSecretKey LoadSigner(FixRequest r)
     {

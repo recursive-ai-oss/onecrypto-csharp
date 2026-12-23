@@ -277,6 +277,109 @@ public class PadesRoundTripTests
     }
 
     [Fact]
+    public async Task RaisingToLongTermWithoutRevocationDataIsRefused()
+    {
+        TestSigner signer = Kit.Signer(KeyKind.P256);
+        DateTimeOffset at = Kit.Now;
+        byte[] bt = Sign(signer, Options(PadesLevel.Timestamped, at));
+        PadesValidationData none = Kit.Validation(at, new RevocationData());
+        var refused = await Assert.ThrowsAsync<PadesException>(async () => await PadesAugmenter.AugmentAsync(bt, new PadesAugmentOptions { Level = PadesLevel.LongTerm, ValidationData = none }));
+        Assert.Equal(PadesError.NoChain, refused.Reason);
+        Assert.Contains("revocation data", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ALegacySignatureWithoutSignedAttributesIsAFormatFailureInTheEtsiValidation()
+    {
+        TestSigner signer = Kit.Signer(KeyKind.Rsa2048);
+        using var output = new MemoryStream();
+        using (var doc = PdfDocument.Open(PadesKit.Pdf(), new PdfOpenOptions { AllowEditing = true }))
+        {
+            PdfSignaturePlaceholder hole = doc.AddSignaturePlaceholder(output, new PdfSigningOptions { SubFilter = "adbe.pkcs7.detached" }, contentsReserve: 16 << 10);
+            var spec = new CmsSignerSpec { Certificate = signer.Certificate, Key = signer.Key, SignedAttributes = false };
+            byte[] pdf = output.ToArray();
+            byte[] covered = [.. pdf[..(int)hole.HoleStart], .. pdf[(int)hole.HoleEnd..]];
+            SignedData cms = SignedData.Create(covered, [spec], new SignedDataOptions { Detached = true, Certificates = signer.Chain });
+            hole.Fill(output, cms.Encoded.Span);
+        }
+
+        using PdfDocument signed = PdfDocument.Open(output.ToArray());
+        PdfEtsiReport report = signed.ValidateEtsiAt([Kit.Root.Certificate], Kit.Now.AddDays(1));
+        Assert.Equal("FORMAT_FAILURE", RecursiveAI.OneCrypto.AdES.Validation.Indications.Name(report.Signatures.Single().SubIndication));
+    }
+
+    [Fact]
+    public void ASignatureWithEmptyContentsIsListedByEtsiValidation()
+    {
+        using var output = new MemoryStream();
+        byte[] pdf;
+        using (var doc = PdfDocument.Open(PadesKit.Pdf(), new PdfOpenOptions { AllowEditing = true }))
+        {
+            PdfSignaturePlaceholder hole = doc.AddSignaturePlaceholder(output, new PdfSigningOptions { SubFilter = "adbe.pkcs7.detached" }, contentsReserve: 4 << 10);
+            pdf = output.ToArray();
+            // <> and padding, so that no offset moves.
+            pdf.AsSpan((int)hole.HoleStart, (int)(hole.HoleEnd - hole.HoleStart)).Fill((byte)' ');
+            "<>"u8.CopyTo(pdf.AsSpan((int)hole.HoleStart));
+        }
+
+        using PdfDocument signed = PdfDocument.Open(pdf);
+        PdfEtsiReport report = signed.ValidateEtsiAt([Kit.Root.Certificate], Kit.Now.AddDays(1));
+        Assert.Equal("FORMAT_FAILURE", RecursiveAI.OneCrypto.AdES.Validation.Indications.Name(Assert.Single(report.Signatures).SubIndication));
+    }
+
+    [Fact]
+    public async Task ASignatureOfAnOlderSubFilterStaysPermittedAfterLongTermDataIsAdded()
+    {
+        TestSigner s = Kit.Signer(KeyKind.P256);
+        byte[] pdf;
+        using (var doc = PdfDocument.Open(PadesKit.Pdf(), new PdfOpenOptions { AllowEditing = true }))
+        using (var output = new MemoryStream())
+        {
+            PdfSignaturePlaceholder hole = doc.AddSignaturePlaceholder(output, new PdfSigningOptions { SubFilter = "adbe.pkcs7.detached" }, contentsReserve: 8 << 10);
+            byte[] written = output.ToArray();
+            byte[] covered = [.. written.AsSpan(0, (int)hole.HoleStart), .. written.AsSpan((int)hole.HoleEnd)];
+            var spec = new CmsSignerSpec { Certificate = s.Certificate, Key = s.Key, SignatureSpec = SignatureSpec.Ecdsa(HashAlgorithmName.SHA256), DigestAlgorithm = "2.16.840.1.101.3.4.2.1" };
+            SignedData cms = SignedData.Create(covered, [spec], new SignedDataOptions { Certificates = s.Chain, Detached = true });
+            PdfSignatureHole.Fill(output, hole.HoleStart, hole.HoleEnd, cms.Encoded.Span);
+            pdf = output.ToArray();
+        }
+
+        byte[] blta = await PadesAugmenter.AugmentAsync(pdf, new PadesAugmentOptions
+        {
+            Level = PadesLevel.LongTermArchive,
+            Timestamp = Kit.Tsa(Kit.Now),
+            ValidationData = Kit.Validation(Kit.Now, PadesKit.Merge(Kit.Crls(Kit.Now), Kit.Ocsp(Kit.Now, s.Certificate, Kit.TsaCertificate))),
+        });
+
+        using PdfDocument signed = PdfDocument.Open(blta);
+        Assert.True(signed.VerifySignatures(OnePdfTrusting(Kit.Now.AddHours(1))).AllValid);
+        Assert.True(signed.Catalog.ContainsKey("DSS"));
+        Assert.False(signed.Catalog.ContainsKey("Extensions"));
+    }
+
+    [Fact]
+    public async Task SigningWithATimestampLeavesAnEarlierSignatureWithoutOneAsItIs()
+    {
+        TestSigner first = Kit.Signer(KeyKind.P256);
+        TestSigner second = Kit.Signer(KeyKind.Rsa2048);
+        byte[] one = Sign(first, Options(PadesLevel.Basic, Kit.Now));
+        byte[] both = Sign(second, Options(PadesLevel.Timestamped, Kit.Now), one);
+        byte[] blta = await PadesAugmenter.AugmentAsync(both, new PadesAugmentOptions
+        {
+            Level = PadesLevel.LongTermArchive,
+            Timestamp = Kit.Tsa(Kit.Now),
+            ValidationData = Kit.Validation(Kit.Now, PadesKit.Merge(Kit.Crls(Kit.Now), Kit.Ocsp(Kit.Now, first.Certificate, second.Certificate, Kit.TsaCertificate))),
+        });
+
+        foreach (byte[] file in new[] { both, blta })
+        {
+            Assert.Equal(one, file[..one.Length]);
+            using PdfDocument signed = PdfDocument.Open(file);
+            Assert.True(signed.VerifySignatures(OnePdfTrusting(Kit.Now.AddHours(1))).AllValid);
+        }
+    }
+
+    [Fact]
     public async Task ATimestampAuthorityThatAnswersWithTheWrongDataIsRefused()
     {
         TestSigner s = Kit.Signer(KeyKind.P256);

@@ -4,24 +4,139 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
-### Added
+## [1.1.0] - 2026-12-23
 
-- `ChaCha20` (8-byte and 12-byte nonces), `Poly1305`, `AesCtr` and `Umac` (RFC 4418) in `RecursiveAI.OneCrypto.Primitives`. The ciphers do not authenticate, and Poly1305 keys and UMAC nonces must not repeat. See `docs/stream-primitives.md`.
-- Finite-field Diffie-Hellman (`FiniteFieldDiffieHellman`, `FiniteFieldDhGroup` in `RecursiveAI.OneCrypto.Primitives`): the MODP groups of RFC 2409 and RFC 3526 (768 and 1024 bits only through members named `Legacy`) and caller-supplied safe-prime groups of 2048 to 8192 bits, with a constant-time private-exponent path. See `docs/finite-field-dh.md`.
-- The sntrup761 key-encapsulation mechanism (Streamlined NTRU Prime) in `RecursiveAI.OneCrypto.Primitives`: `Sntrup761`, `Sntrup761EncapsulationKey` and `Sntrup761DecapsulationKey`, with implicit rejection, running on every platform. See `docs/pq.md`.
-- OpenSSH user and host certificate issuance (`SshCertificateBuilder`) with Ed25519, ECDSA and RSA CA keys held anywhere an `ISigningKey` can be.
-- OpenSSH key revocation lists: read, build, update and check (`SshKrl`, `SshKrlBuilder`).
-- `SshPublicKey.VerifySignature`: verifies SSH signature blobs under the algorithm names the caller allows, security keys and WebAuthn included.
-- `ssh-dss` keys and signatures (legacy; refused unless `CryptoPolicy.AllowSshDss`). See `docs/openssh.md`.
+A security release that also adds SSH features. **If you use 1.0.x, move to 1.1.0.** There is no separate 1.0.x fix, and a project that takes only 1.0.x patches does not get it by itself. No public member was removed or changed, but some calls now refuse input they accepted before: read "Changed" before upgrading.
 
-### Changed
+### Security: who is affected
+
+The faults were found in 1.0.1. From reading the code, 1.0.0 has them too. The 0.x previews were not checked; treat them as affected. Upgrade first if you:
+
+- **verify CMS, CAdES, XAdES, XML, ASiC or PDF signatures, or time-stamps, from other people.** Some signatures were reported as valid, or at a higher level, when the standards say they are not;
+- **rely on EU qualified status.** Signatures or certificates could be reported as qualified, or their key as held in a secure device, when the national Trusted Lists do not support it;
+- **decide trust from certificate revocation lists.** A revoked certificate could be reported as good when several lists were supplied;
+- **decrypt CMS messages with an RSA PKCS #1 v1.5 key** in a service that answers strangers. Its answers, and the time it took, said something about the padding;
+- **verify, decrypt or manage OpenPGP data.** Some messages and keys that the standard refuses were accepted;
+- **enroll certificates with SCEP or CMP.** An answer could be accepted from a party the CA had not authorised;
+- **re-sign files with `onecrypto fix` or `Fix`.** Content could be re-signed without a check that you or someone you trust had signed it.
+
+What to do: upgrade, then check again the signatures, certificates and re-signed files that you accepted from other people with an affected version and still rely on.
+
+### Changed (what may affect you)
+
+- **Signed manifests in XML signatures.** When the signed data is a `ds:Manifest`, as in Office signatures, every part it lists is now checked. A changed part makes the signature invalid. A part that cannot be checked makes XAdES and ETSI results indeterminate, and `XmlSignatureReport.IsValid` false, so supply the parts through the resolver. Relationship parts are checked with the OPC relationships transform. An Office signature covers only what it lists, and comparing content types with `[Content_Types].xml` is left to your resolver. A signature may list up to 4,096 parts (`XmlLimits.MaxManifestEntries`), and the signatures of one document 32,768 together.
+- **CMS messages with several RSA PKCS #1 v1.5 recipients**, decrypted without a certificate: pass the certificate the message was addressed to, or `CmsDecryptOptions.RecipientIndex`. A recipient named by your key's subject key identifier is found without either. Otherwise some genuine messages are refused, a few of them by chance (`docs/cms.md` has the figures), and `DecryptStream` refuses a message in which more than one recipient could be you.
+- **RSA PKCS #1 v1.5 decryption.** Good and bad padding now give the same answer. With keys OneCrypto loaded itself, our timing test no longer detects a difference. With keys passed in as .NET objects, or held by the operating system, a token or a service, a small timing difference remains; use RSA-OAEP where you can. For a key you would otherwise pass in, load its bytes with `Crypto.Load`. A key OneCrypto loaded takes four private-key operations for each recipient it tries (about 816 µs a call, against 173 µs); any other key is used once per message and never exported. With a key held by the operating system, a refusal other than a cancelled prompt as Windows reports it can look like a wrong key, and with CBC content about one such message in 256 comes out as unrelated bytes.
+- **SCEP and CMP** accept an answer only from the CA, a certificate it authorised or one you name. For SCEP this holds when you pass the CA's fingerprint; without it every listed certificate is believed, as before. For a SCEP server whose helper certificate the CA did not issue for that role (step-ca's is one), check its fingerprint with the CA and name it in `ScepOptions.RegistrationAuthoritySha256`. For CMP, list the server's certificate in `TrustedServerCertificates`; if it states a key usage, that must include digital signatures. Pin the CA certificate's fingerprint, not the registration authority's. SCEP also checks that the issued certificate has your key and comes from the CA; CMP checks the key only.
+- **`onecrypto fix re-sign`, `Fix` and `CmsFix.ReSign`** re-sign only content whose every signature was made by you or by a signer you vouch for with `--verify-cert` (`ReSignOptions.VerifyCertificates`): the signer's certificate or, for CMS and PDF, the CA that issued it directly. With a new key, name the old certificate; `--force REASON` covers the rest. A chain or PFX file counts only for the signer's certificate in it. Vouching for a CA covers the certificates it issued directly, whatever they were issued for, so name the signer's own certificate where you can, and use only certificate files you have checked yourself. A PDF changed after that signature, other than by validation data and later signatures or time-stamps, is refused too. A batch holding both CMS or PDF and OpenPGP files takes two runs.
+- **`onecrypto fix re-sign --ca`** has your CA issue the new signer certificate only for the names of a signer you vouch for whose signature is good, even with `--force`. Name the certificate in the signature itself or its issuing CA; another certificate on the same key, or a signer certificate marked as a CA (`openssl req -x509` makes these), does not count. Otherwise pass `--signer-cert` and `--signer-key`.
+- **CMS signatures and authenticated data without signed or authenticated attributes** are refused for content types other than id-data and for content that is itself an attribute set. `.AdES` accepts no signer without signed attributes as CAdES, id-data included.
+- **B-LT and B-LTA** need revocation data for every certificate below the trust anchor, except one whose issuer states that none is published. Asking for them without it is an error, so a private PKI that publishes none cannot make them.
+- **An expired EU list of trusted lists is not used.** Keep it current.
+- **OpenPGP:** a revocation by a designated revoker takes effect when you supply the revoker's certificate, for example to `PgpKey.StateAt(at, revokers)`. Without it the key's validity does not change and `PgpKeyState.Reason` says a revocation is present, so `Reason` can be set on a valid key.
+- **Limits.** XML signatures: 1 GiB of digested data per document, 256 namespace prefixes in scope, 4,096 characters in a namespace name, 128 Mi characters of canonical output. Trusted Lists: 128 levels of nesting. OpenPGP: 256 signatures over one content, and `PacketReader` applies `MaxPackets`.
+- **Making CMS data** is refused for an EdDSA signer with a digest other than RFC 8419 names, and for `AuthenticatedData` without the attributes it needs.
+- **Exception types.** A ciphertext Azure Key Vault rejects now gives `CryptographicException`, not `AzureKeyVaultException`, and a failed RSA decryption gives a plain `CryptographicException`, not a platform subclass.
+- **ASiC-E containers with several data files** signed with XAdES by 1.0.x keep one signature per file. Sign them again if you need one signature that covers every file.
+- SHA-1 is refused for new XML signatures.
+- PDF signatures of types `.Pdf` does not evaluate itself (in practice the old `adbe.pkcs7.sha1`) are never `IsValid`: their revocation status is reported as unknown.
+- A token, agent or service that cannot do its work is reported with its own exception, not as a failed decryption.
+
+- **PDFs changed after signing.** A signature stays valid after later signatures, time-stamps, validation data, and filling in empty text and list fields, except in some files from other makers (see the next entry). A change that is not permitted makes it not valid (`ValidateEtsi`: TOTAL-FAILED). A change that could not be checked makes it not valid too (`ValidateEtsi`: indeterminate). Ordinary files that this affects:
+  - highlights, underlines and strike-outs added after signing (could not be checked). 1.0.1's `VerifyPades` already did not accept these after an ordinary signature; `ValidateEtsi` did, and so did both in a file certified to permit annotations;
+  - notes and stamps: not permitted after an ordinary signature, as before (`ValidateEtsi` now says so too); could not be checked in a file certified to permit annotations;
+  - an empty signature field with a box on the page, added for the next signer after the first signature (could not be checked). Put all signature fields in the file before the first signature. The next signer's signature then leaves the first one valid, if that signer leads to a root certificate you pass and does not sign with EdDSA or ML-DSA, or signs invisibly;
+  - ticking a check box or choosing a radio button (could not be checked), even where the certification permits filling in. Tick and choose before the first signature;
+  - filling in a field that already showed a value;
+  - filling in a field below a locked one: a signature that locks the field `order` now also locks `order.total`;
+  - a later *visible* signature whose signer does not lead to a root certificate you pass (an issuing CA is not enough). A signature box with an area counts as visible, even if nothing is drawn in it;
+  - a later *visible* EdDSA or ML-DSA signature, even from a trusted signer, because OnePDF can't check it (an invisible one doesn't matter);
+  - an update that sets `/NeedAppearances`, unless the form has only signature fields;
+  - an addition to the form's shared resources (`/DR`), if the signed file has a field that a viewer may draw itself, for example one without its own appearance (could not be checked);
+  - `ValidateEtsi` now counts changes after signing, which it did not before;
+  - with `AnalyzeModifications = false`, a file with later revisions, which includes every B-LT and B-LTA file, is no longer valid.
+
+  `PdfDocument.ToPadesViews` carries the same check; views you build yourself carry none.
+- **Leftover unused objects** in a PDF from another maker, and rarely a comment inside an object, can make an earlier signature in it "not valid" once you sign or time-stamp the file. If a PDF already carries a signature, keep a copy and verify the earlier signature afterwards.
+
+**SSH**
 
 - `SshCertificate.Parse` refuses oversized certificates, more than 256 principals, names that are not UTF-8 or hold a NUL, and repeated or unordered options.
+- `SshCertificate.VerifySignature` and SSH signature (SSHSIG) verification follow the RSA size limits of `SshPublicKey.VerifySignature`: a key under 1024 or over 16384 bits is `UnsupportedAlgorithm`, and a signature written without its leading zero bytes is accepted, as OpenSSH does.
+- `SshCertificateOption.ForceCommand` throws `ArgumentException` for a NUL or invalid UTF-16; `SshCertificateBuilder.Sign` throws `InvalidOperationException` for such `force-command` data.
 
 ### Fixed
 
+Each line says what 1.0.1 did.
+
+**Core (CMS, certificates)**
+- CMS signatures were accepted without the signed attributes that RFC 5652 requires. Authenticated data was accepted without its required attributes, with an attribute repeated, or with an algorithm-protection attribute that did not match.
+- A countersignature was reported as good even when the signature under it was not.
+- RSA PKCS #1 v1.5 key transport reported whether the RSA block was well formed (timing: see Changed).
+- A certificate revoked in one of several supplied lists could be reported as good, depending on the order of the lists. In path validation (`PathValidator`), a revocation in any CRL or delta CRL that is current and usable at the time the data is judged at now counts, whatever order the lists are supplied in. A certificate hold is lifted by a later list only if that list is dated no later than the time asked about, and is later (by date and, within one scope, by number) than the hold and than any other list or response that reports it, including one past its nextUpdate. A certificate whose issuer's dates and numbers disagree can therefore be reported as revoked. When validating at an earlier time, a later entry that revokes the certificate for good does not end a hold that was in force then. If the hold and its release were both reported before that time and no newer list is supplied, the status is unknown, which is refused by default. **If you accepted certificates on the strength of several lists, check them again.** Lists that had nothing to do with the certificate counted against the limit, and reaching a limit now leaves the status unknown.
+- Certificate signatures checked with a policy did not follow all of its rules for certificates. PBMAC1 keys under 20 octets were accepted. CMS signing accepted a key that was not the certificate's.
+
+**`.AdES` and `.Pdf`**
+- Files listed in a signed XML manifest were not checked, so a changed one went unnoticed.
+- A CAdES signer without the attributes CAdES requires was accepted. `.AdES` made ASiC-E XAdES containers with one signature per data file, so that no signature covered them all. A missing file that had been empty was not reported missing, and the policy did not judge the digests in ASiC manifests. A SHA-1 digest there is now reported; the default policy accepts it with a warning.
+- An archive time-stamp also dated time-stamps it does not cover.
+- The reported baseline level could count revocation data the signature does not carry.
+- XML had no limit on namespace prefixes in scope, namespace name length or canonical output, and Trusted Lists none on nesting, so a hostile file could use excessive time or memory.
+- Signing at B-T or higher, or augmenting, a PDF in which a signature without a time-stamp was followed by a later signature or document time-stamp wrote into the earlier signature. The later one (when signing, the new one) then did not verify, or the call failed for lack of room. An earlier signature that later data covers now stays as it is, without a time-stamp; `VerifyPades` shows the level of each signature. **Check PDFs that you signed or augmented this way with 1.0.x.**
+- Adding long-term validation data to a PDF with a signature of an older type, such as `adbe.pkcs7.detached`, made that signature fail `VerifyPades`, while `ValidateEtsi` still passed it. Such a file now gets no `ESIC` extension entry, so the signature stays valid.
+- `ValidateEtsi` did not take changes made to a PDF after signing into account.
+
+**EU qualified status (`.AdES`, `.Pdf`)**
+- **EU qualification results could be wrong in 1.0.0 and 1.0.1:** some rules of the national Trusted Lists were not applied as ETSI TS 119 612 and TS 119 615 say.
+- "Qualified" could be given where the list does not support it: for e-signatures in Estonia, France, Italy (InfoCert legal-person certificates) and Portugal, and for websites in France. In our comparison no ordinary certificate loses "qualified"; only certificates of an unusual shape do.
+- "In a secure device" (QSCD) could be confirmed where the list does not support it, and some ordinary certificates now lose it. For signatures and seals: in Belgium, France and Italy those that do not state the device themselves, and in Slovenia (POSTArCA G2) one kind that does.
+- A secure device could also be confirmed for certificates qualified only for websites; it now cannot be, ordinary ones included (in our comparison in Czechia, Croatia, Finland, France, Poland, Portugal, Slovenia and Spain).
+- A list rule that only asks for key usage bits to be unset also matched a certificate with no key usage extension; it no longer does. Where such a rule marks certificates as not qualified or not in a secure device, this makes the answer more generous. We found no published list entry where it changes an answer.
+- Some answers were too strict: mostly in Portugal ("cannot confirm" for qualified certificates), and device answers in Belgium, Estonia and France.
+- A policy set in a list now counts only for a certificate that has all of its identifiers; where a list seems to mean "any of them", the answer rests on what the certificate states. `QualificationCriteria` changes with it: a list with several `KeyUsage` or `PolicySet` elements holds each in `Nested`, the property of that name is empty, and `PolicySets` means all of its identifiers.
+- **If you stored EU qualification results from 1.0.x, run them again.** We compared test certificates as of 23 December 2026; answers for earlier signing times can differ too, for example in Spain and Slovakia.
+
+**Not everything was checked, and the result did not say so**
+- `XadesVerifier.VerifyAll` left signatures past `XmlLimits.MaxSignatures` (64 by default) out of its reports, so all the reports could be valid while a later signature had not been checked. This affects 1.0.0 and 1.0.1, for documents with more than 64 signatures; it now adds an Invalid report saying the rest were not verified. If you relied on `VerifyAll` for such a document, verify it again.
+- A XAdES `EncapsulatedTimeStamp` that was not valid base64 was left out of the reports. It is now listed as not verified, and `XadesVerifier` reports the signature as Invalid.
+- CMS verification could report a signer as valid when one of its countersignatures could not be read or was nested past `CmsLimits.MaxCountersignatureDepth` (since 0.1.0-preview.1). The signer is now undecided; PDF signature and time-stamp verification report it as not valid, and `fix re-sign` refuses the message without `--force`.
+- CAdES validation did not list countersignatures that could not be read, or countersignatures on countersignatures. They are now listed, those nested too deeply as not checked, and still don't change the verdict of the signature they counter.
+- PDF ETSI validation (`ValidateEtsi`, `ToPadesViews`) left out a signature with an empty `/Contents`; it is now listed as a format failure.
+- `scan` left certificates it could not read in a CMS message out of the inventory; it now reports an issue.
+- An OpenPGP key or subkey revocation that cannot be checked, for example because its hash algorithm is not available, went unmentioned (since 0.3.0-preview.1). It is now named in the key state's reason and in signature results for that key. Whether the key counts as valid is unchanged.
+
+**`.OpenPgp` and `sop`**
+- Unknown critical packets were ignored instead of refusing the signature or message. A revocation by a designated revoker had no effect.
+- Different failures of a session key gave different results. The number of signatures over one content was not bounded.
+- Post-quantum subkey bindings made with MD5, SHA-1 or RIPEMD-160 were accepted. Trust databases of other versions were read as version 3.
+- `sop` accepted secret keys where a certificate was asked for. `onecrypto fix` wrote private keys, and `sop` session keys, to files that other users of the machine might be able to read; they are now created with mode 0600 (not on Windows).
+
+**`.Online` (SCEP, CMP) and `onecrypto fix`**: see Changed.
+
+**Not security**
+- A request with `Connection: close` could go out on an old connection. The longest TLS certificate was one second too long. Public keys from BER private keys were not written in DER. Empty compressed content was written without its header.
+
+**SSH** (these two say what 1.1.0 does)
+
 - Certificates for FIDO (`sk-`) keys are read.
-- `HttpTransport`: a request with `Connection: close` (every CMP message) is now sent on a new connection. It could take an idle connection that an earlier request had left open, and fail if the server had closed it.
+- Certificates signed by a security-key CA, and SSH signatures (SSHSIG) made with a security key, now verify. As with `ssh-keygen -Y verify`, this does not require that the key was touched, nor a particular WebAuthn origin.
+
+### Added
+
+- `CmsDecryptOptions.RecipientIndex`, `CmsDecryptOptions.TryEveryPkcs1V15Recipient`; `PgpKey.StateAt(at, revokers)`, `PgpCertificate.FindSigningKey(at, revokers)`, `PgpWriteOptions.RevokerCertificates`; `ReSignOptions.VerifyCertificates`; `ScepOptions.RegistrationAuthoritySha256`; `XmlLimits.MaxManifestEntries`.
+
+- CMS signing works with RSA and ECDSA keys held in ssh-agent (RSA PKCS #1 v1.5 with SHA-256 or SHA-512; ECDSA with the curve's own hash). `ISigningKey.CanSignDigest` says whether a key can sign a digest; a wrapper around another key should pass it on.
+- `ChaCha20` (8-byte and 12-byte nonces), `Poly1305`, `AesCtr` and `Umac` (RFC 4418) in `RecursiveAI.OneCrypto.Primitives`. The ciphers do not authenticate, and Poly1305 keys and UMAC nonces must not repeat. See `docs/stream-primitives.md`.
+- Finite-field Diffie-Hellman (`FiniteFieldDiffieHellman`, `FiniteFieldDhGroup` in `RecursiveAI.OneCrypto.Primitives`): the MODP groups of RFC 2409 and RFC 3526 (768 and 1024 bits only through members named `Legacy`) and caller-supplied safe-prime groups of 2048 to 8192 bits. See `docs/finite-field-dh.md`.
+- The sntrup761 key-encapsulation mechanism (Streamlined NTRU Prime) in `RecursiveAI.OneCrypto.Primitives`: `Sntrup761`, `Sntrup761EncapsulationKey` and `Sntrup761DecapsulationKey`, with implicit rejection, running on every platform. See `docs/pq.md`.
+- OpenSSH user and host certificate issuance (`SshCertificateBuilder`) with Ed25519, ECDSA and RSA CA keys held anywhere an `ISigningKey` can be.
+- OpenSSH key revocation lists: read, build, update and check (`SshKrl`, `SshKrlBuilder`). A list with a malformed or aliased entry is refused (unknown key types are kept), and the builder throws `ArgumentException` for text OpenSSH cannot load.
+- `SshPublicKey.VerifySignature`: verifies SSH signature blobs under the algorithm names the caller allows, security keys and WebAuthn included.
+- `ssh-dss` keys and signatures (legacy; signatures are refused unless `CryptoPolicy.AllowSshDss`). See `docs/openssh.md`.
+
+### Dependencies
+
+- `.Pdf` requires OnePDF 1.28.2.
 
 ## [1.0.1] - 2026-12-09
 
@@ -292,7 +407,8 @@ First preview of `RecursiveAI.OneCrypto`, the core package. The API is not stabl
 - Platform gaps in AES-GCM, AES-CCM, named curves (for example Brainpool on macOS) and ML-KEM/ML-DSA keys now surface as `AlgorithmNotSupportedException` naming the algorithm and platform, never the platform's own `PlatformNotSupportedException`; the availability table lists AES-GCM and AES-CCM (macOS has no AES-CCM; AuthEnvelopedData defaults to AES-256-GCM and writes CCM only when asked).
 - Package metadata, package validation, NativeAOT and browser-wasm smoke apps, fuzz targets for every parser, and benchmarks against the managed libraries this one replaces.
 
-[Unreleased]: https://github.com/recursive-ai-oss/onecrypto-csharp/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/recursive-ai-oss/onecrypto-csharp/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/recursive-ai-oss/onecrypto-csharp/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/recursive-ai-oss/onecrypto-csharp/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/recursive-ai-oss/onecrypto-csharp/compare/v0.5.0-preview.1...v1.0.0
 [0.5.0-preview.1]: https://github.com/recursive-ai-oss/onecrypto-csharp/compare/v0.4.0-preview.2...v0.5.0-preview.1

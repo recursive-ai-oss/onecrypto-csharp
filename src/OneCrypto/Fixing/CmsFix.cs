@@ -19,10 +19,20 @@ public sealed class ReSignOptions
     /// <summary>Drop the old signers and certificates and keep only the new signature (RFC 5652 §5.1 allows any number of signers; by default the old one stays beside the new).</summary>
     public bool Replace { get; init; }
 
-    /// <summary>Sign even though the original does not verify. <see cref="ForceReason"/> must say why; it is copied into the report.</summary>
+    /// <summary>
+    /// Certificates of the signers the caller vouches for: each signer's own certificate, or the certificate of the CA that issued it directly. The original is signed
+    /// again only when every signer of it verifies with the public key of one of these or of the new signer, or with a certificate that one of these CAs issued.
+    /// Nothing read from the message counts. Empty by default: only signatures made with the new signer's own key are signed again.
+    /// </summary>
+    public IReadOnlyList<Certificate> VerifyCertificates { get; init; } = [];
+
+    /// <summary>
+    /// Sign even though the original does not verify or a signer of it is not one the caller vouches for (see <see cref="VerifyCertificates"/>).
+    /// <see cref="ForceReason"/> must say why; it is copied into the report together with the signer.
+    /// </summary>
     public bool Force { get; init; }
 
-    /// <summary>Why the original is re-signed although it does not verify; required with <see cref="Force"/>.</summary>
+    /// <summary>Why the original is re-signed although it does not verify or is not vouched for; required with <see cref="Force"/>.</summary>
     public string? ForceReason { get; init; }
 
     /// <summary>Options for checking the original (chain, extra certificates); the reference time is <see cref="Now"/> unless set.</summary>
@@ -58,8 +68,10 @@ public sealed class ReEncryptOptions
 public static partial class CmsFix
 {
     /// <summary>
-    /// Signs the content of a CMS SignedData again with a new key and certificate. The original is verified first and an invalid one is refused
-    /// (<see cref="FixFailure.InvalidOriginal"/>) unless <see cref="ReSignOptions.Force"/> says otherwise. The content is the original octets, never a re-encoding.
+    /// Signs the content of a CMS SignedData again with a new key and certificate. The original is verified first. It is refused
+    /// (<see cref="FixFailure.InvalidOriginal"/>) when it does not verify, or when a signer of it is neither the caller (the same public key as
+    /// <paramref name="signer"/>) nor one named in <see cref="ReSignOptions.VerifyCertificates"/>, unless <see cref="ReSignOptions.Force"/> says otherwise.
+    /// The content is the original octets, never a re-encoding.
     /// </summary>
     /// <remarks>
     /// By default the old signer stays beside the new one: the new SignerInfo, its digest algorithm and its certificates are added to the message (RFC 5652 §5.3), and the old
@@ -69,7 +81,7 @@ public static partial class CmsFix
     /// <param name="signer">The new signer's certificate (its key algorithm decides the signature algorithm).</param>
     /// <param name="key">The new signing key.</param>
     /// <param name="options">Options.</param>
-    /// <exception cref="FixException">The input is not SignedData, the original does not verify, or the content is missing.</exception>
+    /// <exception cref="FixException">The input is not SignedData, the original does not verify or is not vouched for, or the content is missing.</exception>
     public static FixResult ReSign(ReadOnlyMemory<byte> message, Certificate signer, ISigningKey key, ReSignOptions options)
     {
         ArgumentNullException.ThrowIfNull(signer);
@@ -96,22 +108,38 @@ public static partial class CmsFix
 
         // Verify first and fail closed (RFC 5652 §5.4): a signature that does not verify is not carried forward as if it did.
         SignedDataVerifyOptions vo = options.Verify ?? new SignedDataVerifyOptions();
-        if (vo.ReferenceTime is null)
-        {
-            vo = CloneWithTime(vo, options.Now);
-        }
+        // The caller's certificates also help to find a signer whose certificate the message does not carry.
+        vo = WithCallerInputs(vo, vo.ReferenceTime ?? options.Now, [.. options.VerifyCertificates, signer]);
 
         SignedDataReport before = old.HasEncapsulatedContent ? old.Verify(vo) : old.Verify(content.Span, vo);
         // Re-signing replaces algorithms and certificates; it needs a sound signature, not settled revocation of the old certificate.
-        if (before.Outcome is not (VerificationOutcome.Valid or VerificationOutcome.RevocationUnknown))
+        static bool Sound(VerificationOutcome o) => o is VerificationOutcome.Valid or VerificationOutcome.RevocationUnknown;
+        if (!Sound(before.Outcome))
         {
             string why = Describe(before);
             if (!options.Force)
             {
-                throw new FixException(FixFailure.InvalidOriginal, "The original signature does not verify, so it is not re-signed: " + why);
+                string by = before.Signers.Count == 0 ? string.Empty : " Signed by: " + string.Join("; ", before.Signers.Select(SignerName)) + " (not verified).";
+                throw new FixException(FixFailure.InvalidOriginal, $"The original signature does not verify, so it is not re-signed: {why}.{by} {HowToProceed}");
             }
 
             result.Add(FixAction.Skipped, "original-check", $"Forced. The original did not verify ({why}). Reason given: {options.ForceReason}");
+        }
+
+        // Every signer, not one of them: a signature by somebody else would be carried along with the caller's.
+        foreach (SignerReport s in before.Signers)
+        {
+            if (Sound(s.Outcome) && SignerVouching.Vouches(s.Certificate, signer, options.VerifyCertificates, policy))
+            {
+                continue;
+            }
+
+            if (!options.Force)
+            {
+                throw new FixException(FixFailure.InvalidOriginal, $"Nobody vouches for the original signer {SignerName(s)}, so its content is not signed again. {HowToProceed}");
+            }
+
+            result.Add(FixAction.Skipped, "original-signer", $"Forced. Nobody vouches for the original signer {SignerName(s)}. Reason given: {options.ForceReason}");
         }
 
         var signerSpec = new CmsSignerSpec
@@ -200,16 +228,43 @@ public static partial class CmsFix
         return DerWriter.Sequence(DerWriter.Oid(CmsOids.SignedData), DerWriter.Context(0, DerWriter.Sequence([.. parts])));
     }
 
-    private static SignedDataVerifyOptions CloneWithTime(SignedDataVerifyOptions o, DateTimeOffset now) => new()
+    // The signer whose names the caller's CA may certify (see SignerVouching.NamesMayBeCertified): the first whose signature is good, as ReSign judges it without force.
+    internal static Certificate? SignerToCertify(SignedData old, ReadOnlyMemory<byte> content, DateTimeOffset now, IReadOnlyList<Certificate> vouchers, CryptoPolicy policy, out string signedBy)
     {
-        ExtraCertificates = o.ExtraCertificates,
+        SignedDataVerifyOptions vo = WithCallerInputs(new SignedDataVerifyOptions(), now, vouchers);
+        SignedDataReport report = old.HasEncapsulatedContent ? old.Verify(vo) : old.Verify(content.Span, vo);
+        signedBy = report.Signers.Count == 0 ? "nobody" : string.Join("; ", report.Signers.Select(SignerName));
+        static bool Sound(VerificationOutcome o) => o is VerificationOutcome.Valid or VerificationOutcome.RevocationUnknown;
+        return Sound(VerificationOutcomes.FromChecks(report.Checks))
+            ? report.Signers.FirstOrDefault(s => Sound(s.Outcome) && SignerVouching.NamesMayBeCertified(s.Certificate, vouchers, policy))?.Certificate
+            : null;
+    }
+
+    private static SignedDataVerifyOptions WithCallerInputs(SignedDataVerifyOptions o, DateTimeOffset at, IReadOnlyList<Certificate> certificates) => new()
+    {
+        ExtraCertificates = [.. o.ExtraCertificates, .. certificates],
         AnyOfKeyUsages = o.AnyOfKeyUsages,
         RequiredExtendedKeyUsage = o.RequiredExtendedKeyUsage,
         Limits = o.Limits,
         Policy = o.Policy,
         Chain = o.Chain,
-        ReferenceTime = now,
+        ReferenceTime = at,
     };
+
+    private const string HowToProceed = "Name the certificate of each signer you vouch for, or of its CA, in VerifyCertificates (--verify-cert), or force with a reason (--force).";
+
+    private static string SignerName(SignerReport s)
+    {
+        if (s.Certificate is { } c)
+        {
+            return SignerVouching.Name(c);
+        }
+
+        CmsIdentifier id = s.Signer.Identifier;
+        return id.Kind == CmsIdentifierKind.IssuerAndSerialNumber
+            ? $"unknown (no certificate), serial {Convert.ToHexStringLower(id.SerialNumber.Span)}"
+            : $"unknown (no certificate), key identifier {Convert.ToHexStringLower(id.SubjectKeyIdentifier.Span)}";
+    }
 
     private static string Describe(SignedDataReport r)
     {

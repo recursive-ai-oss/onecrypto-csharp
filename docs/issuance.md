@@ -19,7 +19,7 @@ Issuing is `Issue(CertificateSigningRequest, CertificateIssueOptions)` or `Issue
   cleared and one bit fixed, leaving at least 70 random bits and a positive INTEGER of constant length (RFC 5280 §4.1.2.2;
   CA/Browser Forum TLS Baseline Requirements §7.1 asks for 64 bits).
 - **Validity**: `NotBefore` is the caller's; the length is `Validity`, or the profile's longest cut back to the end of the issuing
-  certificate. A requested validity beyond either limit is refused (`validity`, `issuer-validity`). The issuing certificate must itself be
+  certificate. The longest TLS validity counts both `notBefore` and `notAfter` (Baseline Requirements §6.3.2), so it ends one second before the last whole day would. A requested validity beyond either limit is refused (`validity`, `issuer-validity`). The issuing certificate must itself be
   valid at notBefore (RFC 5280 §6.1.3).
 - **Path length**: a CA certificate can only be issued under the issuer's constraint (`path-length`); the written value is the stricter of the
   requested one and the issuer's minus one.

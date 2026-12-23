@@ -93,9 +93,9 @@ public sealed class CmpProtectionTests
         using ISigningKey leafKey = PrivateKey.FromECDsa(leafEc);
         var from = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
         Certificate ca = CertificateBuilder.CreateSelfSigned(
-            new CertificateOptions { Subject = DistinguishedName.Parse("CN=cmp ca"), NotBefore = from.AddYears(-1), NotAfter = from.AddYears(10) }, X509Signer.FromKey(caKey));
+            new CertificateOptions { Subject = DistinguishedName.Parse("CN=cmp ca"), NotBefore = from.AddYears(-1), NotAfter = from.AddYears(10), Extensions = [Extension.Create(new BasicConstraints(true), true)] }, X509Signer.FromKey(caKey));
         Certificate leaf = CertificateBuilder.Create(
-            new CertificateOptions { Subject = DistinguishedName.Parse("CN=cmp server"), PublicKey = leafKey.PublicKey, NotBefore = from, NotAfter = from.AddDays(30) }, ca, X509Signer.FromKey(caKey));
+            new CertificateOptions { Subject = DistinguishedName.Parse("CN=cmp server"), PublicKey = leafKey.PublicKey, NotBefore = from, NotAfter = from.AddDays(30), Extensions = [Extension.Create(new ExtendedKeyUsage([AuthorityKit.CmcRa]), false)] }, ca, X509Signer.FromKey(caKey));
 
         // A message the server key signed, with the server certificate in extraCerts.
         CmpProtection protection = CmpProtection.Signature(leaf, leafKey, []);

@@ -45,6 +45,22 @@ before it. The load average is recorded beside each sample but does not decide: 
 3.1%) and a few helpers; a sample over the limit also logs the busiest processes outside the run (`others:` lines in `load.log`) so a
 busy slot can be explained. Only publishable runs count as evidence.
 
+## Runs on a shared machine
+
+`tools/timing-shared.py <outdir>` runs the ChaCha20, Poly1305, AES-CTR, UMAC, sntrup761 and Diffie-Hellman (2048-bit) targets on a
+Linux machine that is doing other work. Such a run is **not a publishable one** and is reported as what it is.
+
+- The process under test is pinned to one hardware thread of the physical core that is least busy at the start. Nothing reserves
+  that core, so for every target the use of both its threads is recorded, with the part that was ours.
+- Planted leaks run at the start and end of every pass beside the self-check (`tests/Timing/PlantedLeakTargets.cs`): 1, 4 and
+  16 ns added to the fixed class of a 1 us operation, and 10 and 40 us added to that of a 2 ms one (the last two at 20,000
+  measurements). They show what the run could see. If they go unseen, the run has measured nothing.
+- Every target reports its detectable size, `4.5 * sqrt(var0 / n0 + var1 / n1)`: the difference of class means that would have
+  reached the limit with the spread measured, over the calls no slower than the 90th percentile of all calls; in ns and as a share
+  of the mean of those calls. The verdict takes the largest |t| over many crops, so this describes the run's sensitivity and does
+  not bound it.
+- The run stops inside its time limit and lists what it did not measure.
+
 ## Key-secret targets
 
 When the secret is a key, the cost of building the key object (schedule, tables, pinned buffers) is not what is under test, but
@@ -589,9 +605,106 @@ Apple M2 (8 cores), .NET 10.0.403, exclusive benchmark lease, `tools/gate-rows.s
 - **Age and glue, 300,000 calls**: age X25519 identity unwrap 2.63, X-Wing decapsulate 2.40, ML-KEM-768 key interface decrypt (the call KEMRecipientInfo uses) 3.25.
 - x64 SHA2-192f `sign-sk-seed` at 4,000 signatures (bench lease, same machine as above): 2.48, `-control` 2.22, `-matched` 1.94.
 
+## Results: stream primitives, sntrup761 and finite-field Diffie-Hellman (arm64)
+
+Targets: `tests/Timing/StreamTargets.cs` (ChaCha20, Poly1305, AES-CTR, UMAC: secret keys and secret messages),
+`Sntrup761Targets.cs` and `FiniteFieldDhTargets.cs`, run with `tools/timing-stream.sh`, full-opt JIT, limit max abs t 4.5.
+
+**Machine.** Apple M2, macOS, .NET 10.0.404, exclusive benchmark sessions. A run is counted only when the CPU was at least 90%
+idle just before it.
+
+**Result.** Our timing tests found no difference: every counted result is under the limit, on every target, in every pass that was
+made. The largest max abs t was 2.76 in the first pass and 2.66 in the second (200,000 measurements), and 3.08 and 2.75 for the
+four larger Diffie-Hellman sizes (20,000). This is a statistical test of these inputs on one machine; it is evidence, not a proof
+about the code. **x64 was not measured.**
+
+**Counts.** 200,000 measurements per target for everything, Diffie-Hellman at 2048 bits included. At 3072, 4096, 6144 and 8192
+bits the count is 20,000, because at 200,000 these sizes take most of a day. A smaller count can miss a small difference: the
+smallest difference the test can see grows as one over the square root of the count, so at 20,000 it is about three times what it
+is at 200,000.
+
+| Target | N | pass 1 max abs t | pass 2 max abs t |
+|---|---|---|---|
+| ChaCha20/xor-data-1000B | 200,000 | 1.21 | 1.91 |
+| ChaCha20/control-xor-data-1000B | 200,000 | 1.91 | 1.60 |
+| ChaCha20/pair-xor-data-1000B | 200,000 | 2.46 | 2.58 |
+| ChaCha20/xor-key-1000B | 200,000 | 1.65 | 0.77 |
+| ChaCha20/control-xor-key-1000B | 200,000 | 1.68 | 1.22 |
+| Poly1305/tag-data-1000B | 200,000 | 1.63 | 1.22 |
+| Poly1305/control-tag-data-1000B | 200,000 | 1.85 | 1.28 |
+| Poly1305/pair-tag-data-1000B | 200,000 | 1.46 | 1.21 |
+| Poly1305/tag-key-1000B | 200,000 | 1.89 | 2.40 |
+| Poly1305/control-tag-key-1000B | 200,000 | 1.90 | 0.75 |
+| AES-CTR/xor-data-1000B | 200,000 | 1.13 | 0.82 |
+| AES-CTR/control-xor-data-1000B | 200,000 | 2.76 | 1.30 |
+| AES-CTR/pair-xor-data-1000B | 200,000 | 1.24 | 1.69 |
+| AES-CTR/xor-key-1000B | 200,000 | 1.13 | 0.83 |
+| AES-CTR/control-xor-key-1000B | 200,000 | 0.84 | 0.96 |
+| UMAC/umac64-data-1000B | 200,000 | 1.57 | 1.29 |
+| UMAC/control-umac64-data-1000B | 200,000 | 1.54 | 0.89 |
+| UMAC/pair-umac64-data-1000B | 200,000 | 1.86 | 1.90 |
+| UMAC/umac128-data-5000B | 200,000 | 0.80 | 1.86 |
+| UMAC/control-umac128-data-5000B | 200,000 | 2.07 | 0.83 |
+| UMAC/pair-umac128-data-5000B | 200,000 | 1.96 | 1.13 |
+| UMAC/poly64-step-x100 | 200,000 | 1.33 | 1.33 |
+| UMAC/pair-poly64-step-x100 | 200,000 | 1.44 | 1.78 |
+| UMAC/poly128-step-x100 | 200,000 | 0.69 | 1.60 |
+| UMAC/pair-poly128-step-x100 | 200,000 | 2.59 | 1.34 |
+| UMAC/umac64-key-1000B | 200,000 | 1.14 | 1.23 |
+| UMAC/umac128-key-5000B | 200,000 | 1.00 | 1.21 |
+| UMAC/control-umac64-key-1000B | 200,000 | 1.05 | 1.36 |
+| UMAC/control-umac128-key-5000B | 200,000 | 2.16 | 1.30 |
+| sntrup761/sort | 200,000 | 1.35 | 2.53 |
+| sntrup761/invert-mod-3 | 200,000 | 1.55 | 2.66 |
+| sntrup761/invert-mod-q | 200,000 | 2.04 | 1.69 |
+| sntrup761/keygen | 200,000 | 1.50 | 1.89 |
+| sntrup761/encapsulate-input | 200,000 | 1.56 | 2.47 |
+| sntrup761/decapsulate-key | 200,000 | 1.11 | 1.93 |
+| sntrup761/control-decapsulate-key | 200,000 | 2.08 | 1.51 |
+| sntrup761/decapsulate-valid-vs-invalid | 200,000 | 1.55 | 1.54 |
+| FFDH/agree-2048 | 200,000 | 2.59 | 2.13 |
+| FFDH/agree-2048-sparse | 200,000 | 2.42 | 1.97 |
+| FFDH/agree-2048-control | 200,000 | 2.01 | 2.03 |
+| FFDH/agree-3072 | 20,000 | 2.49 | 2.71 |
+| FFDH/agree-3072-sparse | 20,000 | 1.78 | 1.53 |
+| FFDH/agree-3072-control | 20,000 | 2.26 | 2.60 |
+| FFDH/agree-4096 | 20,000 | 1.76 | 2.27 |
+| FFDH/agree-4096-sparse | 20,000 | 1.39 | 2.75 |
+| FFDH/agree-4096-control | 20,000 | 1.51 | 1.59 |
+| FFDH/agree-6144 | 20,000 | 2.04 | 1.34 |
+| FFDH/agree-6144-sparse | 20,000 | 1.84 | not measured |
+| FFDH/agree-6144-control | 20,000 | 2.69 | not measured |
+| FFDH/agree-8192 | 20,000 | 2.42 | not measured |
+| FFDH/agree-8192-sparse | 20,000 | 1.89 | not measured |
+| FFDH/agree-8192-control | 20,000 | 3.08 | not measured |
+
+Self-check in counted runs: the early-exit compare was flagged every time (max abs t 4755 to 4806) and `FixedTimeEquals` passed
+(1.40 to 1.78).
+
+**Controls.** The key-secret targets, the four symmetric primitives' message targets, `sntrup761/decapsulate-key` and each
+Diffie-Hellman size have an identical-input (A/A) control beside them. These have none: the UMAC `poly64` and `poly128` step
+targets and their pairs, and `sntrup761` `sort`, `invert-mod-3`, `invert-mod-q`, `keygen`, `encapsulate-input` and
+`decapsulate-valid-vs-invalid`. A flag on one of them could not have been told apart from a disturbance of the machine by a
+control; none was flagged. The `pair-` targets compare two fixed inputs.
+
+**Not measured, lost and repeated.**
+
+- x64: none of these targets.
+- Second pass, not measured: `agree-6144-sparse`, `agree-6144-control`, `agree-8192`, `agree-8192-sparse` and
+  `agree-8192-control`. So 8192 bits has one pass only, and at 6144 bits only the secret-exponent target has two.
+- First pass, `agree-3072`, `agree-4096` and `agree-6144` with their `-sparse` and `-control` targets (nine values): the session
+  reached its time limit and the raw result files were lost when the machine removed its working folder. The values are those the
+  job printed, to two decimals, with its verdict that the run was publishable; no means or load records survive for them. That
+  session's self-check output was not read either (the job stops if the self-check fails, and it went on). It printed one further
+  result line that was never read; `agree-8192` was run again.
+- Second pass of the 200,000 set: the self-check and `sntrup761/invert-mod-q` started with the CPU 87% idle, so those results are
+  not counted (both showed no difference), and `agree-2048-sparse` was cut off at the time limit before `agree-2048-control`
+  started. The four were run in a further session, which also made one extra self-check, passing, that was set aside while the
+  session waited for the machine to become idle.
+
 ## Finite-field Diffie-Hellman (indicative)
 
-Targets `FFDH/agree-<bits>` (`tests/Timing/FiniteFieldDhTargets.cs`), for 2048, 4096 and 8192 bits: the secret is the 512-bit private
+Targets `FFDH/agree-<bits>` (`tests/Timing/FiniteFieldDhTargets.cs`), for 2048, 3072, 4096, 6144 and 8192 bits: the secret is the 512-bit private
 exponent, the group and peer value are the same in both classes. Each size has a fixed-against-random target, a `-sparse` one whose
 fixed exponent is all zero windows but one, and an A/A `-control`. Run with `timing run FFDH --only agree-2048 --n 60000`.
 
@@ -605,4 +718,4 @@ Run so far: 2048 bits only. Heavy lease (4 cores) on a shared Linux x64 host, AM
 | `agree-2048-control` | 60,000 | 2.43 | 2.020 / 2.016 ms | pass |
 | self-check (leaky compare / `FixedTimeEquals`) | 100,000 | 927 / 2.87 | | flagged / clean |
 
-Not run: 4096 and 8192 bits, arm64, a publishable exclusive run.
+These are early x64 figures for 2048 bits. The arm64 results for every size are in the section above; x64 has no publishable run.

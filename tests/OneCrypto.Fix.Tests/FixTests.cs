@@ -172,6 +172,7 @@ public sealed class ReSignTests
         }, signer);
         SignedData sd = SignedData.Create(content, [new CmsSignerSpec { Certificate = cert, Key = PrivateKey.FromECDsa(key), SigningTime = Workdir.Now.AddDays(-1) }], new SignedDataOptions { Detached = detached });
         File.WriteAllBytes(w.File(detached ? "doc.p7s" : "doc.p7m"), sd.Encoded.ToArray());
+        File.WriteAllText(w.File("old.pem"), cert.ToPem());
         if (detached)
         {
             File.WriteAllBytes(w.File("doc.txt"), content);
@@ -180,13 +181,16 @@ public sealed class ReSignTests
         return (detached ? "doc.p7s" : "doc.p7m", cert);
     }
 
+    private static FixRequest Request(Workdir w, string file) =>
+        new() { Verb = FixVerb.ReSign, VerifyCertificates = [w.File("old.pem")], Path = w.File(file), Target = FixTarget.Ed25519, Now = Workdir.Now, Apply = true };
+
     [Fact]
     public void TheOldSignerStaysBesideTheNewOneAndBothVerify()
     {
         using var w = new Workdir();
         (string f, _) = MakeSigned(w, detached: false, out byte[] content);
         byte[] before = File.ReadAllBytes(w.File(f));
-        FixOutcome o = Fixing.Fix.Run(w.Request(FixVerb.ReSign, f, FixTarget.Ed25519));
+        FixOutcome o = Fixing.Fix.Run(Request(w, f));
         Assert.True(o.Ran, o.Refusal);
         Assert.Equal(before, File.ReadAllBytes(w.File(f)));
         SignedData sd = SignedData.Parse(File.ReadAllBytes(w.File("doc.pq.p7m")));
@@ -195,6 +199,11 @@ public sealed class ReSignTests
         SignedDataReport rep = sd.Verify(new SignedDataVerifyOptions { ReferenceTime = Workdir.Now });
         Assert.True(rep.IsValid, string.Join("; ", rep.Signers.SelectMany(s => s.Checks).Where(c => c.Status == CmsCheckStatus.Failed).Select(c => c.Reason)));
         Assert.True(File.Exists(w.File("doc.pq.signer.key.pem")));
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(w.File("doc.pq.signer.key.pem")));
+        }
+
         Assert.Contains(o.Result!.Items, i => i.Action == FixAction.Kept && i.Artefact == "old-signature");
     }
 
@@ -203,7 +212,7 @@ public sealed class ReSignTests
     {
         using var w = new Workdir();
         (string f, _) = MakeSigned(w, detached: false, out _);
-        Assert.True(Fixing.Fix.Run(new FixRequest { Verb = FixVerb.ReSign, Path = w.File(f), Target = FixTarget.Ed25519, Now = Workdir.Now, Apply = true, Replace = true }).Ran);
+        Assert.True(Fixing.Fix.Run(new FixRequest { Verb = FixVerb.ReSign, VerifyCertificates = [w.File("old.pem")], Path = w.File(f), Target = FixTarget.Ed25519, Now = Workdir.Now, Apply = true, Replace = true }).Ran);
         SignedData sd = SignedData.Parse(File.ReadAllBytes(w.File("doc.pq.p7m")));
         Assert.Single(sd.Signers);
         Assert.Equal("1.3.101.112", sd.Signers[0].SignatureAlgorithm.Oid);
@@ -214,10 +223,10 @@ public sealed class ReSignTests
     {
         using var w = new Workdir();
         (string f, _) = MakeSigned(w, detached: true, out byte[] content);
-        FixOutcome none = Fixing.Fix.Run(w.Request(FixVerb.ReSign, f, FixTarget.Ed25519));
+        FixOutcome none = Fixing.Fix.Run(Request(w, f));
         Assert.False(none.Ran);
         Assert.Equal(FixFailure.MissingInput, none.Failure);
-        FixOutcome o = Fixing.Fix.Run(new FixRequest { Verb = FixVerb.ReSign, Path = w.File(f), Target = FixTarget.Ed25519, Now = Workdir.Now, Apply = true, DetachedContent = w.File("doc.txt") });
+        FixOutcome o = Fixing.Fix.Run(new FixRequest { Verb = FixVerb.ReSign, VerifyCertificates = [w.File("old.pem")], Path = w.File(f), Target = FixTarget.Ed25519, Now = Workdir.Now, Apply = true, DetachedContent = w.File("doc.txt") });
         Assert.True(o.Ran, o.Refusal);
         SignedData sd = SignedData.Parse(File.ReadAllBytes(w.File("doc.pq.p7s")));
         Assert.Equal(2, sd.Signers.Count);
@@ -230,7 +239,7 @@ public sealed class ReSignTests
         using var w = new Workdir();
         (string f, _) = MakeSigned(w, detached: true, out _);
         File.WriteAllText(w.File("doc.txt"), "pay the invoice, please!");
-        FixRequest Req(bool force, string? reason) => new() { Verb = FixVerb.ReSign, Path = w.File(f), Target = FixTarget.Ed25519, Now = Workdir.Now, Apply = true, DetachedContent = w.File("doc.txt"), Force = force, ForceReason = reason };
+        FixRequest Req(bool force, string? reason) => new() { Verb = FixVerb.ReSign, VerifyCertificates = [w.File("old.pem")], Path = w.File(f), Target = FixTarget.Ed25519, Now = Workdir.Now, Apply = true, DetachedContent = w.File("doc.txt"), Force = force, ForceReason = reason };
         FixOutcome refused = Fixing.Fix.Run(Req(false, null));
         Assert.False(refused.Ran);
         Assert.Equal(FixFailure.InvalidOriginal, refused.Failure);
@@ -256,7 +265,7 @@ public sealed class ReSignTests
         }, X509Signer.FromKey(sk));
         File.WriteAllText(w.File("new.pem"), cert.ToPem());
         File.WriteAllText(w.File("new.key.pem"), PrivateKeyInfo.FromEd25519(k).ToPem());
-        FixOutcome o = Fixing.Fix.Run(new FixRequest { Verb = FixVerb.ReSign, Path = w.File(f), Target = FixTarget.Ed25519, Now = Workdir.Now, Apply = true, SignerCertificate = w.File("new.pem"), SignerKey = w.File("new.key.pem") });
+        FixOutcome o = Fixing.Fix.Run(new FixRequest { Verb = FixVerb.ReSign, VerifyCertificates = [w.File("old.pem")], Path = w.File(f), Target = FixTarget.Ed25519, Now = Workdir.Now, Apply = true, SignerCertificate = w.File("new.pem"), SignerKey = w.File("new.key.pem") });
         Assert.True(o.Ran, o.Refusal);
         Assert.False(File.Exists(w.File("doc.pq.signer.key.pem")));
         Assert.Equal(2, SignedData.Parse(File.ReadAllBytes(w.File("doc.pq.p7m"))).Signers.Count);

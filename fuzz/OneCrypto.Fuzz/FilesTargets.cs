@@ -65,7 +65,8 @@ internal static class FilesTargets
     public static void RunSsh(ReadOnlySpan<byte> data)
     {
         string s = Encoding.UTF8.GetString(data);
-        if (SshSignature.TryParse(s, out SshSignature? sig) && sig is not null)
+        // The expected namespace must not be empty (PROTOCOL.sshsig §2).
+        if (SshSignature.TryParse(s, out SshSignature? sig) && sig is not null && sig.Namespace.Length > 0)
         {
             _ = SshSigVerifier.VerifyCryptography(sig, "fuzz"u8, sig.Namespace);
         }

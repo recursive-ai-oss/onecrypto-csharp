@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using RecursiveAI.OneCrypto.Asn1;
+using RecursiveAI.OneCrypto.Validation;
 using RecursiveAI.OneCrypto.X509;
 
 namespace RecursiveAI.OneCrypto.Online.Enrollment;
@@ -658,40 +659,72 @@ public abstract class CmpProtection
                 return false;
             }
 
-            // RFC 4210 §5.1.3.3: the signer's certificate comes in extraCerts. It counts only if the caller pinned it, or a pinned certificate issued it.
+            // RFC 4210 §5.1.3.3: the signer's certificate comes in extraCerts. A good signature is not enough: the signer must be authorised (RFC 9483 §3.5).
             foreach (Certificate c in response.ExtraCertificates.Concat(trusted))
             {
-                bool pinned = trusted.Any(t => t.Encoded.Span.SequenceEqual(c.Encoded.Span));
-                bool issued = !pinned && trusted.Any(t => c.Issuer.Matches(t.Subject) && c.VerifySignature(t).IsValid);
-                if (!pinned && !issued)
-                {
-                    continue;
-                }
-
-                // A pinned certificate is trusted as the caller chose it. One that a pinned CA issued has to be inside its validity period now.
-                if (issued && (now < c.NotBefore || now > c.NotAfter))
-                {
-                    reason = "the signer certificate is outside its validity period";
-                    continue;
-                }
-
-                if (response.SenderKeyId.Length > 0 && c.SubjectKeyIdentifier is { } ski && !ski.KeyIdentifier.Span.SequenceEqual(response.SenderKeyId))
+                if (response.SenderKeyId.Length > 0 && c.TryGetExtension(out SubjectKeyIdentifier? ski) && ski is not null && !ski.KeyIdentifier.Span.SequenceEqual(response.SenderKeyId))
                 {
                     continue;
                 }
 
                 SignatureVerification v = c.PublicKey.VerifySignature(response.ProtectionAlgorithm, response.ProtectedPart, response.Protection);
-                if (v.IsValid)
+                if (!v.IsValid)
+                {
+                    reason = v.Reason;
+                    continue;
+                }
+
+                string? refused = Unauthorised(c, response.ExtraCertificates, trusted, now);
+                if (refused is null)
                 {
                     signer = c;
                     return true;
                 }
 
-                reason = v.Reason;
+                reason = "the signer " + EnrollmentAuthority.Describe(c) + " " + refused;
             }
 
-            reason = reason.Length > 0 ? reason : "no pinned or pinned-issued certificate verifies the response's signature";
+            reason = reason.Length > 0 ? reason : "no trusted certificate, and none sent with the response, verifies the response's signature";
             return false;
+        }
+
+        /// <summary>Why <paramref name="c"/> may not answer for the server, or null when it may.</summary>
+        private static string? Unauthorised(Certificate c, IReadOnlyList<Certificate> sent, IReadOnlyList<Certificate> trusted, DateTimeOffset now)
+        {
+            bool ca = EnrollmentAuthority.IsCa(c);
+            if (!ca && !EnrollmentAuthority.KeyUsageAllows(c, KeyUsages.DigitalSignature))
+            {
+                return "has a key usage without digitalSignature (RFC 9483 §3.5)";
+            }
+
+            // A certificate the caller listed is trusted as the caller chose it.
+            if (trusted.Any(t => EnrollmentAuthority.Same(t, c)))
+            {
+                return null;
+            }
+
+            if (!EnrollmentAuthority.InDate(c, now))
+            {
+                return "is outside its validity period";
+            }
+
+            // Only a CA certificate anchors a path: a listed server certificate vouches for nobody else. Version 1 roots cannot say what they are.
+            ValidationReport path = PathValidator.Validate(c, new ValidationOptions
+            {
+                TrustAnchors = [.. trusted.Where(static t => t.Version < 3 || EnrollmentAuthority.IsCa(t)).Select(TrustAnchor.FromCertificate)],
+                Intermediates = [.. sent, .. trusted],
+                ReferenceTime = now,
+                StrictStructure = false,
+            });
+            if (!path.IsValid)
+            {
+                return "has no valid path to a trusted CA (" + path.DecidingRule?.Reason + "); if it is the server's certificate, add it to CmpOptions.TrustedServerCertificates";
+            }
+
+            // RFC 9810 §4.5: a CA delegates by issuing a certificate that carries one of these usages. A CA also certifies devices and servers, which do not speak for it.
+            return ca || EnrollmentAuthority.HasUsage(c, EnrollmentAuthority.CmcCa, EnrollmentAuthority.CmcRa)
+                ? null
+                : "has neither id-kp-cmcRA nor id-kp-cmcCA; if it is the server's certificate, add it to CmpOptions.TrustedServerCertificates";
         }
     }
 }

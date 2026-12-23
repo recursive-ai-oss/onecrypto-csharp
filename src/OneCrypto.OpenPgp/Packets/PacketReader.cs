@@ -12,6 +12,7 @@ public sealed class PacketReader : IDisposable
 {
     private readonly ByteSource _source;
     private PacketFrame? _current;
+    private int _packets;
     private readonly byte[] _scratch = new byte[4];
 
     /// <summary>Reads packets from a stream.</summary>
@@ -59,6 +60,11 @@ public sealed class PacketReader : IDisposable
         if (first < 0)
         {
             return null;
+        }
+
+        if (_packets++ >= Limits.MaxPackets)
+        {
+            throw new OpenPgpParseException(OpenPgpError.TooManyPackets, offset, "too many packets");
         }
 
         if ((first & 0x80) == 0)

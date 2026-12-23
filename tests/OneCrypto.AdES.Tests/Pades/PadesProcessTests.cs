@@ -15,7 +15,7 @@ public class PadesProcessTests
     private static string Fixture(string name, [System.Runtime.CompilerServices.CallerFilePath] string here = "") =>
         Path.GetFullPath(Path.Combine(Path.GetDirectoryName(here)!, "..", "..", "..", "testdata", "scan", "pdf", name));
 
-    private static ValidationPolicy Policy() => new()
+    internal static ValidationPolicy Policy() => new()
     {
         Name = "test",
         TrustSource = new StaticTrustSource("kit", [Kit.Anchor]),
@@ -23,14 +23,14 @@ public class PadesProcessTests
         ExtraCertificates = Kit.Chain,
     };
 
-    private static async Task<(byte[] Pdf, ValidationMaterial Material)> MakeAsync(PadesLevel level)
+    internal static async Task<(byte[] Pdf, ValidationMaterial Material)> MakeAsync(PadesLevel level, byte[]? input = null)
     {
         TestSigner s = Kit.Signer(KeyKind.P256);
         DateTimeOffset at = Kit.Now;
         RevocationData revocation = AdesKit.Merge(Kit.Crls(at), Kit.Ocsp(at, s.Certificate, Kit.TsaCertificate));
         var vd = new PadesValidationData { TrustAnchors = [Kit.Anchor], Intermediates = Kit.Chain, ReferenceTime = at, Revocation = revocation };
         PadesTimestampFunction tsa = (request, ct) => ValueTask.FromResult(Kit.Authority.Handle(request.Encoded, at).Encoded.ToArray());
-        using var doc = PdfDocument.Open(File.ReadAllBytes(Fixture("unsigned.pdf")), new PdfOpenOptions { AllowEditing = true });
+        using var doc = PdfDocument.Open(input ?? File.ReadAllBytes(Fixture("unsigned.pdf")), new PdfOpenOptions { AllowEditing = true });
         using var ms = new MemoryStream();
         doc.SignPades(ms, s.Key, s.Certificate, s.Chain, new PadesSignOptions { Level = PadesLevel.Timestamped, ReferenceTime = at, Timestamp = tsa });
         byte[] pdf = ms.ToArray();

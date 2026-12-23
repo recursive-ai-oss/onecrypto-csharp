@@ -44,7 +44,7 @@ An OpenSSH private key file is limited to 1 MiB (OpenSSH itself stops at 256 KiB
 
 ## Integrity of PKCS#12
 
-`Pkcs12File.TryOpen` verifies the MAC before decrypting anything and refuses a file with no MAC (`PkcsStatus.IntegrityMissing`) unless `requireMac` is false. A file that opens has every safe decrypted and every bag read; there is no partial result.
+`Pkcs12File.TryOpen` verifies the MAC before decrypting anything and refuses a file with no MAC (`PkcsStatus.IntegrityMissing`) unless `requireMac` is false. A PBMAC1 key shorter than 20 octets makes the file `Malformed` (RFC 9579 §9). A file that opens has every safe decrypted and every bag read; there is no partial result.
 
 ## Write defaults and the two presets
 

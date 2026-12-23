@@ -70,7 +70,10 @@ public sealed class ValidationLimits
     /// <summary>The most name/constraint comparisons for one path (default 2,000,000).</summary>
     public int MaxNameConstraintComparisons { get; init; } = 2_000_000;
 
-    /// <summary>The most CRLs and OCSP responses examined per certificate (default 64).</summary>
+    /// <summary>
+    /// The most current CRLs, and the most current OCSP responses, that apply to one certificate and verify (default 64 of each). Data that does not apply or does
+    /// not verify is not counted. Past this limit the certificate's revocation is unknown unless a revocation has been found.
+    /// </summary>
     public int MaxRevocationObjectsPerCertificate { get; init; } = 64;
 
     /// <summary>
@@ -106,6 +109,7 @@ public enum RevocationModel
     /// Validation at an earlier instant with revocation data collected later: a certificate revoked after the reference time with a
     /// reason other than keyCompromise, cACompromise, aACompromise or unspecified still counts as good at the reference time
     /// (the intent of ETSI EN 319 102-1 §5.6.2.1). A "good" answer needs data issued at or after the reference time.
+    /// A certificate on hold at the reference time stays revoked unless a later complete list omits it, or a later list removes it or puts it on a new hold that begins after that time.
     /// </summary>
     PastTime,
 }

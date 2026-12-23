@@ -23,23 +23,38 @@ public static class XadesValidationInput
     {
         ArgumentNullException.ThrowIfNull(tree);
         ArgumentNullException.ThrowIfNull(signatureElement);
-        List<FormatFinding> findings = [];
-        XmlSignature sig;
+        return Create(tree, signatureElement, resolver, extraCertificates, new XmlDigestBudget(), resolver);
+    }
+
+    // The budget is one per document, so callers that read every signature pass the same one.
+    internal static SignatureValidationInput Create(XmlTree tree, XmlNode signatureElement, XmlReferenceResolver? resolver, IReadOnlyList<Certificate>? extraCertificates, XmlDigestBudget budget,
+        XmlReferenceResolver? manifestResolver)
+    {
         try
         {
-            sig = XmlSignature.Parse(signatureElement, tree.Limits);
+            return Read(tree, signatureElement, resolver, extraCertificates, budget, manifestResolver);
         }
         catch (XmlSignatureParseException e)
         {
-            return new SignatureValidationInput
-            {
-                Format = SignatureFormat.XAdES,
-                Id = signatureElement.GetAttribute("Id") ?? "signature",
-                References = [],
-                Signature = new SignatureCrypto { SignedBytes = default, Algorithm = AlgorithmIdentifier.Create(KnownOids.Sha256), Value = default },
-                FormatFindings = [new FormatFinding("structure", e.Message, "XML Signature §4")],
-            };
+            // Malformed, or a limit met while canonicalising.
+            return Unreadable(signatureElement, e);
         }
+    }
+
+    private static SignatureValidationInput Unreadable(XmlNode signatureElement, XmlSignatureParseException e) => new()
+    {
+        Format = SignatureFormat.XAdES,
+        Id = signatureElement.GetAttribute("Id") ?? "signature",
+        References = [],
+        Signature = new SignatureCrypto { SignedBytes = default, Algorithm = AlgorithmIdentifier.Create(KnownOids.Sha256), Value = default },
+        FormatFindings = [new FormatFinding("structure", e.Message, "XML Signature §4")],
+    };
+
+    private static SignatureValidationInput Read(XmlTree tree, XmlNode signatureElement, XmlReferenceResolver? resolver, IReadOnlyList<Certificate>? extraCertificates, XmlDigestBudget budget,
+        XmlReferenceResolver? manifestResolver)
+    {
+        List<FormatFinding> findings = [];
+        XmlSignature sig = XmlSignature.Parse(signatureElement, tree.Limits);
 
         XadesProperties? props = XadesProperties.Parse(sig);
         List<Certificate> pool = [.. extraCertificates ?? [], .. sig.KeyInfoCertificates];
@@ -52,7 +67,7 @@ public static class XadesValidationInput
         List<XmlReferenceReport> reports = [];
         for (int i = 0; i < sig.References.Count; i++)
         {
-            XmlReferenceReport r = XmlReferenceProcessor.Process(tree, sig, i, sig.References[i], resolver);
+            XmlReferenceReport r = XmlReferenceProcessor.Process(tree, sig, i, sig.References[i], resolver, budget);
             reports.Add(r);
             XmlReference x = sig.References[i];
             SignedDataReferenceKind kind = x.Type == XadesNames.SignedPropertiesType ? SignedDataReferenceKind.SignedProperties
@@ -72,6 +87,20 @@ public static class XadesValidationInput
             {
                 findings.Add(new FormatFinding("signed-properties", "the reference of the SignedProperties type does not point at this signature's SignedProperties element", "EN 319 132-1 §4.4.2"));
             }
+        }
+
+        // The parts listed in signed manifests follow the references of SignedInfo.
+        foreach (XmlManifestEntry e in XmlManifestProcessor.Process(tree, sig, reports, manifestResolver, budget))
+        {
+            refs.Add(new SignedDataReference
+            {
+                Name = e.Name,
+                Kind = SignedDataReferenceKind.Manifest,
+                DigestAlgorithm = e.Hash ?? HashAlgorithmName.SHA256,
+                DeclaredDigest = e.DeclaredDigest,
+                ComputedDigest = e.ComputedDigest,
+                UnresolvedReason = e.UncheckedReason is null ? null : e.Description + " was not checked: " + e.UncheckedReason,
+            });
         }
 
         if (props is not null && !sig.References.Any(static r => r.Type == XadesNames.SignedPropertiesType))
@@ -133,33 +162,39 @@ public static class XadesValidationInput
                 }
             }
 
+            // In document order: an archive time-stamp covers the unsigned properties before it and none after it (EN 319 132-1 §5.5.2).
             int n = 0;
-            foreach (XadesTimeStampProperty t in props.SignatureTimeStamps)
+            List<XmlNode> unsigned = props.UnsignedSignatureProperties is { } u ? [.. u.ChildElements()] : [];
+            foreach (XadesTimeStampProperty t in props.SignatureTimeStamps.Concat(props.ArchiveTimeStamps).OrderBy(t => unsigned.FindIndex(e => ReferenceEquals(e, t.Element))))
             {
+                if (t.IsArchive)
+                {
+                    C14nMethod am = TimeStampMethod(t, sig);
+                    byte[] covered = reports.TrueForAll(static r => r.Resolved) ? XadesImprints.ArchiveTimeStampInput(tree, sig, reports, props, t.Element, am, t.InclusiveNamespaces) : [];
+                    HashSet<TimeStampEvidence> earlier = [.. stamps];
+                    foreach (byte[] token in t.Tokens)
+                    {
+                        stamps.Add(new TimeStampEvidence
+                        {
+                            Name = "ArchiveTimeStamp " + (++n),
+                            Kind = TimeStampKind.Archive,
+                            Token = token,
+                            ComputeImprint = h => XmlAlgorithms.Hash(h, covered) ?? [],
+                            CoversSignature = true,
+                            CoversValidationData = true,
+                            CoversPreviousTimeStamps = true,
+                            CoveredTimeStamps = earlier,
+                        });
+                    }
+
+                    continue;
+                }
+
                 C14nMethod m = TimeStampMethod(t, sig);
                 byte[] input = XadesImprints.SignatureTimeStampInput(sig, m, t.InclusiveNamespaces);
                 foreach (byte[] token in t.Tokens)
                 {
                     stamps.Add(new TimeStampEvidence { Name = "SignatureTimeStamp " + (++n), Kind = TimeStampKind.Signature, Token = token, ComputeImprint = h => XmlAlgorithms.Hash(h, input) ?? [], CoversSignature = true });
-                }
-            }
-
-            foreach (XadesTimeStampProperty t in props.ArchiveTimeStamps)
-            {
-                C14nMethod m = TimeStampMethod(t, sig);
-                byte[] input = reports.TrueForAll(static r => r.Resolved) ? XadesImprints.ArchiveTimeStampInput(tree, sig, reports, props, t.Element, m, t.InclusiveNamespaces) : [];
-                foreach (byte[] token in t.Tokens)
-                {
-                    stamps.Add(new TimeStampEvidence
-                    {
-                        Name = "ArchiveTimeStamp " + (++n),
-                        Kind = TimeStampKind.Archive,
-                        Token = token,
-                        ComputeImprint = h => XmlAlgorithms.Hash(h, input) ?? [],
-                        CoversSignature = true,
-                        CoversValidationData = true,
-                        CoversPreviousTimeStamps = true,
-                    });
                 }
             }
         }

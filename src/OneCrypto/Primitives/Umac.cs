@@ -16,7 +16,8 @@ namespace RecursiveAI.OneCrypto.Primitives;
 /// <para>Set the key once, call <see cref="AppendData"/> as often as a message arrives, then <see cref="GetTagAndReset"/> or
 /// <see cref="VerifyTagAndReset"/>, which leave the object ready for the next message. No call allocates after the constructor.
 /// An instance is not safe for concurrent use. The derived keys and buffered data are held in pinned buffers that
-/// <see cref="Dispose"/> zeroes; the AES key stays inside the platform's handle. UMAC only authenticates: it does not encrypt.</para>
+/// <see cref="Dispose"/> zeroes; the AES key stays inside the platform's handle. Derived keys and pads pass through the AES working
+/// buffers, which are zeroed but not pinned, so a moving garbage collection can leave a copy behind. UMAC only authenticates: it does not encrypt.</para>
 /// <para>No branch or index depends on the key or the data; only the public lengths decide the work done.</para>
 /// </remarks>
 public sealed class Umac : IDisposable
@@ -157,8 +158,12 @@ public sealed class Umac : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         CheckLengths(nonce, tag.Length);
+
+        // The two may share memory, so the nonce is copied before the tag is written.
+        Span<byte> copy = stackalloc byte[MaxNonceSize]; // fixed size
+        nonce.CopyTo(copy);
         Hash(tag);
-        XorPad(nonce, tag);
+        XorPad(copy[..nonce.Length], tag);
         Reset();
     }
 

@@ -169,6 +169,22 @@ public class TrustedListTests
         Assert.Throws<TrustedListParseException>(() => TrustedListParser.Parse(Recorded.Read("tl-lu.xml"), new TrustedListLimits { MaxServices = 2 }));
     }
 
+    [Theory]
+    [InlineData(127, true)]
+    [InlineData(128, false)]
+    public void ElementsNestNoDeeperThanTheLimit(int levelsBelowTheRoot, bool accepted)
+    {
+        const string Head = "<TrustServiceStatusList><SchemeInformation><ListIssueDateTime>2026-01-01T00:00:00Z</ListIssueDateTime></SchemeInformation>";
+        string nested = string.Concat(Enumerable.Repeat("<a>", levelsBelowTheRoot)) + string.Concat(Enumerable.Repeat("</a>", levelsBelowTheRoot));
+        byte[] closed = System.Text.Encoding.UTF8.GetBytes(Head + nested + "</TrustServiceStatusList>");
+
+        Assert.Equal(accepted, TrustedListParser.TryParse(closed, out _));
+
+        // A document that only opens elements is refused without being read to its end.
+        byte[] open = System.Text.Encoding.UTF8.GetBytes(Head + string.Concat(Enumerable.Repeat("<a>", 100_000)));
+        Assert.Throws<TrustedListParseException>(() => TrustedListParser.Parse(open));
+    }
+
     [Fact]
     public void MutatedListsNeverThrowAnythingButTheTypedError()
     {

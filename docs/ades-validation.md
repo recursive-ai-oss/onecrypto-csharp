@@ -20,7 +20,7 @@ Adapter rules the process relies on:
 |---|---|---|
 | `Basic` | §5.3 | format check, signing certificate identification, validation context, certificate chain validation at the validation time, cryptographic verification, acceptance. No time-stamps. |
 | `WithTime` | §5.5 | as `Basic`, and signature and content time-stamps are proofs of existence (POE) of the signature. Archive time-stamps are ignored. |
-| `LongTerm` | §5.6 | every time-stamp counts. The control time slides back to the earliest valid POE; each time-stamp is validated latest-first so a later archive time-stamp sets the control time of the earlier token. Algorithm expiry and revocation are judged at the control time. |
+| `LongTerm` | §5.6 | every time-stamp counts. The control time slides back to the earliest valid POE; each time-stamp is validated latest-first so a later archive time-stamp sets the control time of the earlier tokens it covers, and of no others: in XAdES the unsigned properties before it in the document (EN 319 132-1), in CAdES the unsigned attribute values its `ats-hash-index-v3` lists (EN 319 122-1 §5.5.2; their order in the SET says nothing). A time-stamp it does not cover is judged at the validation time. Algorithm expiry and revocation are judged at the control time. |
 | `Auto` | | `LongTerm` when the signature carries archive time-stamps, `WithTime` for other time-stamps, else `Basic`. |
 
 Verdicts are `TOTAL-PASSED`, `TOTAL-FAILED` and `INDETERMINATE` with the sub-indications of §5.1.3 Tables 6 and 7. The result lists every building block (`BuildingBlocks`), each applied constraint with its clause (`Constraints`), each time-stamp's own verdict (`TimeStamps`), the validated chain from core's RFC 5280 validator (`Chain`), the control time and the best POE of the signature, the baseline level reached (`Level`: B, T, LT, LTA) and warnings.
@@ -34,11 +34,13 @@ Behaviour the standard leaves open, and what we do:
 - The chain validity model is the shell model only; the "chain" and "hybrid" models are not implemented.
 - Clock skew defaults to five minutes; weak algorithms are decided by the policy's `CryptoPolicy` with its dated cutoffs.
 
+The entries of a signed `ds:Manifest` are signed data objects too. One that could not be checked is `SIGNED_DATA_NOT_FOUND`; one that changed is `HASH_FAILURE`, also when others could not be checked ([xmldsig.md](xmldsig.md#manifests)).
+
 ## Qualification
 
 `Qualifier.Determine(certificate, trustedLists, at)` decides whether the certificate was qualified (for e-signatures, e-seals or web authentication) and whether its key is in a QSCD, per TS 119 615 §4: the QcStatements (EN 319 412-5) plus the status and qualifiers of the issuing service in the Trusted Lists at the instant, history included. `Qualifier.Conclude(result, lists)` combines it with a validation result into QES, AdES-QC, AdES or the seal equivalents; a result that is not `TOTAL-PASSED` claims nothing. See `trusted-lists.md`.
 
-The QSCD answer comes from the list's qualifiers; when the lists say nothing the certificate's `QcSSCD` statement is used and a warning says so. An issuer name that differs from the service provider name makes the answer `Indeterminate` (PRO-4.4.4-06); loosen that only on evidence from real certificates. The pre-2016 directive path is the same tables.
+A QSCD is confirmed only for a certificate qualified for e-signatures or e-seals, not for website authentication alone (PRO-4.5.4-05). The answer comes from the list's qualifiers; when the lists say nothing the certificate's `QcSSCD` statement is used and a warning says so. An issuer name that differs from the service provider name makes the answer `Indeterminate` (PRO-4.4.4-06); loosen that only on evidence from real certificates. The pre-2016 directive path is the same tables.
 
 ## TS 119 102-2 report
 

@@ -37,9 +37,28 @@ public sealed class SshKrlBuilder
     public DateTimeOffset? GeneratedAt { get; set; }
 
     /// <summary>A comment stored in the list.</summary>
-    public string Comment { get; set; } = string.Empty;
+    /// <exception cref="ArgumentException">The text holds a NUL, which OpenSSH cannot load, or is not valid UTF-16.</exception>
+    public string Comment
+    {
+        get;
+        set
+        {
+            Loadable(value, nameof(value));
+            field = value;
+        }
+    } = string.Empty;
+
+    // OpenSSH refuses a whole list over a NUL in one of its texts, and a replaced surrogate would name something else.
+    private static byte[] Loadable(string text, string parameter)
+    {
+        ArgumentNullException.ThrowIfNull(text, parameter);
+        return !text.Contains('\0', StringComparison.Ordinal)
+            ? new UTF8Encoding(false, throwOnInvalidBytes: true).GetBytes(text)
+            : throw new ArgumentException("The text holds a NUL.", parameter);
+    }
 
     /// <summary>A builder holding everything <paramref name="krl"/> revokes, with its comment and the next version number. A signature section is dropped.</summary>
+    /// <exception cref="OverflowException">The list's version is <see cref="ulong.MaxValue"/>, so there is no next one.</exception>
     public static SshKrlBuilder From(SshKrl krl)
     {
         ArgumentNullException.ThrowIfNull(krl);
@@ -101,10 +120,11 @@ public sealed class SshKrlBuilder
     }
 
     /// <summary>Revokes every certificate with this key id.</summary>
+    /// <exception cref="ArgumentException">The key id holds a NUL or is not valid UTF-16.</exception>
     public SshKrlBuilder RevokeKeyId(SshPublicKey? ca, string keyId)
     {
-        ArgumentNullException.ThrowIfNull(keyId);
-        Section(ca).KeyIds.Add(Encoding.Latin1.GetString(Encoding.UTF8.GetBytes(keyId)));
+        byte[] id = Loadable(keyId, nameof(keyId));
+        Section(ca).KeyIds.Add(Encoding.Latin1.GetString(id));
         return this;
     }
 
@@ -155,17 +175,21 @@ public sealed class SshKrlBuilder
     }
 
     /// <summary>Adds a non-critical extension to the list; readers that do not know it ignore it.</summary>
+    /// <exception cref="ArgumentException">The name is empty or holds a NUL.</exception>
     public SshKrlBuilder AddExtension(string name, ReadOnlyMemory<byte> contents)
     {
         ArgumentException.ThrowIfNullOrEmpty(name);
+        Loadable(name, nameof(name));
         _extensions.Add(new SshKrlExtension(name, false, contents));
         return this;
     }
 
     /// <summary>Adds a non-critical extension to the certificate section of a CA.</summary>
+    /// <exception cref="ArgumentException">The name is empty or holds a NUL.</exception>
     public SshKrlBuilder AddCertificateExtension(SshPublicKey? ca, string name, ReadOnlyMemory<byte> contents)
     {
         ArgumentException.ThrowIfNullOrEmpty(name);
+        Loadable(name, nameof(name));
         Section(ca).Extensions.Add(new SshKrlExtension(name, false, contents));
         return this;
     }

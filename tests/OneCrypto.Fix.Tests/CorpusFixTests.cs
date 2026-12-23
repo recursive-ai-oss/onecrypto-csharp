@@ -119,7 +119,7 @@ public sealed class CorpusFixTests
         }
 
         // The corpus message may be detached over content we do not have; then the original cannot be verified and the fix refuses, which is itself the behaviour under test.
-        FixOutcome o = Fixing.Fix.Run(new FixRequest { Verb = FixVerb.ReSign, Path = file, Now = Workdir.Now, Apply = true, DetachedContent = content });
+        FixOutcome o = Fixing.Fix.Run(new FixRequest { Verb = FixVerb.ReSign, Path = file, Now = Workdir.Now, Apply = true, DetachedContent = content, VerifyCertificates = [Path.Combine(Corpus, "x509/rsa2048-sha256.pem")] });
         if (!old.HasEncapsulatedContent)
         {
             Assert.False(o.Ran);
@@ -139,7 +139,7 @@ public sealed class CorpusFixTests
         using var w = new Workdir();
         string file = CopyIn(w, "pdf/signed-rsa2048.pdf");
         byte[] before = File.ReadAllBytes(file);
-        FixOutcome o = Fixing.Fix.Run(new FixRequest { Verb = FixVerb.ReSign, Path = file, Now = Workdir.Now, Apply = true }, new PdfFixHandler());
+        FixOutcome o = Fixing.Fix.Run(new FixRequest { Verb = FixVerb.ReSign, Path = file, Now = Workdir.Now, Apply = true, VerifyCertificates = [Path.Combine(Corpus, "x509/rsa2048-sha256.pem")] }, new PdfFixHandler());
         Assert.True(o.Ran, o.Refusal);
         Assert.Equal(before, File.ReadAllBytes(file));
         byte[] fresh = File.ReadAllBytes(w.File("signed-rsa2048.pq.pdf"));

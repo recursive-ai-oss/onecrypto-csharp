@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using RecursiveAI.OneCrypto;
 
 namespace OneCrypto.Online.Tests.Enrollment;
 
@@ -26,6 +27,10 @@ internal sealed class StepCaHarness : IDisposable
     public int HttpPort { get; private set; }
 
     public Uri ScepUrl => new($"http://127.0.0.1:{HttpPort}/scep/{ScepName}");
+
+    public Certificate Root { get; private set; } = null!;
+
+    public Certificate Decrypter { get; private set; } = null!;
 
     public string Log
     {
@@ -53,6 +58,8 @@ internal sealed class StepCaHarness : IDisposable
         string dec = Path.Combine(dir, "decrypter.crt"), decKey = Path.Combine(dir, "decrypter.key");
         Run(step, env, "certificate", "create", "SCEP Decrypter", dec, decKey, "--profile", "self-signed", "--subtle", "--kty", "RSA", "--size", "2048", "--no-password", "--insecure");
         Run(step, env, "ca", "provisioner", "add", ScepName, "--type", "SCEP", "--force-cn", "--challenge", ScepChallenge, "--include-root", "--encryption-algorithm-identifier", "2", "--scep-decrypter-certificate-file", dec, "--scep-decrypter-key-file", decKey, "--ca-config", config);
+        h.Root = Certificate.FromPem(File.ReadAllText(Path.Combine(dir, "certs", "root_ca.crt")));
+        h.Decrypter = Certificate.FromPem(File.ReadAllText(dec));
         File.WriteAllText(config, File.ReadAllText(config).Replace("\"insecureAddress\": \"\"", $"\"insecureAddress\": \"127.0.0.1:{h.HttpPort}\"", StringComparison.Ordinal));
         h._server = Spawn(Environment.GetEnvironmentVariable("ONECRYPTO_STEP_CA")!, env, h._log, config, "--password-file", pw);
         for (int i = 0; i < 200; i++)

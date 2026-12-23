@@ -74,7 +74,7 @@ public sealed class XadesTimeStampProperty
     /// <summary>The InclusiveNamespaces prefixes of that canonicalisation.</summary>
     public IReadOnlyList<string> InclusiveNamespaces { get; }
 
-    /// <summary>The encapsulated RFC 3161 tokens, DER, as written.</summary>
+    /// <summary>The encapsulated RFC 3161 tokens, DER, as written; one that is not base64 is empty.</summary>
     public IReadOnlyList<byte[]> Tokens { get; }
 
     /// <summary>The number of <c>Include</c> children (the "distributed" form of EN 319 132-1 §5.5.2.4 is not evaluated by this library).</summary>
@@ -310,10 +310,8 @@ public sealed class XadesProperties
         List<byte[]> tokens = [];
         foreach (XmlNode t in e.ChildElements(XadesNames.V132, "EncapsulatedTimeStamp"))
         {
-            if (TryB64(t.TextContent, out byte[] der))
-            {
-                tokens.Add(der);
-            }
+            // A value that is not base64 stays in the list, empty, so that it is reported as a time-stamp that does not verify (EN 319 132-1 §4.5).
+            tokens.Add(TryB64(t.TextContent, out byte[] der) ? der : []);
         }
 
         string[] prefixes = (cm?.FirstChild(XmlAlgorithms.ExcNs, "InclusiveNamespaces")?.GetAttribute("PrefixList") ?? string.Empty).Split(' ', StringSplitOptions.RemoveEmptyEntries);

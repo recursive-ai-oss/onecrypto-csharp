@@ -119,6 +119,18 @@ public sealed class UnrecognizedPacket : Packet
 
     /// <summary>The first body octet, which is the version for every versioned packet type; null for an empty body.</summary>
     public int? FirstOctet => Body.IsEmpty ? null : Body.Span[0];
+
+    // RFC 9580 §4.3: a packet of an unassigned type below 40 is critical. A known type with a version or algorithm we do not decode is not.
+    internal bool IsUnknownCritical => TagId is 0 or 15 or 16 or (>= 22 and < 40);
+
+    /// <summary>Refuses the whole sequence when it holds an unknown critical packet (RFC 9580 §4.3).</summary>
+    internal static void RejectCritical(Packet packet)
+    {
+        if (packet is UnrecognizedPacket { IsUnknownCritical: true } u)
+        {
+            throw new OpenPgpParseException(OpenPgpError.InvalidStructure, 0, $"unknown critical packet type {u.TagId}");
+        }
+    }
 }
 
 /// <summary>Marker packet (RFC 9580 §5.8): the three octets "PGP", to be ignored.</summary>

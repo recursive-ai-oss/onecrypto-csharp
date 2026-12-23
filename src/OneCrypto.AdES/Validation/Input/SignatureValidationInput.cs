@@ -150,6 +150,9 @@ public sealed class TimeStampEvidence
 
     /// <summary>True when the covered data includes the previous archive time-stamps (the chaining of EN 319 102-1 §5.6.2.4). An adapter sets it only if its format's rule includes them.</summary>
     public bool CoversPreviousTimeStamps { get; init; }
+
+    // Which earlier time-stamps are covered, when the format says it item by item; null means all that precede this one in the list.
+    internal IReadOnlySet<TimeStampEvidence>? CoveredTimeStamps { get; set; }
 }
 
 /// <summary>A signed or unsigned attribute (CMS) or property (XAdES) the process does not model, kept so the report and the policy can see what was present.</summary>

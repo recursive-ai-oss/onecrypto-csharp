@@ -100,7 +100,7 @@ public sealed class CmsLimits
     /// <summary>Most recipients of an EnvelopedData, AuthenticatedData or AuthEnvelopedData (default 1024).</summary>
     public int MaxRecipients { get; init; } = 1024;
 
-    /// <summary>Most countersignature levels followed (default 4).</summary>
+    /// <summary>Most countersignature levels followed (default 4). A signer with a countersignature past it is reported as undecided.</summary>
     public int MaxCountersignatureDepth { get; init; } = 4;
 
     /// <summary>Largest encapsulated or encrypted content a one-shot call holds in memory (default 1 GiB).</summary>

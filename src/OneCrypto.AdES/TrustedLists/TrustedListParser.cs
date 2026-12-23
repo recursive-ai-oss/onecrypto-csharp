@@ -9,11 +9,14 @@ namespace RecursiveAI.OneCrypto.AdES.TrustedLists;
 /// <summary>Reads a Trusted List (ETSI TS 119 612 §5, Commission Implementing Decision (EU) 2015/1505) without checking its signature. The XML reader prohibits DTDs and external entities and never resolves anything; size and count limits are on by default.</summary>
 public static class TrustedListParser
 {
+    // A published list nests about a dozen elements; the bound is the one the XML signature layer applies to the same document.
+    private const int MaxDepth = 128;
+
     /// <summary>Parses a list.</summary>
     /// <param name="xml">The XML octets as published.</param>
     /// <param name="limits">Limits, or null for the defaults.</param>
     /// <returns>The parsed list.</returns>
-    /// <exception cref="TrustedListParseException">The document is not a Trusted List or exceeds a limit.</exception>
+    /// <exception cref="TrustedListParseException">The document is not a Trusted List or exceeds a limit: the size in <paramref name="limits"/>, its counts, or 128 levels of nested elements.</exception>
     public static TrustedList Parse(ReadOnlyMemory<byte> xml, TrustedListLimits? limits = null)
     {
         limits ??= TrustedListLimits.Default;
@@ -34,6 +37,20 @@ public static class TrustedListParser
                 IgnoreComments = true,
             };
             using var ms = new MemoryStream(xml.ToArray(), writable: false);
+
+            // The depth is checked on a forward-only pass, before any tree is built.
+            using (var scan = XmlReader.Create(ms, settings))
+            {
+                while (scan.Read())
+                {
+                    if (scan.NodeType == XmlNodeType.Element && scan.Depth >= MaxDepth)
+                    {
+                        throw new TrustedListParseException("Elements nest deeper than the limit of " + MaxDepth.ToString(CultureInfo.InvariantCulture) + ".");
+                    }
+                }
+            }
+
+            ms.Position = 0;
             using var reader = XmlReader.Create(ms, settings);
             doc = XDocument.Load(reader, LoadOptions.None);
         }
@@ -268,45 +285,89 @@ public static class TrustedListParser
             throw new TrustedListParseException("Qualification criteria are nested deeper than the limit.");
         }
 
-        var ku = new List<KeyValuePair<string, bool>>();
-        var policies = new List<string>();
+        var keyUsages = new List<QualificationCriteria>();
+        var policySets = new List<QualificationCriteria>();
         var nested = new List<QualificationCriteria>();
         bool unsupported = false;
+
+        // An assertion we do not know says nothing about how the criteria combine, so none of them is evaluated.
+        string? assert = (string?)c.Attribute("assert");
+        if (assert is not (null or "all" or "atLeastOne" or "none"))
+        {
+            return new QualificationCriteria { HasUnsupportedCriteria = true };
+        }
+
         foreach (XElement x in c.Elements())
         {
             switch (x.Name.LocalName)
             {
                 case "KeyUsage":
+                    var bits = new List<KeyValuePair<string, bool>>();
+                    bool known = true;
                     foreach (XElement bit in x.Elements().Where(static b => b.Name.LocalName == "KeyUsageBit"))
                     {
-                        ku.Add(new((string?)bit.Attribute("name") ?? string.Empty, string.Equals(bit.Value.Trim(), "true", StringComparison.OrdinalIgnoreCase)));
+                        string name = (string?)bit.Attribute("name") ?? string.Empty;
+                        known &= name is "digitalSignature" or "nonRepudiation" or "contentCommitment" or "keyEncipherment" or "dataEncipherment" or "keyAgreement" or "keyCertSign" or "crlSign" or "encipherOnly" or "decipherOnly";
+                        bits.Add(new(name, string.Equals(bit.Value.Trim(), "true", StringComparison.OrdinalIgnoreCase)));
+                    }
+
+                    // An element naming a bit we do not know is not evaluated at all: the other bits alone are not what the list asks.
+                    if (!known)
+                    {
+                        unsupported = true;
+                    }
+                    else if (bits.Count > 0)
+                    {
+                        keyUsages.Add(new QualificationCriteria { KeyUsage = [.. bits] });
                     }
 
                     break;
                 case "PolicySet":
-                    foreach (XElement id in Descendants(x, "Identifier"))
+                    ImmutableArray<string> set = [.. Descendants(x, "Identifier").Select(static id => id.Value.Trim()).Select(static v => v.StartsWith("urn:oid:", StringComparison.OrdinalIgnoreCase) ? v[8..] : v)];
+
+                    // A set names at least one identifier; an empty one says nothing that could be met.
+                    if (set.IsEmpty)
                     {
-                        string v = id.Value.Trim();
-                        policies.Add(v.StartsWith("urn:oid:", StringComparison.OrdinalIgnoreCase) ? v[8..] : v);
+                        unsupported = true;
+                    }
+                    else
+                    {
+                        policySets.Add(new QualificationCriteria { PolicySets = set });
                     }
 
                     break;
                 case "CriteriaList":
                     nested.Add(ReadCriteria(x, limits, depth + 1));
                     break;
-                case "OtherCriteriaList":
+                case "Description":
+                    break;
+                default:
+                    // otherCriteriaList (TS 119 612 §5.5.9.2.2.3) and anything else that is not read above.
                     unsupported = true;
                     break;
             }
         }
 
-        CriteriaAssertion a = ((string?)c.Attribute("assert")) switch
+        CriteriaAssertion a = assert switch
         {
             "atLeastOne" => CriteriaAssertion.AtLeastOne,
             "none" => CriteriaAssertion.None,
             _ => CriteriaAssertion.All,
         };
-        return new QualificationCriteria { Assertion = a, KeyUsage = [.. ku], PolicySets = [.. policies], Nested = [.. nested], HasUnsupportedCriteria = unsupported };
+        // TS 119 612 §5.5.9.2.2: each KeyUsage and each PolicySet element is an assertion of its own. One of a kind is held by the list itself, more as nested lists.
+        ImmutableArray<string> policies = policySets.Count == 1 ? policySets[0].PolicySets : [];
+        if (policySets.Count > 1)
+        {
+            nested.AddRange(policySets);
+        }
+
+        ImmutableArray<KeyValuePair<string, bool>> ku = keyUsages.Count == 1 ? keyUsages[0].KeyUsage : [];
+        if (keyUsages.Count > 1)
+        {
+            nested.AddRange(keyUsages);
+        }
+
+        return new QualificationCriteria { Assertion = a, KeyUsage = ku, PolicySets = policies, Nested = [.. nested], HasUnsupportedCriteria = unsupported };
     }
 
     private static XElement? Child(XElement? e, string local) => e?.Elements().FirstOrDefault(x => x.Name.LocalName == local);

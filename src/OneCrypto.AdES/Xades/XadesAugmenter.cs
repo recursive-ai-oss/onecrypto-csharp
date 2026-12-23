@@ -126,8 +126,28 @@ public sealed class XadesAugmentOptions
 /// </summary>
 public static class XadesAugmenter
 {
+    // The revocation data the signature and its time-stamp tokens already carry counts towards what a level needs.
+    private static RevocationData Held(XadesProperties props)
+    {
+        var crls = new List<CertificateRevocationList>(props.Crls);
+        var ocsp = new List<OcspBasicResponse>(props.OcspResponses);
+        foreach (byte[] bytes in props.SignatureTimeStamps.Concat(props.ArchiveTimeStamps).SelectMany(static t => t.Tokens))
+        {
+            if (SignedData.TryParse(bytes, out SignedData? token, null, allowTrailingZeros: true) && token is not null)
+            {
+                foreach (SignerInfo signer in token.Signers)
+                {
+                    Cades.CadesAttributes.ReadRevocation(token, signer, crls, ocsp);
+                }
+            }
+        }
+
+        return new RevocationData { Crls = crls, OcspResponses = ocsp };
+    }
+
     /// <summary>Raises the signature to <paramref name="target"/>; levels already reached are kept.</summary>
     /// <exception cref="ArgumentException">The document is not a XAdES signature, or the options lack a time-stamp function or validation data for the level.</exception>
+    /// <exception cref="InvalidOperationException">At B-LT and above, revocation data is missing for a certificate below the trust anchor.</exception>
     public static async ValueTask<byte[]> AugmentAsync(ReadOnlyMemory<byte> document, XadesLevel target, XadesAugmentOptions options, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -210,7 +230,7 @@ public static class XadesAugmenter
             }
         }
 
-        Needs signerNeeds = await XadesCollector.CollectAsync([(signer, signerAt, false)], pool, vd, cancellationToken).ConfigureAwait(false);
+        Needs signerNeeds = await XadesCollector.CollectAsync([(signer, signerAt, false)], pool, Held(props), vd, cancellationToken).ConfigureAwait(false);
         StringBuilder sb = new();
         sb.Append("<xades:CertificateValues xmlns:xades=\"").Append(XadesNames.V132).Append("\">");
         foreach (Certificate c in signerNeeds.Certificates.Where(c => !sig.KeyInfoCertificates.Contains(c)))
@@ -223,7 +243,7 @@ public static class XadesAugmenter
         AppendUnsigned(tree, props, sb.ToString());
         if (tsas.Count > 0)
         {
-            Needs tsNeeds = await XadesCollector.CollectAsync([.. tsas.Select(static t => (t.Cert, t.At, true))], pool, vd, cancellationToken).ConfigureAwait(false);
+            Needs tsNeeds = await XadesCollector.CollectAsync([.. tsas.Select(static t => (t.Cert, t.At, true))], pool, Held(props), vd, cancellationToken).ConfigureAwait(false);
             AppendUnsigned(tree, props, TimeStampValidationDataXml(tsNeeds, includeCertificates: true));
         }
 
@@ -259,7 +279,7 @@ public static class XadesAugmenter
 
             if (tsas.Count > 0)
             {
-                Needs n = await XadesCollector.CollectAsync(tsas, pool, vd, cancellationToken).ConfigureAwait(false);
+                Needs n = await XadesCollector.CollectAsync(tsas, pool, Held(props), vd, cancellationToken).ConfigureAwait(false);
                 AppendUnsigned(tree, props, TimeStampValidationDataXml(n, includeCertificates: true));
                 current = tree.Serialize();
                 (tree, sig, props) = Open(current, options);
@@ -411,7 +431,7 @@ internal static class XadesCollector
     /// Finds the path of each certificate to a trust anchor at the given instant and collects its certificates and the revocation data that applies to the path
     /// from what the caller supplied and the sources the caller named; nothing else is looked up.
     /// </summary>
-    public static async ValueTask<Needs> CollectAsync(IReadOnlyList<(Certificate Cert, DateTimeOffset At, bool Tsa)> targets, List<Certificate> pool, XadesValidationData vd, CancellationToken ct)
+    public static async ValueTask<Needs> CollectAsync(IReadOnlyList<(Certificate Cert, DateTimeOffset At, bool Tsa)> targets, List<Certificate> pool, RevocationData held, XadesValidationData vd, CancellationToken ct)
     {
         Needs needs = new();
         foreach ((Certificate cert, DateTimeOffset at, bool tsa) in targets)
@@ -454,6 +474,10 @@ internal static class XadesCollector
                 if (issuer is not null)
                 {
                     await AddRevocationAsync(needs, cr.Certificate, issuer, vd, ct).ConfigureAwait(false);
+                    if (!RevocationCoverage.Has(cr.Certificate, issuer, needs.Crls, needs.Ocsp) && !RevocationCoverage.Has(cr.Certificate, issuer, held.Crls, held.OcspResponses))
+                    {
+                        throw new InvalidOperationException(RevocationCoverage.Missing(cr.Certificate));
+                    }
                 }
             }
         }

@@ -37,6 +37,8 @@ internal static class PadesStore
         }
 
         DssStore existing = DssStore.Read(doc);
+        var heldCrls = new List<CertificateRevocationList>(existing.Crls.Select(static c => c.Value));
+        var heldOcsp = new List<OcspBasicResponse>(existing.Ocsp.Select(static c => c.Value));
         var pool = new List<Certificate>(vd.Intermediates);
         pool.AddRange(existing.Certificates.Select(static c => c.Value));
         var targets = new List<(string Key, Certificate Cert, DateTimeOffset At, bool Tsa)>();
@@ -133,6 +135,13 @@ internal static class PadesStore
                 }
 
                 await AddRevocation(needs, cr.Certificate, issuer, vd, ct).ConfigureAwait(false);
+                // EN 319 142-1 §6.3: B-LT has revocation data for every certificate below the anchor, unless its issuer says none is published.
+                if (cr.Certificate.Extensions.Find("2.5.29.56") is null && cr.Certificate.Extensions.Find("0.4.0.194121.2.1") is null
+                    && !needs.Crls.Concat(heldCrls).Any(c => c.Issuer.Matches(issuer.Subject))
+                    && !needs.Ocsp.Concat(heldOcsp).Any(r => r.Responses.Any(s => s.CertId.Matches(cr.Certificate, issuer))))
+                {
+                    throw new PadesException(PadesError.NoChain, $"No revocation data for {cr.Certificate.Subject} was supplied or found, so the signature cannot be raised to B-LT (ETSI EN 319 142-1 §6.3).");
+                }
             }
         }
 
@@ -377,10 +386,17 @@ internal static class PadesStore
     /// <summary>
     /// Declares the ESIC extension for files that are not PDF 2.0, so readers that predate the document security store accept it
     /// (EN 319 142-1 §5.6: level 1 for the store, level 2 when a signature uses the ETSI.CAdES.detached sub-filter, §6.3 (l)).
+    /// The clause says "should": a file that also holds a signature of an older sub-filter is left undeclared, because OnePDF does not permit
+    /// that change to the catalog after such a signature.
     /// </summary>
     private static void DeclareExtension(PdfDocument doc)
     {
         int level = doc.GetSignatures().Any(static s => s.SubFilter == "ETSI.CAdES.detached") ? 2 : 1;
+        if (doc.GetSignatures().Any(static s => s.SubFilter is not ("ETSI.CAdES.detached" or "ETSI.RFC3161")))
+        {
+            return;
+        }
+
         if (doc.Version is { } v && v.StartsWith("2.", StringComparison.Ordinal))
         {
             return;

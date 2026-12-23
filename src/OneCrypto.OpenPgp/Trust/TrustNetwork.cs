@@ -298,8 +298,8 @@ public sealed class TrustNetwork
             var nodes = new Dictionary<string, TrustNode>(StringComparer.Ordinal);
             foreach ((string id, PgpCertificate c) in _certs)
             {
-                PgpKeyState st = c.Primary.StateAt(_at);
-                nodes[id] = new TrustNode(id, c, st.IsValid, st.Reason);
+                PgpKeyState st = c.Primary.Evaluate(_at, out _, [.. _certs.Values]);
+                nodes[id] = new TrustNode(id, c, st.IsValid, st.IsValid ? null : st.Reason);
             }
 
             var revokedIds = new HashSet<(string, string)>();
@@ -434,7 +434,7 @@ public sealed class TrustNetwork
 
             // Web-of-trust draft §4.2: the issuer must be valid when it certified. A soft revocation made later does not undo the certification.
             // A self-certification is what binds the key in the first place, so it is not judged by the key's own state.
-            PgpKeyState st = self ? new PgpKeyState(true, null, PgpKeyUsage.None, null) : issuer.Primary.StateAt(DateTimeOffset.FromUnixTimeSeconds(created));
+            PgpKeyState st = self ? new PgpKeyState(true, null, PgpKeyUsage.None, null) : issuer.Primary.Evaluate(DateTimeOffset.FromUnixTimeSeconds(created), out _, [.. _certs.Values]);
             if (!st.IsValid)
             {
                 return "The issuing certificate was not valid when it certified: " + st.Reason;

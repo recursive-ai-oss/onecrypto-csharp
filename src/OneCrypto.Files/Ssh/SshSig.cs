@@ -273,7 +273,8 @@ public static class SshSigVerifier
 {
     /// <summary>
     /// Verifies that the signature is a valid signature of the message under the key it carries, made for the given namespace. This
-    /// does not say the key is trusted: use <see cref="SshAllowedSigners"/> for that.
+    /// does not say the key is trusted: use <see cref="SshAllowedSigners"/> for that. For a security key it does not require that a
+    /// person touched it, and does not report a web origin.
     /// </summary>
     /// <param name="signature">The signature.</param>
     /// <param name="data">The message.</param>
@@ -299,7 +300,7 @@ public static class SshSigVerifier
         return st switch
         {
             SshSignatureStatus.Valid => new SshSigVerification(SshSigStatus.Valid, signature.PublicKey, [], "the signature verifies"),
-            SshSignatureStatus.UnsupportedAlgorithm => new SshSigVerification(SshSigStatus.UnsupportedAlgorithm, signature.PublicKey, [], "the signature algorithm is not acceptable for this key: ssh-rsa (SHA-1) is refused (PROTOCOL.sshsig §2)"),
+            SshSignatureStatus.UnsupportedAlgorithm => new SshSigVerification(SshSigStatus.UnsupportedAlgorithm, signature.PublicKey, [], "the signature algorithm is not acceptable for this key: ssh-rsa (SHA-1) is refused (PROTOCOL.sshsig §2), as are RSA keys under 1024 or over 16384 bits"),
             _ => new SshSigVerification(SshSigStatus.SignatureInvalid, signature.PublicKey, [], "the signature does not verify"),
         };
     }

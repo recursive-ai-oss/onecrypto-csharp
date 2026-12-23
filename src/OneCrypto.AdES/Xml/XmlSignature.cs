@@ -203,7 +203,7 @@ public sealed class XmlSignature
         throw new XmlSignatureParseException(structure, "expected " + name + " here");
     }
 
-    private static XmlReference ParseReference(XmlNode r, XmlLimits limits)
+    internal static XmlReference ParseReference(XmlNode r, XmlLimits limits)
     {
         const string S = "ds:Reference";
         List<XmlNode> kids = [.. r.ChildElements()];

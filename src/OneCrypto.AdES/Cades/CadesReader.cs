@@ -76,13 +76,13 @@ public static class CadesReader
         var list = new List<SignatureValidationInput>();
         for (int i = 0; i < cms.Signers.Count; i++)
         {
-            list.Add(BuildInput(cms, cms.Signers[i], detachedContent, "signer-" + i.ToString(System.Globalization.CultureInfo.InvariantCulture), parentSignature: null));
+            list.Add(BuildInput(cms, cms.Signers[i], detachedContent, "signer-" + i.ToString(System.Globalization.CultureInfo.InvariantCulture), parentSignature: null, depth: 0));
         }
 
         return list;
     }
 
-    private static SignatureValidationInput BuildInput(SignedData cms, SignerInfo si, DetachedContent detached, string id, ReadOnlyMemory<byte>? parentSignature)
+    private static SignatureValidationInput BuildInput(SignedData cms, SignerInfo si, DetachedContent detached, string id, ReadOnlyMemory<byte>? parentSignature, int depth)
     {
         var findings = new List<FormatFinding>();
         bool counter = parentSignature is not null;
@@ -104,6 +104,25 @@ public static class CadesReader
             {
                 findings.Add(new FormatFinding("cms.duplicate-attribute", "The signed attribute " + g.Key + " appears " + g.Count() + " times; it occurs once.", g.Key is CmsOids.SigningCertificateV2 or CmsOids.SigningCertificate ? "RFC 5035 §3" : "RFC 5652 §11"));
             }
+        }
+
+        // EN 319 122-1 §6.3: a CAdES signature signs its attributes, the content type (RFC 5652 §5.3) and the signing certificate among them.
+        // Without them the value would cover whatever octets are offered as content.
+        if (!counter && si.SignedAttributes is null)
+        {
+            findings.Add(new FormatFinding("signed-attributes", "A CAdES signature has signed attributes; this signer has none.", "ETSI EN 319 122-1 §6.3; RFC 5652 §5.3"));
+        }
+        else if (!counter && si.FindSigned(CmsOids.ContentType) is not { Values.Count: 1 })
+        {
+            findings.Add(new FormatFinding("content-type", "A signature with signed attributes needs exactly one content-type attribute.", "RFC 5652 §11.1"));
+        }
+        else if (counter && si.FindSigned(CmsOids.ContentType) is not null)
+        {
+            findings.Add(new FormatFinding("content-type", "A countersignature must not have a content-type attribute.", "RFC 5652 §11.4"));
+        }
+        else if (counter && si.SignedAttributes is null && SignedAttributeSet.Matches(content.Span))
+        {
+            findings.Add(new FormatFinding("signed-attributes", "The countersigned value is itself a set of signed attributes, so a countersignature without attributes over it cannot be taken as one over a signature value.", "RFC 5652 §5.4, §11.4"));
         }
 
         byte[] declared = [];
@@ -209,11 +228,16 @@ public static class CadesReader
 
         CadesLevel level = counter ? CadesLevel.None : LevelOf(cms, si);
         var counters = new List<SignatureValidationInput>();
-        if (!counter)
+        // One level past what the validator checks, so that it can say there is more.
+        if (depth <= SignatureValidator.MaxCounterSignatureDepth)
         {
-            for (int c = 0; c < si.Countersignatures.Count; c++)
+            int claimed = si.UnsignedAttributes?.Where(static a => a.Oid == CmsOids.Countersignature).Sum(static a => a.Values.Count) ?? 0;
+            for (int c = 0; c < claimed; c++)
             {
-                counters.Add(BuildInput(cms, si.Countersignatures[c], default, id + ".counter-" + c.ToString(System.Globalization.CultureInfo.InvariantCulture), si.Signature));
+                string counterId = id + ".counter-" + c.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                counters.Add(c < si.Countersignatures.Count
+                    ? BuildInput(cms, si.Countersignatures[c], default, counterId, si.Signature, depth + 1)
+                    : UnreadableCountersignature(counterId));
             }
         }
 
@@ -246,6 +270,16 @@ public static class CadesReader
         };
     }
 
+    // Stands for a countersignature that cannot be read, so that the report lists it as not passed.
+    private static SignatureValidationInput UnreadableCountersignature(string id) => new()
+    {
+        Format = SignatureFormat.CAdES,
+        Id = id,
+        References = [],
+        Signature = new SignatureCrypto { SignedBytes = default, Algorithm = AlgorithmIdentifier.Create(KnownOids.Sha256), Value = default },
+        FormatFindings = [new FormatFinding("countersignature", "A countersignature cannot be read, so it was not checked.", "RFC 5652 §11.4")],
+    };
+
     private static void AddTimeStamps(SignedData cms, SignerInfo si, DetachedContent detached, List<TimeStampEvidence> stamps, List<Certificate> candidates, List<FormatFinding> findings)
     {
         int n = 0;
@@ -271,6 +305,8 @@ public static class CadesReader
             }
         }
 
+        var unsigned = new List<(CmsAttributeEntry Attr, ReadOnlyMemory<byte> Value, TimeStampEvidence Stamp)>();
+        var archives = new List<(TimeStampEvidence Stamp, ReadOnlyMemory<byte> Index)>();
         foreach ((CmsAttributeEntry attr, TimeStampKind kind) in found)
         {
             foreach (ReadOnlyMemory<byte> value in attr.Values)
@@ -311,14 +347,57 @@ public static class CadesReader
                         });
                         break;
                     default:
-                        AddArchive(cms, si, detached, token, name, value, stamps, findings);
+                        if (AddArchive(cms, si, detached, token, name, value, stamps, findings) is { } index)
+                        {
+                            archives.Add((stamps[^1], index));
+                        }
+
                         break;
+                }
+
+                if (kind != TimeStampKind.Content && stamps.Count > 0 && stamps[^1].Name == name)
+                {
+                    unsigned.Add((attr, value, stamps[^1]));
                 }
             }
         }
+
+        OrderByCoverage(stamps, unsigned, archives);
     }
 
-    private static void AddArchive(SignedData cms, SignerInfo si, DetachedContent detached, SignedData token, string name, ReadOnlyMemory<byte> value,
+    // EN 319 122-1 §5.5.2: an archive time-stamp covers the unsigned attribute values its ats-hash-index-v3 lists, and no others; the signed attributes
+    // (content time-stamps) always. The attributes are a SET, so their order says nothing: each time-stamp is placed after those it covers.
+    private static void OrderByCoverage(List<TimeStampEvidence> stamps, List<(CmsAttributeEntry Attr, ReadOnlyMemory<byte> Value, TimeStampEvidence Stamp)> unsigned,
+        List<(TimeStampEvidence Stamp, ReadOnlyMemory<byte> Index)> archives)
+    {
+        if (archives.Count == 0)
+        {
+            return;
+        }
+
+        foreach ((TimeStampEvidence archive, ReadOnlyMemory<byte> index) in archives)
+        {
+            var covered = new HashSet<TimeStampEvidence>(stamps.Where(static s => s.Kind == TimeStampKind.Content));
+            covered.UnionWith(unsigned.Where(u => u.Stamp != archive && CadesArchive.Lists(index, u.Attr, u.Value)).Select(static u => u.Stamp));
+            archive.CoveredTimeStamps = covered;
+        }
+
+        // What a time-stamp covers existed before it, so this terminates; anything left over (which no real hashes can produce) keeps its place at the end.
+        var waiting = new List<TimeStampEvidence>(stamps);
+        var placed = new HashSet<TimeStampEvidence>();
+        stamps.Clear();
+        while (waiting.Count > 0)
+        {
+            int next = waiting.FindIndex(s => s.CoveredTimeStamps?.IsSubsetOf(placed) != false);
+            TimeStampEvidence s = waiting[Math.Max(next, 0)];
+            waiting.RemoveAt(Math.Max(next, 0));
+            placed.Add(s);
+            stamps.Add(s);
+        }
+    }
+
+    // Adds the archive time-stamp and returns its ats-hash-index-v3, or null when there is none to add.
+    private static ReadOnlyMemory<byte>? AddArchive(SignedData cms, SignerInfo si, DetachedContent detached, SignedData token, string name, ReadOnlyMemory<byte> value,
         List<TimeStampEvidence> stamps, List<FormatFinding> findings)
     {
         // EN 319 122-1 §5.5.2: the time-stamp token's own signer carries the ats-hash-index-v3 that went into the imprint.
@@ -326,7 +405,7 @@ public static class CadesReader
         if (index is not { Values.Count: 1 })
         {
             findings.Add(new FormatFinding(name, "The archive time-stamp has no single ats-hash-index-v3 attribute.", "ETSI EN 319 122-1 §5.5.2"));
-            return;
+            return null;
         }
 
         ReadOnlyMemory<byte> hashIndex = index.Values[0];
@@ -365,6 +444,7 @@ public static class CadesReader
                 return CadesArchive.Imprint(cms, si, alg, contentHash, hashIndex.ToArray());
             },
         });
+        return hashIndex;
     }
 
     private static bool IndexUses(ReadOnlySpan<byte> hashIndex, string oid)

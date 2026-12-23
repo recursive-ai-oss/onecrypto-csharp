@@ -42,13 +42,19 @@ public interface ISigningKey : IKey
     bool Supports(SignatureSpec spec);
 
     /// <summary>
+    /// True (the default) when <see cref="SignDigest"/> can be used for the specs where <see cref="SignatureSpec.SignsDigest"/> is true. False for a key that signs only data because
+    /// whatever holds it does the hashing (an ssh-agent): pass such a key the data, through <see cref="Sign"/>. CMS signing does. A wrapper around another key should pass this on.
+    /// </summary>
+    bool CanSignDigest => true;
+
+    /// <summary>
     /// Signs <paramref name="data"/> and returns the signature in the spec's encoding. RSA and ECDSA hash the data first; EdDSA and ML-DSA sign it as given.
     /// </summary>
     /// <exception cref="NotSupportedException">The key does not support the spec.</exception>
     /// <exception cref="AlgorithmNotSupportedException">The platform lacks the algorithm.</exception>
     byte[] Sign(ReadOnlySpan<byte> data, SignatureSpec spec);
 
-    /// <summary>Signs a digest the caller computed with the spec's hash. Only for specs where <see cref="SignatureSpec.SignsDigest"/> is true.</summary>
+    /// <summary>Signs a digest the caller computed with the spec's hash. Only for specs where <see cref="SignatureSpec.SignsDigest"/> is true, and only when <see cref="CanSignDigest"/> is.</summary>
     /// <exception cref="NotSupportedException">The spec signs the message, or the key does not support it.</exception>
     byte[] SignDigest(ReadOnlySpan<byte> digest, SignatureSpec spec);
 

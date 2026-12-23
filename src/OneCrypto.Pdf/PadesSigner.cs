@@ -57,7 +57,7 @@ public static class PadesSigner
     /// <param name="options">Level and choices, or null for B-B with SHA-256.</param>
     /// <param name="cancellationToken">Checked between steps. A blocking time-stamp function is passed the same token.</param>
     /// <returns>What was written.</returns>
-    /// <exception cref="PadesException">The key, the level's inputs, the time-stamp answer, a chain or the reserved space is unusable (see <see cref="PadesException.Reason"/>).</exception>
+    /// <exception cref="PadesException">The key, the level's inputs, the time-stamp answer, a chain or the reserved space is unusable, or at B-LT and above revocation data is missing (see <see cref="PadesException.Reason"/>).</exception>
     /// <exception cref="PolicyViolationException">The policy refuses the signature algorithm.</exception>
     /// <exception cref="PdfSigningException">OnePDF refused the field, the reserve or the time-stamp token.</exception>
     public static PadesSignResult Sign(PdfDocument document, Stream output, ISigningKey key, Certificate certificate, IEnumerable<Certificate>? chain = null, PadesSignOptions? options = null, CancellationToken cancellationToken = default) =>
@@ -277,6 +277,8 @@ public static class PadesSigner
 /// that a signature time-stamp is written into the signature's own reserved <c>/Contents</c> space, which no byte range covers.
 /// </summary>
 /// <remarks>
+/// A signature that a later signature or document time-stamp covers gets no signature time-stamp: writing one into its <c>/Contents</c> would break the later one. It stays
+/// as it is, and a document time-stamp made after it (level <see cref="PadesLevel.LongTermArchive"/>) is what proves when it existed.
 /// A step that has nothing to do is skipped: signatures that already carry a time-stamp keep it, and a store that already holds every
 /// needed object is not rewritten. Level <see cref="PadesLevel.LongTermArchive"/> always appends a new document time-stamp: calling it on a file that
 /// already is B-LTA is the archive time-stamp renewal of EN 319 142-1 §6.3 — the new time-stamp covers the earlier one and the validation data of its authority.
@@ -288,7 +290,7 @@ public static class PadesAugmenter
     /// <param name="options">The level and the inputs it needs.</param>
     /// <param name="cancellationToken">Cancels the call and the sources.</param>
     /// <returns>The augmented file.</returns>
-    /// <exception cref="PadesException">An input is missing, a chain cannot be built, a time-stamp is refused or there is no room (see <see cref="PadesException.Reason"/>).</exception>
+    /// <exception cref="PadesException">An input is missing, a chain cannot be built, revocation data is missing, a time-stamp is refused or there is no room (see <see cref="PadesException.Reason"/>).</exception>
     public static async ValueTask<byte[]> AugmentAsync(ReadOnlyMemory<byte> pdf, PadesAugmentOptions options, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -343,10 +345,18 @@ public static class PadesAugmenter
         }
 
         using PdfDocument doc = OpenForAugment(file, editing: false);
+        // Where each signed byte range ends. A signature or document time-stamp signs everything before it, the /Contents of earlier signatures included
+        // (ISO 32000-2 §12.8.1), so nothing can be written into those any more.
+        long[] signedTo = [.. doc.GetSignatures().Select(static s => s.ByteRange is { Count: 4 } r ? r[2] + r[3] : 0L)];
         foreach (PdfSignature sig in doc.GetSignatures())
         {
             ct.ThrowIfCancellationRequested();
             if (sig.SubFilter is not ("adbe.pkcs7.detached" or "ETSI.CAdES.detached"))
+            {
+                continue;
+            }
+
+            if (sig.ByteRange is { Count: 4 } own && signedTo.Any(end => end > own[2] + own[3]))
             {
                 continue;
             }

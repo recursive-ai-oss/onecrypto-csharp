@@ -54,11 +54,15 @@ internal static class FixCommand
           --key-cert FILE    certificate of that key, if the message
                              names its recipient by issuer and serial
           --recipient FILE   new recipient certificate (repeat)
-          --verify-cert FILE OpenPGP: the old signer's certificate, to
-                             check the original before re-signing
+          --verify-cert FILE re-sign: certificate of a signer you vouch
+                             for, or of the CA that issued it (repeat;
+                             OpenPGP: the signer's certificate). Needed
+                             unless --signer-cert (OpenPGP: --signer-key)
+                             holds the key that made the old signature
           --replace          re-sign: remove the old signature
           --force REASON     re-sign although the original does not
-                             verify; REASON is recorded in the report
+                             verify, or somebody you do not vouch for
+                             signed it; REASON is recorded in the report
           --tsa URL          time-stamp the new signature (RFC 3161)
           --acme URL         reissue a certificate from an ACME CA (its
                              directory URL) instead of a CA you hold: the

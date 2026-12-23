@@ -31,6 +31,9 @@ internal static class SignedPdf
 
         public bool TextFields { get; init; } = true;
 
+        /// <summary>The value the field <c>Name</c> shows when the file is signed; empty leaves it unfilled.</summary>
+        public string NameValue { get; init; } = "initial";
+
         /// <summary>Write the page's font as its own object 11 (otherwise it is inline in the resources).</summary>
         public bool FontObject { get; init; }
 
@@ -95,7 +98,7 @@ internal static class SignedPdf
         Obj(7, $"<< /Length {content.Length} >>\nstream\n{content}\nendstream");
         if (o.TextFields)
         {
-            Obj(8, "<< /Type /Annot /Subtype /Widget /FT /Tx /T (Name) /Rect [10 100 100 120] /P 3 0 R /F 4 /V (initial) /DA (/Helv 10 Tf 0 g) >>");
+            Obj(8, "<< /Type /Annot /Subtype /Widget /FT /Tx /T (Name) /Rect [10 100 100 120] /P 3 0 R /F 4 " + (o.NameValue.Length == 0 ? string.Empty : "/V (" + o.NameValue + ") ") + "/DA (/Helv 10 Tf 0 g) >>");
             Obj(9, "<< /Type /Annot /Subtype /Widget /FT /Tx /T (Other) /Rect [10 130 100 150] /P 3 0 R /F 4 /DA (/Helv 10 Tf 0 g) >>");
             Obj(10, "<< /Type /Annot /Subtype /Widget /FT /Sig /T (Sig2) /Rect [110 10 200 50] /P 3 0 R /F 132 >>");
         }

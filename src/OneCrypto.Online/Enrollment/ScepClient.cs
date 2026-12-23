@@ -59,21 +59,159 @@ public sealed class ScepCapabilities
     }
 }
 
-/// <summary>The certificates a SCEP server hands out for itself (<c>GetCACert</c>, RFC 8894 §4.2).</summary>
+/// <summary>The certificates a SCEP server hands out for itself (<c>GetCACert</c>, RFC 8894 §4.2), and which of them may answer for the CA.</summary>
+/// <remarks>
+/// <para>Fetched with a fingerprint, the certificate that has it is the CA, together with the CA certificates listed that were issued under it (RFC 8894 §2.2: intermediates
+/// are vouched for by the signature above them). Another listed certificate may sign answers and receive requests only as a registration authority: in its validity period,
+/// and either issued by one of those CA certificates with the extended key usage id-kp-cmcRA (1.3.6.1.5.5.7.3.28) or certificate request agent (1.3.6.1.4.1.311.20.2.1),
+/// or named in <see cref="ScepOptions.RegistrationAuthoritySha256"/>. The rest are listed in <see cref="Certificates"/> and not believed.</para>
+/// <para>Fetched without a fingerprint, or read with <see cref="ScepClient.ParseCaCertificates"/>, every listed certificate in its validity period is believed.</para>
+/// </remarks>
 public sealed class ScepCaCertificates
 {
-    internal ScepCaCertificates(IReadOnlyList<Certificate> certificates) => Certificates = certificates;
+    private readonly IReadOnlyList<(Certificate Certificate, string Why)> _turnedDown;
 
-    /// <summary>Everything the server sent: the CA certificate, or the CA and RA certificates.</summary>
+    internal ScepCaCertificates(IReadOnlyList<Certificate> certificates)
+        : this(certificates, certificates, certificates, [])
+    {
+    }
+
+    private ScepCaCertificates(IReadOnlyList<Certificate> certificates, IReadOnlyList<Certificate> authorities, IReadOnlyList<Certificate> speakers, IReadOnlyList<(Certificate, string)> turnedDown)
+    {
+        Certificates = certificates;
+        Authorities = authorities;
+        Speakers = speakers;
+        _turnedDown = turnedDown;
+    }
+
+    /// <summary>Everything the server sent: the CA certificate, or the CA and RA certificates. Being listed does not make a certificate trusted.</summary>
     public IReadOnlyList<Certificate> Certificates { get; }
 
-    /// <summary>The CA certificate: the first one that is not an end-entity certificate, or the first certificate.</summary>
-    public Certificate Ca => Certificates.FirstOrDefault(static c => c.BasicConstraints?.IsCA == true) ?? Certificates[0];
+    /// <summary>The CA certificate: the first believed one that is not an end-entity certificate, or the first believed one.</summary>
+    public Certificate Ca => Certificates.FirstOrDefault(c => IsCaFlagged(c) && Authorities.Contains(c)) ?? Authorities[0];
 
     /// <summary>
-    /// The certificate requests are encrypted to: the registration authority's, when the server sent one besides the CA (RFC 8894 §2.2), otherwise the CA's.
+    /// The certificate requests are encrypted to, chosen among the believed ones: an RSA certificate whose key usage allows key encipherment, the registration
+    /// authority's before the CA's (RFC 8894 §2.2).
     /// </summary>
-    public Certificate Recipient => Certificates.FirstOrDefault(static c => c.BasicConstraints?.IsCA != true) ?? Ca;
+    public Certificate Recipient => Choose(Speakers);
+
+    /// <summary>The certificates an issued certificate may be signed by.</summary>
+    internal IReadOnlyList<Certificate> Authorities { get; }
+
+    /// <summary>The certificates that may sign an answer and receive a request.</summary>
+    internal IReadOnlyList<Certificate> Speakers { get; }
+
+    private static bool IsCaFlagged(Certificate c) => c.TryGetExtension(out BasicConstraints? b) && b?.IsCA == true;
+
+    private static bool IsRsa(Certificate c) => c.PublicKey.Algorithm.Oid == KnownOids.RsaEncryption;
+
+    private static bool CanEncipher(Certificate c) => IsRsa(c) && EnrollmentAuthority.KeyUsageAllows(c, KeyUsages.KeyEncipherment);
+
+    private Certificate Choose(IReadOnlyList<Certificate> usable) =>
+        usable.FirstOrDefault(c => !IsCaFlagged(c) && CanEncipher(c))
+        ?? usable.FirstOrDefault(CanEncipher)
+        ?? usable.FirstOrDefault(static c => !IsCaFlagged(c))
+        ?? (usable.Count > 0 ? usable[0] : Ca);
+
+    /// <summary>Applies the caller's fingerprints to what the server listed.</summary>
+    internal static ScepCaCertificates Judge(IReadOnlyList<Certificate> listed, ReadOnlySpan<byte> expectedSha256, IReadOnlyList<ReadOnlyMemory<byte>> registrationAuthorities, DateTimeOffset now)
+    {
+        Certificate? pinned = null;
+        foreach (Certificate c in listed)
+        {
+            if (CryptographicOperations.FixedTimeEquals(c.ComputeFingerprint(HashAlgorithmName.SHA256), expectedSha256))
+            {
+                pinned = c;
+                break;
+            }
+        }
+
+        if (pinned is null)
+        {
+            throw new EnrollmentException(EnrollmentFailure.VerificationFailed, "no CA certificate matches the expected fingerprint");
+        }
+
+        if (!EnrollmentAuthority.InDate(pinned, now))
+        {
+            throw new EnrollmentException(EnrollmentFailure.VerificationFailed, "the certificate with the expected fingerprint is outside its validity period: " + EnrollmentAuthority.Describe(pinned));
+        }
+
+        List<Certificate> authorities = EnrollmentAuthority.Extend([pinned], listed, now);
+        var speakers = new List<Certificate>(authorities);
+        var turnedDown = new List<(Certificate, string)>();
+        foreach (Certificate c in listed)
+        {
+            if (authorities.Any(a => EnrollmentAuthority.Same(a, c)))
+            {
+                continue;
+            }
+
+            if (!EnrollmentAuthority.InDate(c, now))
+            {
+                turnedDown.Add((c, "it is outside its validity period"));
+                continue;
+            }
+
+            byte[] fingerprint = c.ComputeFingerprint(HashAlgorithmName.SHA256);
+            if (registrationAuthorities.Any(f => f.Span.SequenceEqual(fingerprint)))
+            {
+                speakers.Add(c);
+            }
+            else if (!EnrollmentAuthority.IssuedBy(c, authorities))
+            {
+                turnedDown.Add((c, "the pinned CA did not issue it"));
+            }
+            else if (EnrollmentAuthority.HasUsage(c, EnrollmentAuthority.CmcRa, EnrollmentAuthority.CertificateRequestAgent))
+            {
+                speakers.Add(c);
+            }
+            else
+            {
+                turnedDown.Add((c, "it has no registration authority extended key usage"));
+            }
+        }
+
+        // In the order the server listed them: the first believed CA is the one CertPoll and GetCert name as the issuer.
+        return new ScepCaCertificates(listed, authorities, [.. listed.Where(speakers.Contains)], turnedDown);
+    }
+
+    /// <summary>The recipient at <paramref name="now"/>, or a refusal before anything is sent.</summary>
+    internal Certificate RecipientAt(DateTimeOffset now)
+    {
+        List<Certificate> usable = [.. Speakers.Where(c => EnrollmentAuthority.InDate(c, now))];
+        if (usable.Count == 0)
+        {
+            throw new EnrollmentException(EnrollmentFailure.VerificationFailed, "the request was not sent: no listed certificate is in its validity period" + TurnedDown());
+        }
+
+        Certificate chosen = Choose(usable);
+        // A listed end-entity certificate that was turned down may be the one that decrypts; a CA certificate not meant for encryption is no substitute for it.
+        if (!EnrollmentAuthority.KeyUsageAllows(chosen, KeyUsages.KeyEncipherment) && _turnedDown.Any(t => !IsCaFlagged(t.Certificate)))
+        {
+            throw new EnrollmentException(EnrollmentFailure.VerificationFailed, "the request was not sent: no believed certificate may receive it" + TurnedDown());
+        }
+
+        return chosen;
+    }
+
+    /// <summary>For an error message: what was not believed, why, and what a caller can do about it.</summary>
+    internal string TurnedDown()
+    {
+        if (_turnedDown.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        string list = string.Concat(_turnedDown.Take(3).Select(static t => "; turned down " + EnrollmentAuthority.Describe(t.Certificate) + ": " + t.Why));
+        if (_turnedDown.All(static t => IsCaFlagged(t.Certificate)))
+        {
+            return list + ". If the CA certificate was replaced, get the new fingerprint from the CA's operator";
+        }
+
+        return list + ". If one of them is your CA's registration authority certificate and is in its validity period, ask the CA's operator for its SHA-256 by a channel "
+            + "you trust, compare, and add it to ScepOptions.RegistrationAuthoritySha256. Do not copy it from this message unconfirmed: the list came over an unprotected connection";
+    }
 }
 
 /// <summary>How a SCEP transaction stands.</summary>
@@ -126,20 +264,20 @@ public sealed class ScepResult
     /// <summary>On failure, the CA's reason; null when it gave none.</summary>
     public ScepFailInfo? FailInfo { get; internal set; }
 
-    /// <summary>On success to an enrolment or <c>GetCert</c>: the certificate first, then any others the CA sent.</summary>
+    /// <summary>On success to an enrolment or <c>GetCert</c>: the certificate first, checked against the CA's key, then any others the answer carried, which are not checked.</summary>
     public IReadOnlyList<Certificate> Certificates { get; internal set; } = [];
 
     /// <summary>On success to <c>GetCRL</c>: the revocation list.</summary>
     public CertificateRevocationList? Crl { get; internal set; }
 
-    /// <summary>The certificate the response was signed by (a pinned CA or RA certificate).</summary>
+    /// <summary>The certificate the response was signed by (a believed CA or RA certificate, see <see cref="ScepCaCertificates"/>).</summary>
     public Certificate? Signer { get; internal set; }
 
     internal ScepPending? Pending { get; set; }
 }
 
 /// <summary>What <see cref="ScepClient.PollAsync"/> needs to ask again; kept inside a PENDING <see cref="ScepResult"/>.</summary>
-internal sealed record ScepPending(string TransactionId, byte[] IssuerAndSubject, Certificate SignerCertificate, ISigningKey SignerKey, ScepCaCertificates Ca, ISigningKey DecryptionKey);
+internal sealed record ScepPending(string TransactionId, byte[] IssuerAndSubject, Certificate SignerCertificate, ISigningKey SignerKey, ScepCaCertificates Ca, ISigningKey DecryptionKey, PublicKeyInfo RequestedKey);
 
 /// <summary>Choices for <see cref="ScepClient"/>.</summary>
 public sealed class ScepOptions
@@ -162,6 +300,13 @@ public sealed class ScepOptions
     /// <summary>The clock for the validity of the transient self-signed certificate. Default: the system clock.</summary>
     public TimeProvider Time { get; init; } = TimeProvider.System;
 
+    /// <summary>
+    /// SHA-256 fingerprints of registration authority certificates the caller has confirmed with the CA's operator. A listed certificate with one of them may sign answers
+    /// and receive requests, while in its validity period, although it has no registration authority extended key usage or was not issued by the pinned CA (for example a
+    /// self-signed decryption certificate). Used only when a CA fingerprint is given. Default empty.
+    /// </summary>
+    public IReadOnlyList<ReadOnlyMemory<byte>> RegistrationAuthoritySha256 { get; init; } = [];
+
     /// <summary>Send the message by GET (base64 in the URL) even when the server accepts POST. Default false.</summary>
     public bool ForceGet { get; init; }
 }
@@ -171,7 +316,8 @@ public sealed class ScepOptions
 /// </summary>
 /// <remarks>
 /// Trust starts with the CA certificate. Authenticate it out of band (RFC 8894 §4.2.1 and the fingerprint rule of §3.2.2): pass its SHA-256 fingerprint to
-/// <see cref="GetCaCertificatesAsync"/>, which refuses a set that does not contain it. Responses are accepted only when signed by one of those certificates, the transaction
+/// <see cref="GetCaCertificatesAsync"/>, which refuses a set that does not contain it. Responses are accepted only when signed by the CA or a registration authority it authorised
+/// (see <see cref="ScepCaCertificates"/>), an issued certificate must be signed by the CA or an intermediate under it, the transaction
 /// identifier matches, and <c>recipientNonce</c> equals the nonce that was sent. SCEP's key transport is RSAES-PKCS1-v1_5 (RFC 8894 §3.1); requests are encrypted with AES
 /// (or triple DES only with <see cref="ScepOptions.AllowTripleDes"/>), and signed with SHA-256 or stronger unless <see cref="ScepOptions.AllowSha1"/> is set.
 /// </remarks>
@@ -220,7 +366,7 @@ public sealed class ScepClient
     }
 
     /// <summary>Fetches the CA (and RA) certificates.</summary>
-    /// <param name="expectedSha256">The SHA-256 fingerprint the caller got from the CA's operator. When given, the answer must contain a certificate with it, else <see cref="EnrollmentFailure.VerificationFailed"/>. Null skips the check: then anyone who can alter this one answer owns the enrolment.</param>
+    /// <param name="expectedSha256">The SHA-256 fingerprint the caller got from the CA's operator. When given, the answer must contain a certificate with it, else <see cref="EnrollmentFailure.VerificationFailed"/>. Null skips the check: then anyone who can alter this one answer owns the enrolment. A fingerprint also restricts which of the other certificates are believed: see <see cref="ScepCaCertificates"/>.</param>
     /// <param name="cancellationToken">Cancels the request.</param>
     public async ValueTask<ScepCaCertificates> GetCaCertificatesAsync(ReadOnlyMemory<byte> expectedSha256 = default, CancellationToken cancellationToken = default)
     {
@@ -233,12 +379,7 @@ public sealed class ScepClient
         }
 
         ScepCaCertificates ca = ParseCaCertificates(r.Body);
-        if (!expectedSha256.IsEmpty && !ca.Certificates.Any(c => CryptographicOperations.FixedTimeEquals(c.ComputeFingerprint(HashAlgorithmName.SHA256), expectedSha256.Span)))
-        {
-            throw new EnrollmentException(EnrollmentFailure.VerificationFailed, "no CA certificate matches the expected fingerprint");
-        }
-
-        return ca;
+        return expectedSha256.IsEmpty ? ca : ScepCaCertificates.Judge(ca.Certificates, expectedSha256.Span, _options.RegistrationAuthoritySha256, _options.Time.GetUtcNow());
     }
 
     /// <summary>Reads a <c>GetCACert</c> body: one DER certificate, or a certs-only CMS message (RFC 8894 §4.2).</summary>
@@ -290,7 +431,7 @@ public sealed class ScepClient
     {
         ArgumentNullException.ThrowIfNull(pending);
         ScepPending p = pending.Pending ?? throw new ArgumentException("the result is not a pending transaction", nameof(pending));
-        return await ExchangeAsync(p.Ca, "20", p.TransactionId, p.IssuerAndSubject, p.SignerCertificate, p.SignerKey, p.DecryptionKey, p.IssuerAndSubject, cancellationToken).ConfigureAwait(false);
+        return await ExchangeAsync(p.Ca, "20", p.TransactionId, p.IssuerAndSubject, p.SignerCertificate, p.SignerKey, p.DecryptionKey, p.IssuerAndSubject, p.RequestedKey, default, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Fetches an issued certificate by issuer and serial number (GetCert, RFC 8894 §3.3.4).</summary>
@@ -319,7 +460,7 @@ public sealed class ScepClient
         // IssuerAndSerialNumber of the CA's certificate and the wanted serial (RFC 8894 §3.3.4).
         byte[] body = DerWriter.Sequence(ca.Ca.Subject.Encoded.ToArray(), DerWriter.UnsignedInteger(serial.Span));
         string txid = Convert.ToHexString(SHA256.HashData(body));
-        return ExchangeAsync(ca, type, txid, body, signer, key, key, null, cancellationToken);
+        return ExchangeAsync(ca, type, txid, body, signer, key, key, null, null, serial, cancellationToken);
     }
 
     private async ValueTask<ScepResult> SendEnrollmentAsync(ScepCaCertificates ca, CertificateSigningRequest request, Certificate signerCertificate, IRsaKey signerKey, string messageType, CancellationToken cancellationToken)
@@ -329,22 +470,16 @@ public sealed class ScepClient
         string txid = Convert.ToHexString(SHA256.HashData(request.PublicKey.Encoded.Span));
         // CertPoll (RFC 8894 §3.3.3) is asked with the CA's issuer name and the request's subject.
         byte[] issuerAndSubject = DerWriter.Sequence(ca.Ca.Subject.Encoded.ToArray(), request.Subject.Encoded.ToArray());
-        ScepResult r = await ExchangeAsync(ca, messageType, txid, request.Encoded.ToArray(), signerCertificate, signerKey, signerKey, issuerAndSubject, cancellationToken).ConfigureAwait(false);
-
-        // The CA signed the answer, but a certificate for some other key is not the one that was asked for, and the caller would pair it with this key.
-        if (r.Status == ScepStatus.Success && !r.Certificates.Any(c => c.PublicKey.Equals(request.PublicKey)))
-        {
-            throw new EnrollmentException(EnrollmentFailure.VerificationFailed, "none of the issued certificates carries the requested public key");
-        }
-
-        return r;
+        return await ExchangeAsync(ca, messageType, txid, request.Encoded.ToArray(), signerCertificate, signerKey, signerKey, issuerAndSubject, request.PublicKey, default, cancellationToken).ConfigureAwait(false);
     }
 
-    private async ValueTask<ScepResult> ExchangeAsync(ScepCaCertificates ca, string messageType, string transactionId, byte[] content, Certificate signerCertificate, ISigningKey signerKey, ISigningKey decryptionKey, byte[]? pollBody, CancellationToken cancellationToken)
+    private async ValueTask<ScepResult> ExchangeAsync(ScepCaCertificates ca, string messageType, string transactionId, byte[] content, Certificate signerCertificate, ISigningKey signerKey, ISigningKey decryptionKey, byte[]? pollBody, PublicKeyInfo? requestedKey, ReadOnlyMemory<byte> serial, CancellationToken cancellationToken)
     {
         ScepCapabilities caps = await GetCapabilitiesAsync(cancellationToken).ConfigureAwait(false);
+        DateTimeOffset now = _options.Time.GetUtcNow();
+        Certificate recipient = ca.RecipientAt(now);
         byte[] nonce = RandomNumberGenerator.GetBytes(16);
-        byte[] message = BuildMessage(ca, caps, messageType, transactionId, nonce, content, signerCertificate, signerKey);
+        byte[] message = BuildMessage(recipient, caps, messageType, transactionId, nonce, content, signerCertificate, signerKey);
 
         FetchResult r;
         if (caps.PostPkiOperation && !_options.ForceGet)
@@ -375,20 +510,20 @@ public sealed class ScepClient
         if (!r.IsSuccess)
         {
             throw r.StatusCode is { } s
-                ? new EnrollmentException(EnrollmentFailure.Rejected, $"PKIOperation was refused with HTTP {s}") { HttpStatus = s, Detail = EnrollmentHttp.Utf8(r.Body), Fetch = r }
+                ? new EnrollmentException(EnrollmentFailure.Rejected, $"PKIOperation was refused with HTTP {s}" + ca.TurnedDown()) { HttpStatus = s, Detail = EnrollmentHttp.Utf8(r.Body), Fetch = r }
                 : EnrollmentHttp.TransportFailure(r, "PKIOperation");
         }
 
-        ScepResult result = ParseResponse(r.Body, ca, transactionId, nonce, decryptionKey, messageType);
-        if (result.Status == ScepStatus.Pending && pollBody is not null)
+        ScepResult result = ParseResponse(r.Body, ca, transactionId, nonce, decryptionKey, messageType, requestedKey, serial.Span, _options.Time.GetUtcNow());
+        if (result.Status == ScepStatus.Pending && pollBody is not null && requestedKey is not null)
         {
-            result.Pending = new ScepPending(transactionId, pollBody, signerCertificate, signerKey, ca, decryptionKey);
+            result.Pending = new ScepPending(transactionId, pollBody, signerCertificate, signerKey, ca, decryptionKey, requestedKey);
         }
 
         return result;
     }
 
-    private byte[] BuildMessage(ScepCaCertificates ca, ScepCapabilities caps, string messageType, string transactionId, byte[] nonce, byte[] content, Certificate signerCertificate, ISigningKey signerKey)
+    private byte[] BuildMessage(Certificate recipient, ScepCapabilities caps, string messageType, string transactionId, byte[] nonce, byte[] content, Certificate signerCertificate, ISigningKey signerKey)
     {
         string? cipher = caps.Aes ? CmsOids.Aes256Cbc : _options.AllowTripleDes ? CmsOids.TripleDesCbc : null;
         if (cipher is null)
@@ -401,7 +536,7 @@ public sealed class ScepClient
         // RFC 8894 §3.3.2: the pkiMessage content is EnvelopedData for the CA (or RA), key transport RSAES-PKCS1-v1_5 (§3.1).
         EnvelopedData env = EnvelopedData.Create(
             content,
-            [CmsRecipient.KeyTransport(ca.Recipient, KeyTransportScheme.Pkcs1V15)],
+            [CmsRecipient.KeyTransport(recipient, KeyTransportScheme.Pkcs1V15)],
             new CmsEncryptOptions { ContentEncryption = cipher, AllowLegacy = true });
 
         var attrs = new List<CmsAttributeEntry>
@@ -424,7 +559,7 @@ public sealed class ScepClient
         return sd.Encoded.ToArray();
     }
 
-    private static ScepResult ParseResponse(ReadOnlyMemory<byte> body, ScepCaCertificates ca, string transactionId, byte[] senderNonce, ISigningKey decryptionKey, string requestType)
+    private static ScepResult ParseResponse(ReadOnlyMemory<byte> body, ScepCaCertificates ca, string transactionId, byte[] senderNonce, ISigningKey decryptionKey, string requestType, PublicKeyInfo? requestedKey, ReadOnlySpan<byte> serial, DateTimeOffset now)
     {
         SignedData sd;
         try
@@ -442,7 +577,9 @@ public sealed class ScepClient
         }
 
         SignerInfo si = sd.Signers[0];
-        SignedDataReport report = sd.Verify(new SignedDataVerifyOptions { ExtraCertificates = ca.Certificates, AnyOfKeyUsages = KeyUsages.None });
+        var verifyOptions = new SignedDataVerifyOptions { ExtraCertificates = ca.Certificates, AnyOfKeyUsages = KeyUsages.None };
+        // A FAILURE or PENDING CertRep has no content (RFC 8894 §3.3.2): its signature is over the digest of nothing.
+        SignedDataReport report = sd.HasEncapsulatedContent ? sd.Verify(verifyOptions) : sd.Verify(ReadOnlySpan<byte>.Empty, verifyOptions);
         SignerReport sr = report.Signers[0];
         if (!sr.IsValid || sr.Certificate is null)
         {
@@ -450,10 +587,15 @@ public sealed class ScepClient
             throw new EnrollmentException(EnrollmentFailure.VerificationFailed, "the CertRep signature does not verify" + (why.Length > 0 ? " (" + why + ")" : string.Empty));
         }
 
-        // The signer must be one of the CA certificates the caller pinned: a valid signature by anybody else proves nothing about the CA.
-        if (!ca.Certificates.Any(c => c.Encoded.Span.SequenceEqual(sr.Certificate.Encoded.Span)))
+        // The signer must be the CA or a registration authority it authorised: a valid signature by anybody else proves nothing about the CA.
+        if (!ca.Speakers.Any(c => EnrollmentAuthority.Same(c, sr.Certificate)))
         {
-            throw new EnrollmentException(EnrollmentFailure.VerificationFailed, "the CertRep is signed by a certificate that is not among the pinned CA certificates");
+            throw new EnrollmentException(EnrollmentFailure.VerificationFailed, "the CertRep is signed by a certificate that may not answer for the CA: " + EnrollmentAuthority.Describe(sr.Certificate) + ca.TurnedDown());
+        }
+
+        if (!EnrollmentAuthority.InDate(sr.Certificate, now))
+        {
+            throw new EnrollmentException(EnrollmentFailure.VerificationFailed, "the CertRep's signer certificate is outside its validity period: " + EnrollmentAuthority.Describe(sr.Certificate));
         }
 
         string type = Text(si, MessageType) ?? throw JsonIn.Bad("the CertRep has no messageType");
@@ -518,7 +660,9 @@ public sealed class ScepClient
             }
             else
             {
-                result.Certificates = degenerate.Certificates.Count > 0 ? degenerate.Certificates : throw JsonIn.Bad("the answer holds no certificate");
+                result.Certificates = degenerate.Certificates.Count > 0
+                    ? IssuedFirst(degenerate.Certificates, sd.Certificates, ca, requestedKey, serial, now)
+                    : throw JsonIn.Bad("the answer holds no certificate");
             }
         }
         catch (CmsParseException ex)
@@ -527,6 +671,47 @@ public sealed class ScepClient
         }
 
         return result;
+    }
+
+    /// <summary>The certificate that was asked for, moved to the front, after checking that the CA issued it (RFC 8894 §2.2, §3.3.2.1).</summary>
+    private static List<Certificate> IssuedFirst(IReadOnlyList<Certificate> answered, IReadOnlyList<Certificate> carried, ScepCaCertificates ca, PublicKeyInfo? requestedKey, ReadOnlySpan<byte> serial, DateTimeOffset now)
+    {
+        // An intermediate that issued it may come with the answer: it counts when the CA issued it in turn.
+        List<Certificate> issuers = EnrollmentAuthority.Extend(ca.Authorities, answered.Concat(carried), now);
+        Certificate? wanted;
+        if (requestedKey is not null)
+        {
+            // A certificate for some other key is not the one that was asked for, and the caller would pair it with this key.
+            List<Certificate> forKey = [.. answered.Where(c => c.PublicKey.Equals(requestedKey))];
+            if (forKey.Count == 0)
+            {
+                throw new EnrollmentException(EnrollmentFailure.VerificationFailed, "none of the issued certificates carries the requested public key");
+            }
+
+            wanted = forKey.FirstOrDefault(c => EnrollmentAuthority.IssuedBy(c, issuers));
+        }
+        else
+        {
+            Certificate? match = null;
+            foreach (Certificate c in answered)
+            {
+                if (c.SerialNumber.Span.TrimStart((byte)0).SequenceEqual(serial.TrimStart((byte)0)))
+                {
+                    match = c;
+                    break;
+                }
+            }
+
+            match ??= answered[0];
+            wanted = EnrollmentAuthority.IssuedBy(match, issuers) ? match : null;
+        }
+
+        if (wanted is null)
+        {
+            throw new EnrollmentException(EnrollmentFailure.VerificationFailed, "the returned certificate was not issued by the CA or an intermediate under it; if the CA certificate was replaced, get the new fingerprint from the CA's operator");
+        }
+
+        return [wanted, .. answered.Where(c => !ReferenceEquals(c, wanted))];
     }
 
     private Certificate TransientCertificate(CertificateSigningRequest request, IRsaKey key)

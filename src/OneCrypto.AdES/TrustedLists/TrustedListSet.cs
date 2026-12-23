@@ -86,6 +86,11 @@ public sealed class TrustedListSet
     /// <summary>The list of lists.</summary>
     public TrustedListEntry ListOfLists { get; }
 
+    // TS 119 615 PRO-4.1.4-13: a list of lists past its NextUpdate is not used.
+    internal bool IsExpiredAt(DateTimeOffset at) => ListOfLists.List?.NextUpdate is { } due && due < at;
+
+    internal DateTimeOffset? LoadedAt => (Options.Verifier as TrustedListXmlSignatureVerifier)?.ReferenceTime;
+
     /// <summary>The member state lists, in pointer order.</summary>
     public IReadOnlyList<TrustedListEntry> MemberLists => _entries;
 
@@ -148,7 +153,16 @@ public sealed class TrustedListSet
         TrustedListSignatureResult lotlSig = options.Verifier.Verify(lotlBytes, options.ListOfListsSigners);
         bool lotlOk = lotlSig.Status == TrustedListSignatureStatus.Valid;
         bool lotlUsed = lotlOk || (!options.RequireValidSignatures && lotlSig.Status == TrustedListSignatureStatus.NotVerified);
-        var top = new TrustedListEntry(null, lotl, lotlSig, lotlUsed, lotlUsed ? null : "The list of lists signature is " + lotlSig.Status + ": " + lotlSig.Reason);
+        string? problem = lotlUsed ? null : "The list of lists signature is " + lotlSig.Status + ": " + lotlSig.Reason;
+        // TS 119 615 PRO-4.1.4-13: processing stops at an expired list of lists, so neither it nor the lists it points to are used.
+        bool expired = options.Verifier is TrustedListXmlSignatureVerifier verifier && lotl.NextUpdate is { } due && due < verifier.ReferenceTime;
+        if (expired)
+        {
+            lotlOk = lotlUsed = false;
+            problem = "LOTL_NEXTUPDATE_PASSED: the list of lists was due to be replaced on " + lotl.NextUpdate!.Value.ToString("u", System.Globalization.CultureInfo.InvariantCulture) + ".";
+        }
+
+        var top = new TrustedListEntry(null, lotl, lotlSig, lotlUsed, problem);
 
         var entries = ImmutableArray.CreateBuilder<TrustedListEntry>();
         int n = 0;
@@ -181,8 +195,8 @@ public sealed class TrustedListSet
             TrustedListSignatureResult sig = lotlOk
                 ? options.Verifier.Verify(bytes.Value, p.SigningCertificates)
                 : new(TrustedListSignatureStatus.NotVerified, "The list of lists is not verified, so its pointers are not trusted.");
-            bool used = sig.Status == TrustedListSignatureStatus.Valid || (!options.RequireValidSignatures && sig.Status == TrustedListSignatureStatus.NotVerified);
-            entries.Add(new TrustedListEntry(p, list, sig, used, used ? null : "The signature is " + sig.Status + ": " + sig.Reason));
+            bool used = !expired && (sig.Status == TrustedListSignatureStatus.Valid || (!options.RequireValidSignatures && sig.Status == TrustedListSignatureStatus.NotVerified));
+            entries.Add(new TrustedListEntry(p, list, sig, used, used ? null : expired ? "The list of lists has expired." : "The signature is " + sig.Status + ": " + sig.Reason));
         }
 
         return new TrustedListSet(top, entries.ToImmutable(), options);
@@ -264,6 +278,11 @@ public sealed class TrustedListTrustSource : ITrustSource
     public IReadOnlyList<TrustAnchor> GetAnchors(DateTimeOffset at)
     {
         var anchors = new List<TrustAnchor>();
+        if (_set.IsExpiredAt(at))
+        {
+            return anchors;
+        }
+
         foreach (TrustedList list in _set.UsedLists)
         {
             foreach (var (_, service) in list.Services)

@@ -79,6 +79,42 @@ public class GpgAgentInteropTests : IClassFixture<GpgAgentFixture>
 
     // ---- messages encrypted to the agent's keys ----
 
+    // Whatever an extra RSA session-key packet decrypts to in the agent, the genuine one still opens the message (RFC 9580 §13.5).
+    [Theory]
+    [InlineData("wrong-key")]
+    [InlineData("short-block")]
+    [InlineData("empty-block")]
+    [InlineData("bad-padding")]
+    [InlineData("not-below-the-modulus")]
+    public void AnExtraSessionKeyPacketDoesNotChangeWhatTheAgentOpens(string form)
+    {
+        byte[] plain = "a secret for the key in the agent\n"u8.ToArray();
+        (int ec, byte[] message, string ee) = _f.GpgRun(plain, "--trust-model", "always", "--recipient", _f.Key("rsa").Fingerprint, "--encrypt");
+        Assert.True(ec == 0, ee);
+
+        PgpCertificate cert = Cert("rsa");
+        PgpKey subkey = cert.Keys.Single(k => !k.IsPrimary);
+        ReadOnlySpan<byte> n = subkey.Packet.Material.Values[0].Span;
+        using var rsa = RSA.Create(new RSAParameters { Modulus = n.ToArray(), Exponent = subkey.Packet.Material.Values[1].ToArray() });
+        byte[] value = form switch
+        {
+            "wrong-key" => rsa.Encrypt([9, .. new byte[32], 0, 0], RSAEncryptionPadding.Pkcs1),
+            "short-block" => rsa.Encrypt([9], RSAEncryptionPadding.Pkcs1),
+            "empty-block" => rsa.Encrypt([], RSAEncryptionPadding.Pkcs1),
+            "bad-padding" => Enumerable.Repeat((byte)0x11, n.Length - 1).ToArray(),
+            _ => Enumerable.Repeat((byte)0xFF, n.Length).ToArray(),
+        };
+        // A version 3 packet: version, key ID, RSA, then the ciphertext as a multiprecision integer.
+        byte[] body = [3, .. subkey.KeyId, 1, (byte)((value.Length * 8) >> 8), (byte)(value.Length * 8), .. value];
+        byte[] input = [0xC1, 0xFF, 0, 0, (byte)(body.Length >> 8), (byte)body.Length, .. body, .. message];
+
+        using GpgAgentKey agentKey = Client().GetKey(_f.Key("rsa").EncryptGrip);
+        using PgpSecretKey external = PgpSecretKey.FromExternalKey(subkey, agentKey);
+        using var output = new MemoryStream();
+        PgpMessageReader.Read(new MemoryStream(input), output, new PgpReadOptions { Now = DateTimeOffset.UtcNow, ExternalKeys = [external] });
+        Assert.Equal(plain, output.ToArray());
+    }
+
     [Theory]
     [MemberData(nameof(Keys))]
     public void AMessageGpgEncryptedToTheKeyDecryptsThroughTheAgent(string name)

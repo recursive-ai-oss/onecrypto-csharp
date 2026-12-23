@@ -21,6 +21,9 @@ internal static class XmlAlgorithms
     public const string ExcC14nComments = "http://www.w3.org/2001/10/xml-exc-c14n#WithComments";
 
     public const string Enveloped = "http://www.w3.org/2000/09/xmldsig#enveloped-signature";
+    /// <summary>The OPC relationships transform (ECMA-376-2 §10.5.8.2), accepted only in a manifest reference.</summary>
+    internal const string RelationshipTransform = "http://schemas.openxmlformats.org/package/2006/RelationshipTransform";
+
     public const string XPathFilter2 = "http://www.w3.org/2002/06/xmldsig-filter2";
     public const string Base64 = "http://www.w3.org/2000/09/xmldsig#base64";
     public const string XPath = "http://www.w3.org/TR/1999/REC-xpath-19991116";

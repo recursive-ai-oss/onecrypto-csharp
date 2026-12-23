@@ -368,6 +368,16 @@ public class TrustDbTests
         Assert.False(TrustDb.TryParse(bad, out _, out f));
         Assert.Equal(GnuPGError.BadHeader, f.Error);
     }
+
+    [Fact]
+    public void AnotherTrustDatabaseVersionIsNotRead()
+    {
+        byte[] db = File.ReadAllBytes(GnuPGHomes.Dir("2.4.8", "main", "trustdb.gpg"));
+        Assert.Equal(3, db[4]);
+        db[4] = 4;
+        Assert.False(TrustDb.TryParse(db, out _, out GnuPGFailure f));
+        Assert.Equal(GnuPGError.Unsupported, f.Error);
+    }
 }
 
 public sealed class GnuPGHomeDirectoryTests

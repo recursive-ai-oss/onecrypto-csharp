@@ -56,19 +56,19 @@ chk "reissue: ML-KEM key parses" $OPENSSL pkey -in enc.pq.key.pem -noout
 echo "== re-sign =="
 echo "pay the invoice" > msg.txt
 $OPENSSL cms -sign -in msg.txt -signer sig.pem -inkey sig.key -outform DER -out signed.p7m -nodetach -binary 2>/dev/null
-fix re-sign signed.p7m --to ml-dsa-65 --apply >/dev/null
+fix re-sign signed.p7m --to ml-dsa-65 --apply --verify-cert sig.pem >/dev/null
 chk "re-sign: OpenSSL verifies both signers of the attached message" $OPENSSL cms -verify -inform DER -in signed.pq.p7m -noverify -binary -out out.txt
 cmp -s out.txt msg.txt && ok "re-sign: content unchanged" || no "re-sign: content changed"
 $OPENSSL cms -sign -in msg.txt -signer sig.pem -inkey sig.key -outform DER -out detached.p7s -binary 2>/dev/null
-fix re-sign detached.p7s --content msg.txt --to ml-dsa-65 --apply >/dev/null
+fix re-sign detached.p7s --content msg.txt --to ml-dsa-65 --apply --verify-cert sig.pem >/dev/null
 chk "re-sign: OpenSSL verifies the detached message against the content" $OPENSSL cms -verify -inform DER -in detached.pq.p7s -content msg.txt -noverify -binary -out /dev/null
-fix re-sign signed.p7m --to ml-dsa-65 --replace --apply --out signed.replaced.p7m >/dev/null
+fix re-sign signed.p7m --to ml-dsa-65 --replace --apply --verify-cert sig.pem --out signed.replaced.p7m >/dev/null
 chk "re-sign --replace: OpenSSL verifies the new signature alone" $OPENSSL cms -verify -inform DER -in signed.replaced.p7m -noverify -binary -out /dev/null
 # The default of the standard policy is composite ML-DSA-65 with Ed25519 (a draft algorithm OpenSSL does not verify): OpenSSL can only read the structure.
-fix re-sign signed.p7m --apply --out signed.composite.p7m >/dev/null
+fix re-sign signed.p7m --apply --verify-cert sig.pem --out signed.composite.p7m >/dev/null
 chk "re-sign (default, composite): OpenSSL parses the message" $OPENSSL cms -cmsout -print -inform DER -in signed.composite.p7m -out /dev/null
 perl -pe 's/invoice/invoicX/' signed.p7m > bad.p7m
-fix re-sign bad.p7m --apply >/dev/null 2>&1; [ ! -e bad.pq.p7m ] && ok "re-sign: a damaged original writes nothing" || no "re-sign: a damaged original produced output"
+fix re-sign bad.p7m --apply --verify-cert sig.pem >/dev/null 2>&1; [ ! -e bad.pq.p7m ] && ok "re-sign: a damaged original writes nothing" || no "re-sign: a damaged original produced output"
 
 echo "== re-encrypt =="
 $OPENSSL cms -encrypt -in msg.txt -aes-256-cbc -binary -recip enc.pem -outform DER -out enveloped.p7m 2>/dev/null
@@ -90,7 +90,7 @@ chk "rotate: the new key is ED25519" bash -c "ssh-keygen -l -f id_rsa.pq | grep 
 
 echo "== re-sign (PDF) =="
 cp "$root/testdata/scan/pdf/signed-rsa2048.pdf" doc.pdf
-fix re-sign doc.pdf --to ml-dsa-65 --apply >/dev/null
+fix re-sign doc.pdf --to ml-dsa-65 --apply --verify-cert "$root/testdata/scan/x509/rsa2048-sha256.pem" >/dev/null
 if command -v pdfsig >/dev/null; then
   n=$(pdfsig doc.pq.pdf 2>&1 | grep -c '^Signature #')
   [ "$n" = 2 ] && ok "re-sign PDF: pdfsig lists 2 signatures" || no "re-sign PDF: pdfsig lists $n signatures"

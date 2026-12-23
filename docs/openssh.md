@@ -32,6 +32,8 @@ For old network equipment only: 1024-bit p and 160-bit q, SHA-1, on the platform
 - Nothing is permitted unless asked for. `SshCertificateOption.StandardUserExtensions` is the set `ssh-keygen` adds by default.
 - The signature is verified before the certificate is returned, so a faulty remote signer is caught.
 
+`SshCertificate.VerifySignature` follows the same size limits and algorithm rules under `CryptoPolicy.Standard`, security-key CAs included. A valid signature alone does not make a certificate acceptable: the XML documentation of that method lists what else to check.
+
 `SshCertificate.Parse` refuses a certificate over 256 KiB, more than 256 principals (the most `ssh-keygen` issues), a key id or principal that is not UTF-8 or holds a NUL, and options that are repeated or out of order. Parsing does not check the signature, the validity, the principals or the critical options, or whether the CA is trusted: those are the verifier's.
 
 ## Key revocation lists
@@ -43,6 +45,8 @@ A certificate is revoked when its certified key or its CA's key is revoked (in f
 **A list that cannot be read in full is an error, never a partial answer.** Unknown sections, unknown certificate subsections, unknown critical extensions, ranges holding serial 0, reversed ranges and wrong fingerprint lengths all fail the parse. Callers must treat a failed parse as "may be revoked".
 
 The format is not authenticated. OpenSSH no longer writes signature sections; they are skipped **unverified** (`HasUnverifiedSignature`), as `ssh-keygen` 10.6 does. Get lists over a trusted channel, or sign the file with SSHSIG.
+
+A list is refused whole when it holds an entry that would wrongly revoke nothing: a CA key or listed key of a known type that is malformed or goes by another name (`rsa-sha2-256`, `rsa-sha2-512`, the WebAuthn name, a certificate type name), or a key id with a NUL or bytes that are not UTF-8. OpenSSH loads some of these. A key or CA key of a type that is not read here at all (a newer algorithm) is kept, and written again by `SshKrlBuilder.From`: no login or certificate with such a key is accepted here, so the entry loses nothing. The builder refuses a NUL in any text it writes.
 
 Limits (`SshKrlLimits`): 32 MiB and 4,000,000 records. A serial bitmap has at most 16384 bits, the most OpenSSH reads.
 

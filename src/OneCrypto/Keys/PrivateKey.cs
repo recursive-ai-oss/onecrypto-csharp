@@ -18,11 +18,20 @@ namespace RecursiveAI.OneCrypto.Keys;
 public static class PrivateKey
 {
     /// <summary>Wraps an RSA private key: PKCS #1 v1.5 and PSS signatures (SHA-1, SHA-256, SHA-384, SHA-512), PKCS #1 v1.5 and OAEP decryption.</summary>
+    /// <remarks>
+    /// The key counts as held elsewhere (operating system, token or provider), whatever it is, one from <c>RSA.Create()</c> included: the object does
+    /// not say. CMS RSA PKCS #1 v1.5 decryption uses it once for each recipient info, does not export it, and leaves a small timing difference between a
+    /// well-formed and a badly formed block. A key the library loads from its bytes (<see cref="Crypto.Load(ReadOnlySpan{byte}, Func{string, string?}?)"/>)
+    /// or generates is in memory and avoids it (docs/cms.md).
+    /// </remarks>
     public static IRsaKey FromRsa(RSA key, bool ownsKey = false)
     {
         ArgumentNullException.ThrowIfNull(key);
-        return new RsaBackend(key, ownsKey);
+        return new RsaBackend(key, ownsKey, inMemory: false);
     }
+
+    // For an RSA object this library built itself, from key bytes or by generating it: the private key is in this process's memory.
+    internal static IRsaKey FromOwnRsa(RSA key, bool ownsKey = true) => new RsaBackend(key, ownsKey, inMemory: true);
 
     /// <summary>
     /// Builds an RSA private key from its integer components, big-endian magnitudes (leading zeros allowed), and wraps it. The CRT exponents
@@ -84,7 +93,7 @@ public static class PrivateKey
                 throw;
             }
 
-            return new RsaBackend(rsa, true);
+            return new RsaBackend(rsa, true, inMemory: true);
         }
         finally
         {
@@ -222,6 +231,11 @@ public static class PrivateKey
     /// The private key of a certificate the platform holds (a PFX loaded with its key, or an entry in the user's store or keychain). The key stays in the
     /// platform's handle, and the platform's own PIN or consent prompts, if any, are passed through to the user. The returned key owns its handle.
     /// </summary>
+    /// <remarks>
+    /// An RSA key from here counts as held elsewhere: CMS RSA PKCS #1 v1.5 decryption uses it once for each recipient info and leaves a small timing
+    /// difference. A refused PIN prompt can look like a wrong key; with CBC content that gives unrelated octets about once in 256 (docs/cms.md). Loading
+    /// the key's bytes with <see cref="Crypto.Load(ReadOnlySpan{byte}, Func{string, string?}?)"/> instead avoids both.
+    /// </remarks>
     /// <returns>An <see cref="IRsaKey"/> for RSA, an <see cref="ISigningKey"/> for ECDSA certificates.</returns>
     /// <exception cref="ArgumentException">The certificate has no private key, or its key type is not RSA or ECDSA.</exception>
     /// <exception cref="CryptographicException">The platform refused access to the key.</exception>
@@ -236,7 +250,7 @@ public static class PrivateKey
         switch (Certificate.FromX509Certificate2(certificate).PublicKey.KeyAlgorithm)
         {
             case KeyAlgorithm.Rsa or KeyAlgorithm.RsaPss:
-                return new RsaBackend(certificate.GetRSAPrivateKey() ?? throw NoKey(), true);
+                return new RsaBackend(certificate.GetRSAPrivateKey() ?? throw NoKey(), true, inMemory: false);
             case KeyAlgorithm.EllipticCurve:
                 return new EcdsaBackend(certificate.GetECDsaPrivateKey() ?? throw NoKey(), true);
             default:
@@ -491,12 +505,15 @@ public static class PrivateKey
 
     private static bool Sha(HashAlgorithmName h) => h == HashAlgorithmName.SHA1 || h == HashAlgorithmName.SHA256 || h == HashAlgorithmName.SHA384 || h == HashAlgorithmName.SHA512;
 
-    private sealed class RsaBackend : Backend<RSA>, IRsaKey
+    private sealed class RsaBackend : Backend<RSA>, IRsaKey, ILocalRsaKey
     {
-        public RsaBackend(RSA key, bool owns)
+        public RsaBackend(RSA key, bool owns, bool inMemory)
             : base(key, owns, PublicKeyInfo.FromAsymmetricAlgorithm(key), KeyCapabilities.Sign | KeyCapabilities.Decrypt)
         {
+            InMemory = inMemory;
         }
+
+        public bool InMemory { get; }
 
         public SignatureSpec DefaultSpec => SignatureSpec.DefaultFor(PublicKey);
 
@@ -534,7 +551,73 @@ public static class PrivateKey
                 throw new NotSupportedException($"An RSA key cannot decrypt with {spec}.");
             }
 
-            return Key.Decrypt(ciphertext, spec.Kind == DecryptionKind.RsaPkcs1 ? RSAEncryptionPadding.Pkcs1 : RSAEncryptionPadding.CreateOaep(spec.Hash));
+            try
+            {
+                return Key.Decrypt(ciphertext, spec.Kind == DecryptionKind.RsaPkcs1 ? RSAEncryptionPadding.Pkcs1 : RSAEncryptionPadding.CreateOaep(spec.Hash));
+            }
+            catch (CryptographicException e) when (!CmsDecryptionKey.IsUserCancelled(e))
+            {
+                // IDecryptionKey: a failed decryption is a CryptographicException that does not say why (RFC 8017 §7.2.2).
+                throw new CryptographicException("The ciphertext could not be decrypted.");
+            }
+        }
+
+        public byte[]? DecryptPkcs1Uniformly(ReadOnlySpan<byte> ciphertext)
+        {
+            Live();
+            // Both blocks are made first, whichever is used.
+            byte[] opens = Key.Encrypt(RandomNumberGenerator.GetBytes(32), RSAEncryptionPadding.Pkcs1);
+            byte[] fails = RandomNumberGenerator.GetBytes(opens.Length);
+            fails[0] = 0;
+            byte[]? plain = TryDecryptPkcs1(ciphertext);
+            byte[]? other = TryDecryptPkcs1(plain is null ? opens : fails);
+            // Those two are one success and one failure in an order that follows the block. A failure and a success in a fixed order come after them,
+            // so that what runs next does not start from a state that order left behind.
+            byte[]? refused = TryDecryptPkcs1(fails);
+            byte[]? control = TryDecryptPkcs1(opens);
+            // A key that cannot open a block made for it a moment ago is not usable (access refused, provider gone): that says nothing about the ciphertext.
+            if (plain is null && (other is null || control is null))
+            {
+                throw new KeyUnavailableException();
+            }
+
+            CryptographicOperations.ZeroMemory(other);
+            CryptographicOperations.ZeroMemory(refused);
+            CryptographicOperations.ZeroMemory(control);
+            return plain;
+        }
+
+        private byte[]? TryDecryptPkcs1(ReadOnlySpan<byte> ciphertext)
+        {
+            try
+            {
+                return Key.Decrypt(ciphertext, RSAEncryptionPadding.Pkcs1);
+            }
+            catch (CryptographicException)
+            {
+                return null;
+            }
+        }
+
+        public bool TryGetStandInSecret(out byte[] secret)
+        {
+            secret = [];
+            Live();
+            try
+            {
+                RSAParameters p = Key.ExportParameters(includePrivateParameters: true);
+                secret = SHA256.HashData(p.D!);
+                foreach (byte[]? part in new[] { p.D, p.P, p.Q, p.DP, p.DQ, p.InverseQ })
+                {
+                    CryptographicOperations.ZeroMemory(part);
+                }
+
+                return true;
+            }
+            catch (Exception e) when (e is CryptographicException or NotSupportedException)
+            {
+                return false;
+            }
         }
     }
 
@@ -969,4 +1052,26 @@ public static class PrivateKey
             return Key.TryDeriveSharedSecret(X448PublicKey.FromBytes(peer.KeyBits.Span), secret) ? secret : throw new CryptographicException("The X448 shared secret is all zero (RFC 7748 §6.1).");
         }
     }
+}
+
+/// <summary>The platform holds the key but will not or cannot use it.</summary>
+internal sealed class KeyUnavailableException : CryptographicException
+{
+    public KeyUnavailableException()
+        : base("The RSA key could not be used for decryption.")
+    {
+    }
+}
+
+/// <summary>A platform RSA key, which offers what PKCS #1 v1.5 handling needs beyond <see cref="IDecryptionKey"/> when it is in memory.</summary>
+internal interface ILocalRsaKey
+{
+    /// <summary>True when the library built the key itself. Only then may the two members below be used: they use the key more than once, or export it.</summary>
+    bool InMemory { get; }
+
+    /// <summary>RSA PKCS #1 v1.5 decryption costing two successful and two failed private-key operations either way; null when the padding is wrong.</summary>
+    byte[]? DecryptPkcs1Uniformly(ReadOnlySpan<byte> ciphertext);
+
+    /// <summary>A secret derived from the private key; false when the key cannot be exported.</summary>
+    bool TryGetStandInSecret(out byte[] secret);
 }

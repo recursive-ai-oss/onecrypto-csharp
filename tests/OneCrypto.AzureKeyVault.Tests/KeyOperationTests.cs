@@ -246,10 +246,10 @@ public class KeyOperationTests
         var vault = new FakeVault();
         vault.AddRsa("rsa", 2048);
         var rsa = (AzureKeyVaultRsaKey)await Kit.Open(vault, "rsa");
-        AzureKeyVaultException e = Assert.Throws<AzureKeyVaultException>(() => rsa.Decrypt(new byte[256], DecryptionSpec.RsaOaep(HashAlgorithmName.SHA256)));
-        Assert.Equal(AzureKeyVaultOutcome.BadRequest, e.Outcome);
-        Assert.Equal(400, e.StatusCode);
-        Assert.Equal("BadParameter", e.ErrorCode);
+        // Exactly CryptographicException, with nothing of the service's answer in it (the IDecryptionKey contract).
+        CryptographicException e = Assert.Throws<CryptographicException>(() => rsa.Decrypt(new byte[256], DecryptionSpec.RsaOaep(HashAlgorithmName.SHA256)));
+        Assert.Null(e.InnerException);
+        await Assert.ThrowsAsync<CryptographicException>(() => rsa.DecryptAsync(new byte[256], DecryptionSpec.RsaPkcs1()).AsTask());
     }
 
     [Fact]

@@ -22,6 +22,11 @@ internal static class Program
             return KdfPeak.Run(args[1..]);
         }
 
+        if (args.Length > 0 && args[0] == "vector-paths")
+        {
+            return VectorPaths.Run();
+        }
+
         if (args.Length > 0 && args[0] == "sha-floor")
         {
             return ShaFloor.Run();

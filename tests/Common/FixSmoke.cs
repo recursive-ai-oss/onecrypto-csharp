@@ -42,7 +42,7 @@ internal static class FixSmoke
         using var mlDsa = FixKeys.Generate(FixTarget.MlDsa65);
         FixResult withNew = CertificateFix.Reissue(sigCert, FixTarget.MlDsa65, new ReissueOptions { Now = Now, Key = mlDsa, SelfSigned = true });
         Certificate newSigner = Certificate.FromPem(System.Text.Encoding.ASCII.GetString(withNew.Files["certificate"]));
-        FixResult resigned = CmsFix.ReSign(signed.Encoded, newSigner, mlDsa.Signing!, new ReSignOptions { Now = Now });
+        FixResult resigned = CmsFix.ReSign(signed.Encoded, newSigner, mlDsa.Signing!, new ReSignOptions { Now = Now, VerifyCertificates = [sigCert] });
         SignedData both = SignedData.Parse(resigned.Files["message"]);
         if (both.Signers.Count != 2 || !both.Verify(new SignedDataVerifyOptions { ReferenceTime = Now }).IsValid)
         {

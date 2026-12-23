@@ -144,6 +144,9 @@ public sealed class SignerReport
     /// <summary>The reports of the countersignatures of this signature.</summary>
     public IReadOnlyList<SignerReport> Countersignatures { get; }
 
+    // A countersignature of this signer, or one below it, was not checked.
+    internal bool HasUnchecked { get; init; }
+
     /// <summary>The signing-time attribute, a claim of the signer and not a proof of time, or null when absent or unreadable.</summary>
     public DateTimeOffset? SigningTime { get; }
 
@@ -451,7 +454,7 @@ public sealed partial class SignedData
         {
             try
             {
-                reports.Add(VerifySigner(si, source, EncapsulatedContentType, pool, options, chain, 0));
+                reports.Add(VerifySigner(si, source, EncapsulatedContentType, pool, options, chain, 0, CmsCheckStatus.Passed));
             }
             catch (X509ParseException e)
             {
@@ -484,10 +487,17 @@ public sealed partial class SignedData
         return bad == 0 ? string.Empty : $" {bad} certificate(s) have a subjectKeyIdentifier extension that cannot be decoded and were not considered.";
     }
 
-    private static SignerReport VerifySigner(SignerInfo si, ContentSource source, string contentType, List<Certificate> pool, SignedDataVerifyOptions options, ValidationOptions? chain, int depth)
+    private static SignerReport VerifySigner(SignerInfo si, ContentSource source, string contentType, List<Certificate> pool, SignedDataVerifyOptions options, ValidationOptions? chain, int depth, CmsCheckStatus countersigned)
     {
         var checks = new List<CmsCheck>();
         bool counter = depth > 0;
+        if (counter)
+        {
+            // RFC 5652 §11.4: a countersignature attests to another signature, so it is worth nothing when that one does not hold.
+            checks.Add(countersigned == CmsCheckStatus.Passed
+                ? new CmsCheck("countersigned-signature", CmsCheckStatus.Passed, string.Empty, "RFC 5652 §11.4")
+                : new CmsCheck("countersigned-signature", countersigned, countersigned == CmsCheckStatus.Failed ? "The countersigned signature does not hold." : "The countersigned signature could not be checked.", "RFC 5652 §11.4"));
+        }
 
         // RFC 5652 §5.3: the signer identifier names the certificate whose key verifies the signature.
         Certificate? cert = null;
@@ -528,16 +538,17 @@ public sealed partial class SignedData
             signedData = CheckAttributes(si, checks, contentType, counter, contentDigest, digestOid, out signingTime);
             haveSignedData = !signedData.IsEmpty;
         }
-        else if (source.Direct is { } direct)
-        {
-            // RFC 5652 §5.4: without signed attributes the signature covers the content itself.
-            signedData = direct;
-            haveSignedData = true;
-            checks.Add(new CmsCheck("attributes", CmsCheckStatus.NotApplicable, "No signed attributes: the signature covers the content directly.", "RFC 5652 §5.4"));
-        }
         else
         {
-            checks.Add(new CmsCheck("attributes", CmsCheckStatus.Unsupported, "No signed attributes, and the content was streamed: the signature cannot be checked without the content bytes.", "RFC 5652 §5.4"));
+            ReadOnlyMemory<byte>? direct = source.Direct;
+            if (direct is { } content)
+            {
+                // RFC 5652 §5.4: without signed attributes the signature covers the content itself.
+                signedData = content;
+                haveSignedData = true;
+            }
+
+            checks.Add(CheckWithoutAttributes(contentType, counter, direct));
         }
 
         if (cert is not null)
@@ -575,22 +586,85 @@ public sealed partial class SignedData
         }
 
         var counters = new List<SignerReport>();
+        int claimed = si.UnsignedAttributes?.Where(static a => a.Oid == CmsOids.Countersignature).Sum(static a => a.Values.Count) ?? 0;
+        CmsCheckStatus own = SignatureState(checks, si.SignedAttributes is null && source.Direct is null);
         if (si.UnsignedAttributes is not null && depth < options.Limits.MaxCountersignatureDepth)
         {
             // RFC 5652 §11.4: a countersignature is made over the octets of the signature value of the signature it counters.
             var sigSource = new BufferedSource(si.Signature);
             foreach (SignerInfo cs in si.Countersignatures)
             {
-                counters.Add(VerifySigner(cs, sigSource, contentType, pool, options, chain, depth + 1));
+                counters.Add(VerifySigner(cs, sigSource, contentType, pool, options, chain, depth + 1, own));
             }
         }
 
-        if (counters.Count > 0)
+        // A countersignature that is past the depth limit or cannot be read is not checked, which leaves this signer undecided.
+        bool notAllChecked = claimed > counters.Count || counters.Any(static c => c.HasUnchecked);
+        if (claimed > 0)
         {
-            checks.Add(new CmsCheck("countersignatures", CountersignaturesSound(counters) ? CmsCheckStatus.Passed : CmsCheckStatus.Failed, CountersignaturesSound(counters) ? string.Empty : "A countersignature is not valid.", "RFC 5652 §11.4"));
+            // Countersignatures left undecided only because this signature, or one further down, was not checked must not turn it into a failure.
+            CmsCheckStatus sound = !CountersignaturesSound(counters)
+                ? (own != CmsCheckStatus.Passed || counters.All(static c => c.HasUnchecked || Sound(c))) && counters.All(static c => c.Outcome != VerificationOutcome.Invalid)
+                    ? CmsCheckStatus.Unsupported
+                    : CmsCheckStatus.Failed
+                : claimed > counters.Count ? CmsCheckStatus.Unsupported : CmsCheckStatus.Passed;
+            string reason = sound == CmsCheckStatus.Passed ? string.Empty
+                : !notAllChecked || sound == CmsCheckStatus.Failed ? "A countersignature is not valid."
+                : claimed > counters.Count && depth >= options.Limits.MaxCountersignatureDepth ? $"A countersignature is past CmsLimits.MaxCountersignatureDepth ({options.Limits.MaxCountersignatureDepth}) and was not checked."
+                : "A countersignature could not be read or is past CmsLimits.MaxCountersignatureDepth, and was not checked.";
+            checks.Add(new CmsCheck("countersignatures", sound, reason, "RFC 5652 §11.4"));
         }
 
-        return new SignerReport(si, cert, checks, counters, signingTime, policyReport, chainReport);
+        return new SignerReport(si, cert, checks, counters, signingTime, policyReport, chainReport) { HasUnchecked = notAllChecked };
+    }
+
+    /// <summary>The rule for a signer that has no signed attributes; <paramref name="content"/> is null when it was streamed.</summary>
+    private static CmsCheck CheckWithoutAttributes(string contentType, bool counter, ReadOnlyMemory<byte>? content)
+    {
+        // RFC 5652 §5.3: signed attributes may be left out only for id-data. A countersignature has no content type of its own.
+        if (!counter && contentType != CmsOids.Data)
+        {
+            return new CmsCheck("attributes", CmsCheckStatus.Failed, "SignedData of a type other than id-data needs signed attributes.", "RFC 5652 §5.3");
+        }
+
+        if (content is not { } octets)
+        {
+            return new CmsCheck("attributes", CmsCheckStatus.Unsupported, "No signed attributes, and the content was streamed: the signature cannot be checked without the content bytes.", "RFC 5652 §5.4");
+        }
+
+        return SignedAttributeSet.Matches(octets.Span)
+            ? new CmsCheck("attributes", CmsCheckStatus.Failed, "The content is itself a set of signed attributes, so a signature over it cannot be taken as a signature over content.", "RFC 5652 §5.4")
+            : new CmsCheck("attributes", CmsCheckStatus.NotApplicable, "No signed attributes: the signature covers the content directly.", "RFC 5652 §5.4");
+    }
+
+    /// <summary>
+    /// Whether a signer's signature over what it signs holds: the worst of the rules that say so, leaving trust and policy aside.
+    /// <paramref name="streamed"/> marks a signature that could not be checked because the content it covers was not at hand.
+    /// </summary>
+    private static CmsCheckStatus SignatureState(List<CmsCheck> checks, bool streamed)
+    {
+        var state = streamed ? CmsCheckStatus.Unsupported : CmsCheckStatus.Passed;
+        foreach (CmsCheck c in checks)
+        {
+            // The "signature" rule also reports a failure when there was nothing to check it against.
+            if (c.Rule is not ("signer-certificate" or "digest-algorithm" or "attributes" or "content-type" or "message-digest" or "signature" or "countersigned-signature")
+                || (streamed && c.Rule == "signature"))
+            {
+                continue;
+            }
+
+            if (c.Status == CmsCheckStatus.Failed)
+            {
+                return CmsCheckStatus.Failed;
+            }
+
+            if (c.Status == CmsCheckStatus.Unsupported)
+            {
+                state = CmsCheckStatus.Unsupported;
+            }
+        }
+
+        return state;
     }
 
     /// <summary>Checks the signed attributes (RFC 5652 §5.3, §11) and returns the DER octets the signature covers, or empty when they cannot be formed.</summary>
@@ -795,6 +869,12 @@ public sealed partial class SignedData
             return new CmsCheck("algorithm-protection", CmsCheckStatus.NotApplicable, string.Empty, "RFC 6211 §3");
         }
 
+        // RFC 6211 §2: one value, and in a SignerInfo the signature algorithm, never the MAC algorithm with it.
+        if (a.Values.Count != 1)
+        {
+            return new CmsCheck("algorithm-protection", CmsCheckStatus.Failed, "The algorithm-protection attribute must have exactly one value.", "RFC 6211 §2");
+        }
+
         try
         {
             var r = new Asn1Reader(a.Values[0].Span, Asn1Rules.Ber);
@@ -806,7 +886,7 @@ public sealed partial class SignedData
                 // [1] IMPLICIT AlgorithmIdentifier: the same SEQUENCE under another tag.
                 byte[] sig = seq.ReadEncodedValue().ToArray();
                 sig[0] = 0x30;
-                ok &= AlgorithmIdentifier.Parse(sig).Equals(si.SignatureAlgorithm);
+                ok &= AlgorithmIdentifier.Parse(sig).Equals(si.SignatureAlgorithm) && !seq.HasData && !r.HasData;
             }
             else
             {
@@ -824,8 +904,9 @@ public sealed partial class SignedData
     }
 
     // A countersignature whose chain is good but whose revocation is unknown does not fail the rule; it shows in this signer's Outcome through the countersignature's own report.
-    private static bool CountersignaturesSound(IReadOnlyList<SignerReport> counters) =>
-        counters.All(static c => c.Outcome is VerificationOutcome.Valid or VerificationOutcome.RevocationUnknown);
+    private static bool CountersignaturesSound(IReadOnlyList<SignerReport> counters) => counters.All(Sound);
+
+    private static bool Sound(SignerReport counter) => counter.Outcome is VerificationOutcome.Valid or VerificationOutcome.RevocationUnknown;
 
     private static CmsCheck CheckKeyUsage(Certificate cert, SignedDataVerifyOptions options)
     {

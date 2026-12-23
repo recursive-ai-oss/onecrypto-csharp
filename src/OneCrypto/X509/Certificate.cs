@@ -356,9 +356,14 @@ public sealed class Certificate : IEquatable<Certificate>
             return new(SignatureStatus.Invalid, outer.Name, "The signature BIT STRING has unused bits.", "RFC 5280 §4.1.1.3");
         }
 
-        return policy is null
-            ? issuerKey.VerifySignature(outer, _tbs.Span, _signature.Span, platformPq)
-            : issuerKey.VerifySignature(outer, _tbs.Span, _signature.Span, policy, at);
+        if (policy is null)
+        {
+            return issuerKey.VerifySignature(outer, _tbs.Span, _signature.Span, platformPq);
+        }
+
+        // A certificate signature is a PKI signature, which the policy judges by its own dates (CryptoUse.VerifyPki).
+        SignatureVerification v = SignatureAlgorithms.Verify(issuerKey, outer, _tbs.Span, _signature.Span, policy.FipsMode);
+        return PublicKeyInfo.WithPolicy(v, policy.CheckSignature(outer, issuerKey, Policy.CryptoUse.VerifyPki, at));
     }
 
     /// <summary>Checks this certificate's signature with the public key of <paramref name="issuer"/>.</summary>

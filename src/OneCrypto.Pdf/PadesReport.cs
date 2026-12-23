@@ -156,7 +156,7 @@ public sealed class PadesSignatureReport
 
     /// <summary>
     /// True when OnePDF's verdict is valid, every rule the bridge evaluated passed or only warned, <em>and</em> revocation is settled: <see cref="Outcome"/> is
-    /// <see cref="VerificationOutcome.Valid"/>. The bridge adds rules to OnePDF's; it never turns one of OnePDF's failures into a pass. A signature whose chain
+    /// <see cref="VerificationOutcome.Valid"/>. The bridge adds rules to OnePDF's; it never turns one of OnePDF's failures into a pass. A later visible signature counts only if its signer leads to a root certificate among the trust anchors, and never if it is EdDSA or ML-DSA. A signature whose chain
     /// or time-stamp authority has no revocation data is not valid here; it is <see cref="VerificationOutcome.RevocationUnknown"/>, with <see cref="Level"/> intact.
     /// </summary>
     public bool IsValid => Outcome == VerificationOutcome.Valid;
@@ -272,7 +272,10 @@ public sealed class PadesVerifyOptions
     /// <summary>Require the signer certificate to permit signing documents, as OnePDF does (default true).</summary>
     public bool RequireSigningKeyUsage { get; init; } = true;
 
-    /// <summary>Compare the signed revision with later ones (default true).</summary>
+    /// <summary>
+    /// Compare the signed revision with later ones (default true). When false, a file changed or added to after signing can't be checked and its signatures are not valid; only a
+    /// file with no later revisions keeps its result.
+    /// </summary>
     public bool AnalyzeModifications { get; init; } = true;
 
     /// <summary>Validation limits for the path validator.</summary>

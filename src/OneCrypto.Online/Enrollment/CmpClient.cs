@@ -31,7 +31,9 @@ public sealed class CmpOptions
     public DistinguishedName? Recipient { get; init; }
 
     /// <summary>
-    /// The certificates a signature-protected response may be signed by, or issued by (one level). A response whose signer is not pinned this way is refused. Not used for MAC protection.
+    /// Whom a signature-protected response may be signed by. A certificate listed here may sign (with the digitalSignature key usage, if it has a key usage and is not a CA
+    /// certificate; RFC 9483 §3.5). Any other signer needs a valid path to a CA certificate listed here, and must be a CA certificate itself or carry the extended key usage
+    /// id-kp-cmcRA or id-kp-cmcCA (RFC 9810 §4.5), with digitalSignature if it has a key usage and is not a CA certificate. A server whose certificate has neither is accepted by listing that certificate. Not used for MAC protection.
     /// </summary>
     public IReadOnlyList<Certificate> TrustedServerCertificates { get; init; } = [];
 

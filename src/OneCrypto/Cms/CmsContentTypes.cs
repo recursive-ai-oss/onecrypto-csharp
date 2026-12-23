@@ -259,9 +259,10 @@ public sealed partial class AuthEnvelopedData
         }
 
         CmsPolicyChecks.BeforeDecrypt(options, cipher, key);
-        if (!RecipientOpener.TryOpen(RecipientInfos, key, cipher.KeyBytes, options, out byte[] cek, out bool real, out bool matched))
+        OpenedKeys opened = RecipientOpener.Open(RecipientInfos, key, cipher.KeyBytes, cipher.KeyBytes, RecipientOpener.MaxTrials, options);
+        if (opened.Keys.Count == 0)
         {
-            throw matched ? EnvelopedData.DecryptionFailed("AuthEnvelopedData") : new CmsParseException("AuthEnvelopedData", CmsError.NoMatchingRecipient, "no recipient info matches the key");
+            throw opened.Matched ? EnvelopedData.DecryptionFailed("AuthEnvelopedData") : new CmsParseException("AuthEnvelopedData", CmsError.NoMatchingRecipient, "no recipient info matches the key");
         }
 
         // RFC 5083 §2.2: the associated data is the DER of the authenticated attributes with the SET OF tag; received bytes are retagged, not re-encoded.
@@ -271,7 +272,8 @@ public sealed partial class AuthEnvelopedData
         {
             aad = DerWriter.Retag(_authAttrsEncoded.ToArray(), 0x31);
             CmsAttributeEntry? ct = CmsAttributeEntry.Find(AuthenticatedAttributes, CmsOids.ContentType);
-            attrsOk = ct is { Values.Count: 1 } && ct.Values[0].Span.SequenceEqual(DerWriter.Oid(EncryptedContentType));
+            attrsOk = ct is { Values.Count: 1 } && ct.Values[0].Span.SequenceEqual(DerWriter.Oid(EncryptedContentType))
+                && AuthenticatedAttributes.Count(static a => a.Oid == CmsOids.ContentType) == 1;
         }
         else if (EncryptedContentType != CmsOids.Data)
         {
@@ -279,13 +281,19 @@ public sealed partial class AuthEnvelopedData
         }
 
         byte[] plaintext = [];
-        bool ok = MessageAuthenticationCode.Length == tagBytes
-            && CmsCiphers.TryDecryptAead(cipher, cek, nonce, EncryptedContent.Span, MessageAuthenticationCode.Span, aad, out plaintext);
-        CryptographicOperations.ZeroMemory(cek);
-        if (!ok || !real || !attrsOk)
+        bool ok = false;
+        foreach (byte[] cek in opened.Keys)
+        {
+            // Several keys only when the key came without a certificate and more than one recipient could be it: the tag says which.
+            ok = ok || (MessageAuthenticationCode.Length == tagBytes
+                && CmsCiphers.TryDecryptAead(cipher, cek, nonce, EncryptedContent.Span, MessageAuthenticationCode.Span, aad, out plaintext));
+            CryptographicOperations.ZeroMemory(cek);
+        }
+
+        if (!ok || opened.Reject || !attrsOk)
         {
             CryptographicOperations.ZeroMemory(plaintext);
-            throw EnvelopedData.DecryptionFailed("AuthEnvelopedData");
+            throw EnvelopedData.DecryptionFailed("AuthEnvelopedData", opened);
         }
 
         return new CmsDecryptResult(plaintext, cipher.Name, authenticated: true);
@@ -460,6 +468,17 @@ public sealed class AuthenticatedData
             throw new NotSupportedException($"The MAC algorithm {options.MacAlgorithm} cannot be written.");
         }
 
+        // RFC 5652 §9.1: authenticated attributes may be left out only for id-data.
+        if (!options.AuthenticatedAttributes && options.ContentType != CmsOids.Data)
+        {
+            throw new ArgumentException("AuthenticatedData of a type other than id-data needs authenticated attributes (RFC 5652 §9.1).", nameof(options));
+        }
+
+        if (!options.AuthenticatedAttributes && SignedAttributeSet.Matches(content))
+        {
+            throw new ArgumentException("Content that is itself a set of attributes can only be authenticated with authenticated attributes (RFC 5652 §9.2).", nameof(content));
+        }
+
         byte[] key = RandomNumberGenerator.GetBytes(HashOutputBytes(hash));
         string digestOid = DigestOidFor(options.MacAlgorithm);
         byte[] macInput = content.ToArray();
@@ -513,6 +532,40 @@ public sealed class AuthenticatedData
 
     private static int HashOutputBytes(HashAlgorithmName h) => h == HashAlgorithmName.SHA384 ? 48 : h == HashAlgorithmName.SHA512 ? 64 : 32;
 
+    // RFC 6211 §2, §3: in AuthenticatedData the attribute repeats the digest and MAC algorithms and names no signature algorithm.
+    private CmsCheck? CheckMacAlgorithmProtection()
+    {
+        CmsAttributeEntry? a = CmsAttributeEntry.Find(AuthenticatedAttributes, CmsOids.CmsAlgorithmProtection);
+        if (a is null)
+        {
+            return null;
+        }
+
+        bool ok = false;
+        if (a.Values.Count == 1)
+        {
+            try
+            {
+                var r = new Asn1Reader(a.Values[0].Span, Asn1Rules.Ber);
+                Asn1Reader s = r.ReadSequence();
+                AlgorithmIdentifier digest = AlgorithmIdentifier.Parse(s.ReadEncodedValue().ToArray());
+                if (s.HasData && s.PeekTag() == Asn1Tag.Context(2))
+                {
+                    AlgorithmIdentifier mac = AlgorithmIdentifier.Parse(DerWriter.Retag(s.ReadEncodedValue().ToArray(), 0x30));
+                    ok = digest.Equals(DigestAlgorithm) && mac.Equals(MacAlgorithm) && !s.HasData && !r.HasData;
+                }
+            }
+            catch (Exception e) when (e is Asn1ParseException or X509ParseException)
+            {
+                // Reported below.
+            }
+        }
+
+        return ok
+            ? new CmsCheck("algorithm-protection", CmsCheckStatus.Passed, string.Empty, "RFC 6211 §3")
+            : new CmsCheck("algorithm-protection", CmsCheckStatus.Failed, "The algorithm-protection attribute is malformed or differs from the message's algorithms.", "RFC 6211 §3");
+    }
+
     /// <summary>
     /// Recovers the MAC key with <paramref name="key"/> and checks the MAC, and with attributes the content type and message digest too
     /// (RFC 5652 §9.2, §9.3). The MAC is compared in constant time.
@@ -538,9 +591,10 @@ public sealed class AuthenticatedData
         }
 
         CmsPolicyChecks.BeforeDecrypt(options, null, key);
-        if (!RecipientOpener.TryOpen(RecipientInfos, key, 0, options, out byte[] macKey, out _, out bool matched))
+        OpenedKeys opened = RecipientOpener.Open(RecipientInfos, key, 0, HashOutputBytes(hash), RecipientOpener.MaxTrials, options);
+        if (opened.Keys.Count == 0)
         {
-            checks.Add(new CmsCheck("recipient", CmsCheckStatus.Failed, matched ? "The MAC key could not be recovered." : "No recipient info matches the key.", "RFC 5652 §9.1"));
+            checks.Add(new CmsCheck("recipient", CmsCheckStatus.Failed, opened.Matched ? "The MAC key could not be recovered." : "No recipient info matches the key.", "RFC 5652 §9.1"));
             return new CmsIntegrityReport(checks);
         }
 
@@ -555,10 +609,30 @@ public sealed class AuthenticatedData
         if (AuthenticatedAttributes is null)
         {
             macInput = data.ToArray();
+            // RFC 5652 §9.1: authenticated attributes may be left out only for id-data.
+            if (ContentType != CmsOids.Data)
+            {
+                checks.Add(new CmsCheck("attributes", CmsCheckStatus.Failed, "AuthenticatedData of a type other than id-data needs authenticated attributes.", "RFC 5652 §9.1"));
+            }
+            else if (SignedAttributeSet.Matches(data))
+            {
+                checks.Add(new CmsCheck("attributes", CmsCheckStatus.Failed, "The content is itself a set of attributes, so a MAC over it cannot be taken as a MAC over content.", "RFC 5652 §9.2"));
+            }
         }
         else
         {
             macInput = DerWriter.Retag(_authAttrsEncoded.ToArray(), 0x31);
+            // RFC 5652 §11 allows one content-type and one message-digest; refusing every repeated type is stricter, and this library's choice.
+            if (AuthenticatedAttributes.Select(static a => a.Oid).Distinct().Count() != AuthenticatedAttributes.Count)
+            {
+                checks.Add(new CmsCheck("attributes", CmsCheckStatus.Failed, "An authenticated attribute appears more than once.", "RFC 5652 §11"));
+            }
+
+            if (CheckMacAlgorithmProtection() is { } protection)
+            {
+                checks.Add(protection);
+            }
+
             CmsAttributeEntry? ct = CmsAttributeEntry.Find(AuthenticatedAttributes, CmsOids.ContentType);
             checks.Add(ct is { Values.Count: 1 } && ct.Values[0].Span.SequenceEqual(DerWriter.Oid(ContentType))
                 ? new CmsCheck("content-type", CmsCheckStatus.Passed, string.Empty, "RFC 5652 §11.1")
@@ -576,9 +650,16 @@ public sealed class AuthenticatedData
                 : new CmsCheck("message-digest", CmsCheckStatus.Failed, "The message-digest attribute is missing or does not match the content.", "RFC 5652 §11.2"));
         }
 
-        byte[] expectedMac = Hmac(hash, macKey, macInput);
-        CryptographicOperations.ZeroMemory(macKey);
-        bool macOk = expectedMac.Length == Mac.Length && CryptographicOperations.FixedTimeEquals(expectedMac, Mac.Span);
+        // Several keys only when the key came without a certificate and more than one recipient could be it: the MAC says which.
+        bool macOk = false;
+        foreach (byte[] macKey in opened.Keys)
+        {
+            byte[] expectedMac = Hmac(hash, macKey, macInput);
+            CryptographicOperations.ZeroMemory(macKey);
+            macOk |= expectedMac.Length == Mac.Length && CryptographicOperations.FixedTimeEquals(expectedMac, Mac.Span);
+        }
+
+        macOk &= !opened.Reject;
         checks.Add(macOk
             ? new CmsCheck("mac", CmsCheckStatus.Passed, string.Empty, "RFC 5652 §9.2")
             : new CmsCheck("mac", CmsCheckStatus.Failed, "The MAC does not match.", "RFC 5652 §9.2"));
@@ -879,6 +960,12 @@ public sealed partial class CompressedData
         using (var z = new ZLibStream(ms, CompressionLevel.Optimal, leaveOpen: true))
         {
             z.Write(content);
+        }
+
+        // The platform writes nothing at all for no input; an empty zlib stream still has a header, a final block and a check value (RFC 1950 §2.2).
+        if (content.IsEmpty)
+        {
+            ms.Write([0x78, 0x9C, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01]);
         }
 
         byte[] body = DerWriter.Sequence(

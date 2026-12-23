@@ -148,7 +148,7 @@ public sealed class OpenPgpLimits
     /// <summary>Largest body, in octets, that is read into memory as one packet. A streamed body is not limited. Default 16 MiB.</summary>
     public long MaxPacketBodyLength { get; init; } = 16L << 20;
 
-    /// <summary>Most packets <see cref="PacketParser"/> returns from one input. Default 1,048,576.</summary>
+    /// <summary>Most packets <see cref="PacketReader"/> and <see cref="PacketParser"/> read from one input. Default 1,048,576.</summary>
     public int MaxPackets { get; init; } = 1 << 20;
 
     /// <summary>Most subpackets in one hashed or unhashed area. Default 4,096.</summary>

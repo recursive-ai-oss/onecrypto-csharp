@@ -228,7 +228,7 @@ public static class Cms
     /// <summary>As <see cref="Decrypt(ReadOnlySpan{byte}, PkiIdentity, CryptoPolicy?, TimeProvider?)"/>, for a key from any backend.</summary>
     /// <param name="message">The DER (or BER) message.</param>
     /// <param name="key">The decryption or agreement key.</param>
-    /// <param name="certificate">The recipient's certificate, which lets the library find the recipient entry; null to try every entry.</param>
+    /// <param name="certificate">The recipient's certificate, which lets the library find the recipient entry. With null the entries are tried; for a message with several RSA PKCS #1 v1.5 entries that can fail, see <see cref="CmsDecryptOptions.RecipientIndex"/> and the certificate.</param>
     /// <param name="policy">Judges the cipher and the key; <see cref="CryptoPolicy.Standard"/> when null.</param>
     /// <param name="time">The clock for the policy's reference time; the system clock when null.</param>
     /// <returns>The plaintext.</returns>

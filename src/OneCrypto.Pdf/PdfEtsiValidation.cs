@@ -54,6 +54,11 @@ public static class PdfEtsiValidation
     /// <param name="policy">Judges every algorithm; <see cref="CryptoPolicy.Standard"/> when null.</param>
     /// <param name="time">The clock for the validation time; the system clock when null.</param>
     /// <returns>The results, the qualifications and the TS 119 102-2 report.</returns>
+    /// <remarks>
+    /// What was added to the file after each signature is checked by OnePDF (ISO 32000-2 §12.8), with <paramref name="trusted"/> as its anchors. A change it does not permit gives
+    /// TOTAL-FAILED / HASH_FAILURE; a change it could not check gives INDETERMINATE / SIG_CONSTRAINTS_FAILURE (EN 319 102-1 §5.2.8). The standard names no sub-indication for a
+    /// later change, so both choices are this library's. A later visible signature counts only if its signer leads to a root certificate among the trust anchors, and never if it is EdDSA or ML-DSA. The reason is in the result's constraints (<c>PdfChangesAfterSigning</c>) and in the report.
+    /// </remarks>
     public static PdfEtsiReport ValidateEtsi(this PdfDocument document, IEnumerable<Certificate> trusted, TrustedListSet? trustedLists = null, CryptoPolicy? policy = null, TimeProvider? time = null)
     {
         ArgumentNullException.ThrowIfNull(document);
@@ -77,13 +82,25 @@ public static class PdfEtsiValidation
 
     /// <summary>The PDF-neutral view of the file's signatures and document time-stamps, for callers that use <see cref="PadesMapper"/> or <see cref="PadesValidator"/> directly.</summary>
     /// <param name="document">The document.</param>
-    /// <returns>One view per signature or document time-stamp whose <c>/Contents</c> is not empty, in file order.</returns>
+    /// <returns>One view per signature or document time-stamp, in file order; a signature with an empty <c>/Contents</c> does not pass.</returns>
+    /// <remarks>
+    /// The views carry OnePDF's check of what was added after each signature (see <see cref="ValidateEtsi"/>). <see cref="PadesValidator"/> makes it with the trust anchors of the
+    /// policy you give it; <see cref="PadesMapper"/> has none, so there a later visible signature is not counted and the earlier one does not pass. Views rebuilt by the caller from
+    /// these lose the check, and their results warn that later changes were not checked.
+    /// </remarks>
     public static IReadOnlyList<PadesSignatureView> ToPadesViews(this PdfDocument document)
     {
         ArgumentNullException.ThrowIfNull(document);
+        return Views(document, DssStore.Read(document));
+    }
+
+    private static IReadOnlyList<PadesSignatureView> Views(PdfDocument document, DssStore dss)
+    {
+        // Certificates of the file help to build a path; only the caller's anchors end one.
+        Certificate[] stored = [.. dss.Certificates.Select(static c => c.Value)];
         return
         [
-            .. document.GetSignatures().Where(static s => !s.Contents.IsEmpty).Select(static s => new PadesSignatureView
+            .. document.GetSignatures().Select(s => new PadesSignatureView
             {
                 FieldName = s.FieldName,
                 SubFilter = s.SubFilter ?? string.Empty,
@@ -91,6 +108,16 @@ public static class PdfEtsiValidation
                 OpenSignedData = s.OpenSignedData,
                 // A document time-stamp covers the signatures that end before its own byte range's second part starts (ISO 32000-2 §12.8.5).
                 Position = s.ByteRange is { Count: 4 } r ? r[2] : long.MaxValue,
+                CheckChanges = trust =>
+                {
+                    var onePdf = new PdfSignatureVerifyOptions
+                    {
+                        TrustAnchors = PdfChanges.ToX509(trust.Anchors),
+                        ExtraCertificates = PdfChanges.ToX509(stored.Concat(trust.Intermediates)),
+                        ValidationTime = trust.At,
+                    };
+                    return PdfChanges.Check(s, onePdf);
+                },
             }),
         ];
     }
@@ -108,10 +135,35 @@ public static class PdfEtsiValidation
             Crypto = policy ?? CryptoPolicy.Standard,
             ExtraCertificates = certificates,
         };
-        IReadOnlyList<SignatureValidationInput> inputs = PadesMapper.ToInputs(ToPadesViews(document), material);
-        SignatureValidationResult[] results = [.. inputs.Select(i => SignatureValidator.Validate(i, validationPolicy, at))];
+        SignatureValidationResult[] results = PadesValidator.Validate(Views(document, dss), material, validationPolicy, at);
         SignatureQualification?[] qualifications = [.. results.Select(r => lists is null ? null : Qualifier.Conclude(r, lists))];
         XDocument? report = results.Length == 0 ? null : ValidationReportWriter.Build(results, lists is null ? null : qualifications);
+        if (report is not null)
+        {
+            AddChangeReasons(report, results);
+        }
+
         return new PdfEtsiReport(results, qualifications, report, dss.Warnings);
+    }
+
+    // TS 119 102-2 gives the status of a signature a place for further data (AssociatedValidationReportData), so the reason travels with the indication.
+    private static void AddChangeReasons(XDocument report, SignatureValidationResult[] results)
+    {
+        XElement root = report.Root!;
+        XNamespace vr = root.Name.Namespace;
+        XElement[] reports = [.. root.Elements(vr + "SignatureValidationReport")];
+        for (int i = 0; i < results.Length; i++)
+        {
+            if (results[i].Constraints.FirstOrDefault(static c => c.Name == PadesChanges.ConstraintName) is not { } change)
+            {
+                continue;
+            }
+
+            reports[i].Element(vr + "SignatureValidationStatus")!.Add(new XElement(vr + "AssociatedValidationReportData",
+                new XElement(vr + "AdditionalValidationReportData",
+                    new XElement(vr + "ReportData",
+                        new XElement(vr + "Type", "urn:recursiveai:onecrypto:reportdata:pdf-changes-after-signing"),
+                        new XElement(vr + "Value", change.Reason)))));
+        }
     }
 }

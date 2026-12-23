@@ -272,11 +272,24 @@ public class DecryptionReviewTests
         using CmsDecryptionKey key = kit.Key();
         var results = new List<CmsParseException>();
 
-        byte[] enc = ed.Encoded.ToArray();
+        // A damaged key transport gives a stand-in content key, and about one CBC message in 256 then decrypts to unrelated octets (docs/cms.md),
+        // so damage a different octet until a message is refused.
         byte[] wrapped = ((KeyTransRecipientInfo)ed.RecipientInfos[0]).EncryptedKey.ToArray();
-        int at = enc.AsSpan().IndexOf(wrapped);
-        enc[at + 7] ^= 0x10;
-        results.Add(Assert.Throws<CmsParseException>(() => EnvelopedData.Parse(enc).Decrypt(key)));
+        for (int i = 0; i < 8 && results.Count == 0; i++)
+        {
+            byte[] enc = ed.Encoded.ToArray();
+            enc[enc.AsSpan().IndexOf(wrapped) + 7 + i] ^= 0x10;
+            try
+            {
+                Assert.NotEqual(Content(64), EnvelopedData.Parse(enc).Decrypt(key));
+            }
+            catch (CmsParseException e)
+            {
+                results.Add(e);
+            }
+        }
+
+        Assert.Single(results);
 
         results.Add(Assert.Throws<CmsParseException>(() => Flip(ed, ed.EncryptedContent.Length - 17).Decrypt(key)));
         Assert.All(results, r => Assert.Equal(CmsError.DecryptionFailed, r.Error));

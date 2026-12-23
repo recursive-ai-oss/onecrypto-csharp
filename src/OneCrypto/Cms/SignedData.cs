@@ -63,7 +63,7 @@ public sealed class SignerInfo
     /// <summary>The first unsigned attribute of the type, or null.</summary>
     public CmsAttributeEntry? FindUnsigned(string oid) => CmsAttributeEntry.Find(UnsignedAttributes, oid);
 
-    /// <summary>The countersignatures in the unsigned attributes (RFC 5652 §11.4); values that are not SignerInfos are skipped.</summary>
+    /// <summary>The countersignatures in the unsigned attributes (RFC 5652 §11.4); values that are not SignerInfos are left out of this list, and verification reports the signer as undecided.</summary>
     public IReadOnlyList<SignerInfo> Countersignatures => _countersignatures ??= ReadCountersignatures();
 
     private List<SignerInfo> ReadCountersignatures()

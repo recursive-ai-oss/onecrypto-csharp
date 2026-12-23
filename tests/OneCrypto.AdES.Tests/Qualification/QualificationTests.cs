@@ -31,7 +31,12 @@ public class QualificationTests
 
     private static readonly Lazy<RSA> QcKey = new(() => RSA.Create(2048));
 
-    private static Certificate EndEntity(bool compliance, string[] types, bool sscd, bool policy = true)
+    // The listed CA's name and key under a certificate old enough to have issued before 2016.
+    private static readonly Lazy<CertificateAuthority> EarlierQcCa = new(static () => CertificateAuthority.CreateRoot(
+        QcCa.Value.Certificate.Subject, X509Signer.FromRsa(QcKey.Value, HashAlgorithmName.SHA256), At(2008, 1, 1), TimeSpan.FromDays(9000),
+        new CertificateAuthorityOptions { CrlUrls = ["http://pki.example.test/qc.crl"] }));
+
+    private static Certificate EndEntity(bool compliance, string[] types, bool sscd, bool policy = true, DateTimeOffset? notBefore = null, bool keyUsage = true)
     {
         var key = RSA.Create(2048);
         var ext = new List<Extension>();
@@ -61,19 +66,34 @@ public class QualificationTests
             ext.Add(Extension.Create(new CertificatePolicies([new PolicyInformation(QcPolicy, [])]), false));
         }
 
-        return QcCa.Value.Issue(PublicKeyInfo.FromAsymmetricAlgorithm(key), DistinguishedName.Create((KnownOids.CommonName, "Qualified Signer")), new CertificateIssueOptions
+        if (!keyUsage)
+        {
+            return CertificateBuilder.Create(new CertificateOptions
+            {
+                Subject = DistinguishedName.Create((KnownOids.CommonName, "Qualified Signer")),
+                PublicKey = PublicKeyInfo.FromAsymmetricAlgorithm(key),
+                NotBefore = At(2024, 1, 1),
+                NotAfter = At(2026, 1, 1),
+                Extensions = ext,
+            }, QcCa.Value.Certificate, X509Signer.FromRsa(QcKey.Value, HashAlgorithmName.SHA256));
+        }
+
+        return (notBefore is null ? QcCa : EarlierQcCa).Value.Issue(PublicKeyInfo.FromAsymmetricAlgorithm(key), DistinguishedName.Create((KnownOids.CommonName, "Qualified Signer")), new CertificateIssueOptions
         {
             Profile = CertificateProfile.SMime,
-            NotBefore = At(2024, 1, 1),
+            NotBefore = notBefore ?? At(2024, 1, 1),
             Validity = TimeSpan.FromDays(700),
             SubjectAlternativeNames = [GeneralName.Email("qes@example.test")],
             AdditionalExtensions = ext,
         });
     }
 
-    private static TrustedListSet Lists(string provider, params (string Status, string Start, string Extensions)[] states)
+    private static TrustedListSet Lists(string provider, params (string Status, string Start, string Extensions)[] states) =>
+        Lists(provider, "2027-01-01", states);
+
+    private static TrustedListSet Lists(string provider, string lotlNextUpdate, params (string Status, string Start, string Extensions)[] states)
     {
-        byte[] lotl = System.Text.Encoding.UTF8.GetBytes(SyntheticTl.Lotl("https://tl.example.test/xx.xml", Kit.Root.Certificate));
+        byte[] lotl = System.Text.Encoding.UTF8.GetBytes(SyntheticTl.Lotl("https://tl.example.test/xx.xml", Kit.Root.Certificate).Replace("2027-01-01", lotlNextUpdate, StringComparison.Ordinal));
         byte[] tl = System.Text.Encoding.UTF8.GetBytes(SyntheticTl.List(provider, QcCa.Value.Certificate, states));
         var pins = new PinnedHashVerifier();
         pins.Pin(lotl);
@@ -85,6 +105,19 @@ public class QualificationTests
     private static string Granted(string asi, string qualifiers) => SyntheticTl.Asi(asi) + qualifiers;
 
     private static readonly DateTimeOffset T = At(2025, 3, 1);
+
+    [Fact]
+    public void AnExpiredMemberStateListIsUsedWithAWarning()
+    {
+        // TS 119 615 PRO-4.2.4-10. The member list is due 2027-01-01, the list of lists a year later.
+        TrustedListSet lists = Lists("Test Trust Services", "2028-01-01", ("granted", "2016-07-01T00:00:00Z",
+            Granted(TrustedListUris.ForESignatures, SyntheticTl.Qual(QcPolicy, TrustedListUris.QcWithQscd, TrustedListUris.QcForESig))));
+        Certificate certificate = EndEntity(true, [QcStatements.QcTypeEsign], false);
+        Assert.DoesNotContain("WARNING_EUTL_NEXTUPDATE_PASSED", Qualifier.Determine(certificate, lists, T).Notes);
+        CertificateQualification late = Qualifier.Determine(certificate, lists, At(2027, 6, 1));
+        Assert.Contains("WARNING_EUTL_NEXTUPDATE_PASSED", late.Notes);
+        Assert.Equal(QualificationStatus.Qualified, late.ForESignature);
+    }
 
     [Fact]
     public void AQualifiedCertificateWithQscdFromTheListIsAQes()
@@ -126,6 +159,213 @@ public class QualificationTests
         TrustedListSet lists = Lists("Test Trust Services", ("granted", "2016-07-01T00:00:00Z",
             Granted(TrustedListUris.ForESignatures, SyntheticTl.Qual(QcPolicy, TrustedListUris.NotQualified))));
         Assert.Equal(QualificationStatus.NotQualified, Qualifier.Determine(EndEntity(true, [], false), lists, T).ForESignature);
+    }
+
+    // A qualification element in the form the published lists use: criteria this library does not evaluate sit in otherCriteriaList.
+    private static string Unevaluated(string qualifier, string assert, string? policyOid = null)
+    {
+        string policy = policyOid is null ? string.Empty : $"<q:PolicySet><q:PolicyIdentifier><Identifier xmlns=\"http://uri.etsi.org/01903/v1.3.2#\">urn:oid:{policyOid}</Identifier></q:PolicyIdentifier></q:PolicySet>";
+        return $"""
+            <Extension Critical="false"><q:Qualifications><q:QualificationElement><q:Qualifiers><q:Qualifier uri="{qualifier}"/></q:Qualifiers>
+            <q:CriteriaList assert="{assert}">{policy}<q:otherCriteriaList><CertSubjectDNAttribute><AttributeOID><Identifier>urn:oid:2.5.4.65</Identifier></AttributeOID></CertSubjectDNAttribute></q:otherCriteriaList></q:CriteriaList>
+            </q:QualificationElement></q:Qualifications></Extension>
+            """;
+    }
+
+    private static CertificateQualification Judged(string elements) => Qualifier.Determine(
+        EndEntity(true, [QcStatements.QcTypeEsign], false),
+        Lists("Test Trust Services", ("granted", "2016-07-01T00:00:00Z", Granted(TrustedListUris.ForESignatures, elements))),
+        T);
+
+    [Fact]
+    public void ANotQualifiedElementThatCannotBeEvaluatedLeavesTheAnswerIndeterminate()
+    {
+        CertificateQualification q = Judged(Unevaluated(TrustedListUris.NotQualified, "atLeastOne"));
+        Assert.Equal(QualificationStatus.Indeterminate, q.ForESignature);
+        Assert.Equal(QualificationStatus.NotQualified, q.ForESeal);
+        Assert.Contains(q.Notes, static n => n.Contains("carries NotQualified", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void AnotherElementThatCannotBeEvaluatedIsNotAppliedAndSaysSo()
+    {
+        CertificateQualification q = Judged(Unevaluated(TrustedListUris.QcStatement, "atLeastOne"));
+        Assert.Equal(QualificationStatus.Qualified, q.ForESignature);
+        Assert.Contains(q.Notes, static n => n.Contains("does not evaluate", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    // One met criterion settles atLeastOne and one unmet criterion settles all, whatever the unevaluated one would say.
+    [InlineData("atLeastOne", true, QualificationStatus.NotQualified)]
+    [InlineData("all", false, QualificationStatus.Qualified)]
+    [InlineData("none", true, QualificationStatus.Qualified)]
+    [InlineData("all", true, QualificationStatus.Indeterminate)]
+    [InlineData("atLeastOne", false, QualificationStatus.Indeterminate)]
+    [InlineData("none", false, QualificationStatus.Indeterminate)]
+    [InlineData("some", true, QualificationStatus.Indeterminate)]
+    public void TheOtherCriteriaDecideWhereTheyCan(string assert, bool policyMatches, QualificationStatus expected) =>
+        Assert.Equal(expected, Judged(Unevaluated(TrustedListUris.NotQualified, assert, policyMatches ? QcPolicy : "1.3.6.1.4.1.99999.9")).ForESignature);
+
+    // The shape of a published CA entry: the web and seal elements depend on criteria that are not evaluated, the list is silent on signatures, and
+    // the certificate says it is qualified but names no type.
+    [Fact]
+    public void AnUnappliedElementForAnotherPurposeLeavesTheAnswerIndeterminate()
+    {
+        string asi = SyntheticTl.Asi(TrustedListUris.ForESignatures) + SyntheticTl.Asi(TrustedListUris.ForESeals) + SyntheticTl.Asi(TrustedListUris.ForWebSiteAuthentication);
+        TrustedListSet lists = Lists("Test Trust Services", ("granted", "2016-07-01T00:00:00Z",
+            asi + Unevaluated(TrustedListUris.QcForWsa, "all") + Unevaluated(TrustedListUris.QcForESeal, "all")));
+        CertificateQualification q = Qualifier.Determine(EndEntity(true, [], false), lists, T);
+        Assert.Equal(QualificationStatus.Indeterminate, q.ForESignature);
+    }
+
+    [Fact]
+    public void AnUnappliedNoQscdElementLeavesTheDeviceUnconfirmed()
+    {
+        CertificateQualification q = Qualifier.Determine(EndEntity(true, [QcStatements.QcTypeEsign], true),
+            Lists("Test Trust Services", ("granted", "2016-07-01T00:00:00Z", Granted(TrustedListUris.ForESignatures, Unevaluated(TrustedListUris.QcNoQscd, "atLeastOne")))), T);
+        Assert.Equal(QualificationStatus.Qualified, q.ForESignature);
+        Assert.False(q.IsQscd, q.QscdBasis);
+        Assert.Contains("cannot be confirmed", q.QscdBasis, StringComparison.Ordinal);
+    }
+
+    private static string Criteria(string assert, string body) => $"""
+        <Extension Critical="false"><q:Qualifications><q:QualificationElement><q:Qualifiers><q:Qualifier uri="{TrustedListUris.NotQualified}"/></q:Qualifiers>
+        <q:CriteriaList assert="{assert}">{body}</q:CriteriaList></q:QualificationElement></q:Qualifications></Extension>
+        """;
+
+    private static string Bits(params string[] names) => "<q:KeyUsage>" + string.Concat(names.Select(static n => $"<q:KeyUsageBit name=\"{n}\">true</q:KeyUsageBit>")) + "</q:KeyUsage>";
+
+    // TS 119 612 §5.5.9.2.2: each KeyUsage element is one assertion of the list. The certificates here assert no key usage but the SMime profile's.
+    [Theory]
+    [InlineData("atLeastOne", "digitalSignature", "crlSign", QualificationStatus.NotQualified)]
+    [InlineData("all", "digitalSignature", "crlSign", QualificationStatus.Qualified)]
+    [InlineData("none", "digitalSignature", "crlSign", QualificationStatus.Qualified)]
+    [InlineData("none", "keyCertSign", "crlSign", QualificationStatus.NotQualified)]
+    public void EveryKeyUsageElementIsACriterionOfItsOwn(string assert, string first, string second, QualificationStatus expected) =>
+        Assert.Equal(expected, Judged(Criteria(assert, Bits(first) + Bits(second))).ForESignature);
+
+    [Theory]
+    // A KeyUsage element naming an unknown bit is not evaluated as a whole: its known bits neither meet nor fail it.
+    [InlineData("all")]
+    [InlineData("atLeastOne")]
+    public void AKeyUsageElementWithAnUnknownBitIsNotEvaluated(string assert) =>
+        Assert.Equal(QualificationStatus.Indeterminate, Judged(Criteria(assert, Bits(assert == "all" ? "crlSign" : "digitalSignature", "someLaterBit"))).ForESignature);
+
+    // TS 119 612 §5.5.9.2.2.1: a KeyUsage element needs the extension, so one whose bits are all "false" does not match a certificate without it.
+    // The second shape, the bit set or not set, is in published lists.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AKeyUsageElementNeedsTheKeyUsageExtension(bool eitherWay)
+    {
+        string bits = "<q:KeyUsage><q:KeyUsageBit name=\"keyCertSign\">false</q:KeyUsageBit></q:KeyUsage>" + (eitherWay ? Bits("keyCertSign") : string.Empty);
+        TrustedListSet lists = Lists("Test Trust Services", ("granted", "2016-07-01T00:00:00Z", Granted(TrustedListUris.ForESignatures, Criteria("atLeastOne", bits))));
+        Certificate without = EndEntity(true, [QcStatements.QcTypeEsign], false, keyUsage: false);
+        Assert.Null(without.KeyUsage);
+        Assert.Equal(QualificationStatus.Qualified, Qualifier.Determine(without, lists, T).ForESignature);
+        Assert.Equal(QualificationStatus.NotQualified, Qualifier.Determine(EndEntity(true, [QcStatements.QcTypeEsign], false), lists, T).ForESignature);
+    }
+
+    private const string OtherPolicy = "1.3.6.1.4.1.99999.9";
+
+    private static string Set(params string[] ids) => "<q:PolicySet>" + string.Concat(ids.Select(static i => $"<q:PolicyIdentifier><Identifier xmlns=\"http://uri.etsi.org/01903/v1.3.2#\">urn:oid:{i}</Identifier></q:PolicyIdentifier>")) + "</q:PolicySet>";
+
+    // TS 119 612 §5.5.9.2.2.2: a policy set is met when the certificate has all its identifiers, and each set is one assertion of the list. The
+    // certificates here carry the one policy QcPolicy; the element carries NotQualified, so NotQualified means it was applied.
+    [Theory]
+    [InlineData("all", false, QualificationStatus.Qualified)]
+    [InlineData("atLeastOne", false, QualificationStatus.Qualified)]
+    [InlineData("all", true, QualificationStatus.Qualified)]
+    [InlineData("atLeastOne", true, QualificationStatus.NotQualified)]
+    public void APolicySetNeedsEveryIdentifierAndStaysACriterionOfItsOwn(string assert, bool twoSets, QualificationStatus expected)
+    {
+        string body = twoSets ? Set(QcPolicy) + Set(OtherPolicy) : Set(QcPolicy, OtherPolicy);
+        Assert.Equal(expected, Judged(Criteria(assert, body)).ForESignature);
+    }
+
+    [Theory]
+    [InlineData("all")]
+    [InlineData("atLeastOne")]
+    public void APolicySetIsMetByACertificateWithAllItsIdentifiers(string assert) =>
+        Assert.Equal(QualificationStatus.NotQualified, Judged(Criteria(assert, Set(QcPolicy, QcPolicy) + Set(QcPolicy))).ForESignature);
+
+    private const string LegalPerson = "http://uri.etsi.org/TrstSvc/TrustedList/SvcInfoExt/QCForLegalPerson";
+
+    // TS 119 615 PRO-4.4.4-12 a.7.
+    [Fact]
+    public void ACertificateTheListSaysIsForALegalPersonIsIndeterminateForSignatures()
+    {
+        string asi = SyntheticTl.Asi(TrustedListUris.ForESignatures) + SyntheticTl.Asi(TrustedListUris.ForESeals);
+        TrustedListSet lists = Lists("Test Trust Services", ("granted", "2016-07-01T00:00:00Z", asi + SyntheticTl.Qual(QcPolicy, LegalPerson)));
+        CertificateQualification q = Qualifier.Determine(EndEntity(true, [QcStatements.QcTypeEseal], false), lists, T);
+        Assert.Equal(QualificationStatus.Indeterminate, q.ForESignature);
+        Assert.Equal(QualificationStatus.Qualified, q.ForESeal);
+    }
+
+    [Fact]
+    public void AnUnappliedLegalPersonElementLeavesTheSignatureAnswerIndeterminate()
+    {
+        CertificateQualification q = Judged(Unevaluated(LegalPerson, "all"));
+        Assert.Equal(QualificationStatus.Indeterminate, q.ForESignature);
+    }
+
+    private const string Sie = "http://uri.etsi.org/TrstSvc/TrustedList/SvcInfoExt/";
+
+    // TS 119 615 PRO-4.5.4-03 (before 2016-07-01 the SSCD qualifiers decide) and PRO-4.5.4-04(c) (after it they can only contradict).
+    // TS 119 615 PRO-4.4.4-07 and -33 h.2: before 2016-06-30T22:00:00Z, for the signing time or the certificate's notBefore, QCForLegalPerson does
+    // not leave the signature answer open. The element is applied or, with criteria that are not evaluated, not applied.
+    [Theory]
+    [InlineData(false, 2015, 2012)]
+    [InlineData(false, 2025, 2015)]
+    [InlineData(true, 2015, 2012)]
+    [InlineData(true, 2025, 2015)]
+    public void TheLegalPersonQualifierDoesNotCountUnderTheEarlierRules(bool unevaluated, int judged, int issued)
+    {
+        string element = unevaluated
+            ? Unevaluated(LegalPerson, "atLeastOne")
+            : SyntheticTl.Qual(QcPolicy, LegalPerson);
+        TrustedListSet lists = Lists("Test Trust Services", ("granted", "2016-07-01T00:00:00Z", Granted(TrustedListUris.ForESignatures, element)),
+            ("undersupervision", "2009-01-01T00:00:00Z", Granted(TrustedListUris.ForESignatures, element)));
+        Certificate certificate = EndEntity(true, [], false, notBefore: At(issued, 1, 1));
+        Assert.Equal(QualificationStatus.Qualified, Qualifier.Determine(certificate, lists, At(judged, 3, 1)).ForESignature);
+    }
+
+    [Theory]
+    [InlineData(2025, "QCWithSSCD", null, true, false)]
+    [InlineData(2025, "QCNoSSCD", null, true, false)]
+    [InlineData(2025, "QCWithSSCD", "QCWithQSCD", false, true)]
+    [InlineData(2025, "QCQSCDManagedOnBehalf", "QCQSCDStatusAsInCert", true, false)]
+    [InlineData(2015, "QCNoSSCD", null, true, false)]
+    [InlineData(2015, "QCWithSSCD", null, false, true)]
+    [InlineData(2015, "QCSSCDStatusAsInCert", null, true, true)]
+    [InlineData(2015, "QCSSCDStatusAsInCert", "QCWithSSCD", true, false)]
+    public void TheSecureDeviceAnswerFollowsTheQualifiersOfTheTime(int year, string first, string? second, bool certificateSaysSo, bool expected)
+    {
+        string[] qualifiers = [TrustedListUris.QcForESig, Sie + first, .. second is null ? Array.Empty<string>() : [Sie + second]];
+        TrustedListSet lists = Lists("Test Trust Services", ("granted", "2010-01-01T00:00:00Z", Granted(TrustedListUris.ForESignatures, SyntheticTl.Qual(QcPolicy, qualifiers))));
+        CertificateQualification q = Qualifier.Determine(EndEntity(true, [], certificateSaysSo), lists, At(year, 3, 1));
+        Assert.Equal(QualificationStatus.Qualified, q.ForESignature);
+        Assert.True(expected == q.IsQscd, q.QscdBasis);
+    }
+
+    // TS 119 615 PRO-4.5.4-05: a certificate qualified for websites alone has no confirmed QSCD, whatever the list and the certificate say; one
+    // qualified for signatures or seals on the same service keeps the answer.
+    [Theory]
+    [InlineData(QcStatements.QcTypeWeb, false, false)]
+    [InlineData(QcStatements.QcTypeWeb, true, false)]
+    [InlineData(QcStatements.QcTypeEsign, false, true)]
+    [InlineData(QcStatements.QcTypeEsign, true, true)]
+    [InlineData(QcStatements.QcTypeEseal, true, true)]
+    public void TheSecureDeviceAnswerIsForSignaturesAndSealsOnly(string type, bool listSaysSo, bool expected)
+    {
+        string asi = SyntheticTl.Asi(TrustedListUris.ForESignatures) + SyntheticTl.Asi(TrustedListUris.ForESeals) + SyntheticTl.Asi(TrustedListUris.ForWebSiteAuthentication);
+        string element = SyntheticTl.Qual(QcPolicy, listSaysSo ? TrustedListUris.QcWithQscd : TrustedListUris.QcStatement);
+        TrustedListSet lists = Lists("Test Trust Services", ("granted", "2016-07-01T00:00:00Z", asi + element));
+        CertificateQualification q = Qualifier.Determine(EndEntity(true, [type], true), lists, T);
+        Assert.True(q.IsQualified);
+        Assert.True(expected == q.IsQscd, q.QscdBasis);
+        Assert.Equal(!expected, q.QscdBasis.Contains("cannot be confirmed", StringComparison.Ordinal));
+        Assert.Equal(!expected, q.Notes.Any(static n => n.Contains("cannot confirm a QSCD", StringComparison.Ordinal)));
     }
 
     [Fact]

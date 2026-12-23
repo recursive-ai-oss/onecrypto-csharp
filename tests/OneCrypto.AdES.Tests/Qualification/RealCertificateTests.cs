@@ -30,41 +30,41 @@ public class RealCertificateTests
     }
 
     [Fact]
-    public void TheListThatNamesTheIssuerIsUsedAndItsOwnQualifiersContradictEachOther()
+    public void TheListThatNamesTheIssuerIsUsedAndTheCertificateIsAQualifiedSealCertificate()
     {
         (Certificate cert, TrustedListSet set) = Load();
         TrustedListEntry pt = Assert.Single(set.MemberLists, static e => e.Source!.Territory == "PT");
         Assert.True(pt.Used, pt.Signature.Reason + pt.Problem);
         Assert.Equal(TrustedListSignatureStatus.Valid, pt.Signature.Status);
 
-        // The issuer's service entry applies QCForESig and QCForESeal to the same policy set (0.4.0.194112.1.2 and .1.3), which the certificate carries. TS 119 615
-        // PRO-4.4.4-12 and its seal counterpart treat that as a contradiction in the list, so the answer is Indeterminate, never a guess in either direction.
+        // The issuer's service entry qualifies, for signatures and seals at once, certificates with both policies of one set (0.4.0.194112.1.2 and
+        // .1.3). The certificate carries only the second, so the element does not apply (TS 119 612 §5.5.9.2.2.2) and its own statements decide.
         CertificateQualification q = Qualifier.Determine(cert, set, s_listDate);
         Assert.Equal("PT", q.Territory);
         Assert.NotNull(q.Service);
-        Assert.Equal(QualificationStatus.Indeterminate, q.ForESignature);
-        Assert.Equal(QualificationStatus.Indeterminate, q.ForESeal);
-        Assert.Contains("WARNING_TL_Inconsistency_in_applying_qualifiers", q.Notes);
+        Assert.Equal(QualificationStatus.NotQualified, q.ForESignature);
+        Assert.Equal(QualificationStatus.Qualified, q.ForESeal);
+        Assert.True(q.IsQscd, q.QscdBasis);
     }
 
     [Fact]
-    public void WithTheContradictingQualifierRemovedTheSameCertificateIsAQualifiedSealCertificate()
+    public void AnElementThatAppliesToTheCertificateWithQualifiersForTwoPurposesContradictsItself()
     {
-        // The list below is the recorded one with every QCForESig qualifier line deleted, so its signature no longer verifies and signatures are not required.
+        // The list below is the recorded one without the first identifier of that set, so its signature no longer verifies and signatures are not required.
         byte[] lotl = Recorded.Read("eu-lotl.xml");
-        string xml = System.Text.Encoding.UTF8.GetString(Recorded.Read("tl-pt.xml"));
-        string[] lines = xml.Split('\n');
-        static bool IsTheQualifier(string l) => l.Contains("SvcInfoExt/QCForESig", StringComparison.Ordinal) && l.Contains("<ns5:Qualifier ", StringComparison.Ordinal);
-        Assert.Contains(lines, IsTheQualifier);
-        string edited = string.Join('\n', lines.Where(static l => !IsTheQualifier(l)));
+        string[] lines = System.Text.Encoding.UTF8.GetString(Recorded.Read("tl-pt.xml")).Split('\n');
+        static bool IsTheFirstIdentifier(string l) => l.Contains("0.4.0.194112.1.2<", StringComparison.Ordinal);
+        Assert.Contains(lines, IsTheFirstIdentifier);
+        string edited = string.Join('\n', lines.Where(static l => !IsTheFirstIdentifier(l)));
         var files = new Dictionary<string, ReadOnlyMemory<byte>> { ["https://www.gns.gov.pt/media/TSLPT.xml"] = System.Text.Encoding.UTF8.GetBytes(edited) };
         TrustedListSet set = TrustedListSet.Load(lotl, files, new TrustedListOptions { ListOfListsSigners = [], RequireValidSignatures = false, Territories = ["PT"] });
         Certificate cert = XmlSignature.FindAll(XmlTree.Parse(lotl)).Single().KeyInfoCertificates[0];
+
+        // TS 119 615 PRO-4.4.4-12 and its seal counterpart: Indeterminate, never a guess in either direction.
         CertificateQualification q = Qualifier.Determine(cert, set, s_listDate);
-        Assert.True(q.ForESeal == QualificationStatus.Qualified, q.ForESeal + " " + string.Join(";", q.Notes));
-        Assert.True(q.IsQualified, string.Join(';', q.Notes));
-        // The same element still carries QCForESeal, which the e-signature procedure (PRO-4.4.4-12 a 1) also reads as a contradiction.
         Assert.Equal(QualificationStatus.Indeterminate, q.ForESignature);
+        Assert.Equal(QualificationStatus.Indeterminate, q.ForESeal);
+        Assert.Contains("WARNING_TL_Inconsistency_in_applying_qualifiers", q.Notes);
     }
 
     [Fact]

@@ -54,6 +54,7 @@ public class SopTests
         Assert.Contains("mode:text", Encoding.ASCII.GetString(v.Out), StringComparison.Ordinal);
         Assert.Equal(3, Sop("Tampered"u8.ToArray(), "verify", sigPath, certPath).Code);
         Assert.Equal(19, Sop(msg, "verify", sigPath).Code);
+        Assert.Equal(41, Sop(msg, "verify", sigPath, key).Code);
 
         foreach (string mode in new[] { "binary", "text", "clearsigned" })
         {
@@ -72,6 +73,13 @@ public class SopTests
         Assert.Equal(0, dec.Code);
         Assert.Equal(msg, dec.Out);
         Assert.Contains("mode:binary", File.ReadAllText(vout), StringComparison.Ordinal);
+
+        string keyOut = Path.Combine(Path.GetDirectoryName(key)!, "k-" + Guid.NewGuid().ToString("N"));
+        Assert.Equal(0, Sop(enc.Out, "decrypt", "--session-key-out=" + keyOut, key).Code);
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(keyOut));
+        }
 
         var env = new Dictionary<string, string> { ["PW"] = "hunter2\n" };
         Result pw = SopEnv(msg, env, "encrypt", "--no-armor", "--with-password=@ENV:PW", "--profile=rfc4880");

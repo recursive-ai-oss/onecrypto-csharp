@@ -5,6 +5,7 @@ using RecursiveAI.OneCrypto;
 using RecursiveAI.OneCrypto.Keys;
 using RecursiveAI.OneCrypto.Keys.Agents;
 using RecursiveAI.OneCrypto.Wire.Ssh;
+using RecursiveAI.OneCrypto.X509;
 
 namespace OneCrypto.Keys.Tests;
 
@@ -477,7 +478,8 @@ public class HostileAgentTests
     [Theory]
     [InlineData("downgrade")]
     [InlineData("wrongkey")]
-    public void ASignatureThatIsNotWhatWasAskedForIsAProtocolError(string mode)
+    [InlineData("otherdata")]
+    public async Task ASignatureThatIsNotWhatWasAskedForIsAProtocolError(string mode)
     {
         using var rsa = RSA.Create(2048);
         using var other = RSA.Create(2048);
@@ -508,7 +510,13 @@ public class HostileAgentTests
                 byte[] data = r.ReadString().ToArray();
                 byte[] sigBytes;
                 string name;
-                if (mode == "downgrade")
+                if (mode == "otherdata")
+                {
+                    // The right key and algorithm, over something else.
+                    sigBytes = rsa.SignData([.. data, 0], HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+                    name = "rsa-sha2-256";
+                }
+                else if (mode == "downgrade")
                 {
                     // A valid SHA-1 signature under the old name, to a request for rsa-sha2-256.
 #pragma warning disable CA5350
@@ -528,6 +536,25 @@ public class HostileAgentTests
         using SshAgentKey key = Ssh(a).GetKey(SshPublicKey.Parse(blob));
         var e = Assert.Throws<AgentProtocolException>(() => key.Sign([1, 2, 3], SignatureSpec.RsaPkcs1(HashAlgorithmName.SHA256)));
         Assert.Contains(mode == "downgrade" ? "ssh-rsa" : "does not verify", e.Message, StringComparison.Ordinal);
+
+        // Nor does CMS signing give out a message around such a signature.
+        Certificate cert = CertificateBuilder.CreateSelfSigned(
+            new CertificateOptions
+            {
+                Subject = DistinguishedName.Create((KnownOids.CommonName, "hostile agent")),
+                NotBefore = DateTimeOffset.UtcNow.AddDays(-1),
+                NotAfter = DateTimeOffset.UtcNow.AddDays(1),
+            },
+            X509Signer.FromRsa(rsa, HashAlgorithmName.SHA256));
+        foreach (bool attributes in new[] { true, false })
+        {
+            CmsSignerSpec spec = new() { Certificate = cert, Key = key, SignatureSpec = SignatureSpec.RsaPkcs1(HashAlgorithmName.SHA256), SignedAttributes = attributes };
+            Assert.Throws<AgentProtocolException>(() => SignedData.Create(new byte[] { 1, 2, 3 }, [spec]));
+        }
+
+        using var output = new MemoryStream();
+        CmsSignerSpec streamed = new() { Certificate = cert, Key = key, SignatureSpec = SignatureSpec.RsaPkcs1(HashAlgorithmName.SHA256) };
+        await Assert.ThrowsAsync<AgentProtocolException>(() => SignedData.SignStreamAsync(new MemoryStream([1, 2, 3]), output, [streamed]));
     }
 
     [Fact]

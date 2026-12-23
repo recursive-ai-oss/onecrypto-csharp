@@ -45,7 +45,8 @@ for the `-etm` forms the packet length followed by the ciphertext. Observed agai
 
 ChaCha20 is additions, rotations and XORs on fixed positions; Poly1305 and UMAC use fixed-width arithmetic with explicit carries
 and masked selections, and tags are compared with `CryptographicOperations.FixedTimeEquals`. No branch or index is written to
-depend on a key or on data; lengths, nonces and counters are public. No constant-time claim is made for these types: the timing
-targets exist (`tests/Timing/StreamTargets.cs`) and have not been run. AES is the platform's.
+depend on a key or on data; lengths, nonces and counters are public. Our timing tests found no difference on arm64 (Apple M2, two
+passes of 200,000 measurements per target, secret keys and secret messages); x64 was not measured, and the UMAC polynomial-step
+targets have no identical-input control ([timing.md](timing.md)). This is test evidence, not a proof. AES is the platform's.
 
 ChaCha20 has AVX2 (eight blocks), SSE2 and AdvSimd (four blocks) paths, and UMAC's first layer has AVX2, SSE2 and AdvSimd paths.

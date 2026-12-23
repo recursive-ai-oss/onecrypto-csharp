@@ -769,7 +769,7 @@ internal sealed class CryptoLoader
             switch (info.KeyAlgorithm)
             {
                 case KeyAlgorithm.Rsa or KeyAlgorithm.RsaPss or KeyAlgorithm.RsaOaep:
-                    IRsaKey rsa = Keys.PrivateKey.FromRsa(info.ToRsa(), ownsKey: true);
+                    IRsaKey rsa = Keys.PrivateKey.FromOwnRsa(info.ToRsa());
                     owned.Add(rsa);
                     signing = rsa;
                     decryption = rsa;

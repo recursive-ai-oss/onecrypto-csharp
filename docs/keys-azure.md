@@ -46,7 +46,7 @@ Every signature request is a digest request: `Sign(data, spec)` hashes with the 
 
 ## Decryption
 
-`AzureKeyVaultRsaKey.Decrypt(ciphertext, spec)` is the service's `decrypt` operation. `CmsDecryptionKey.FromKey(key, certificate)` and `PgpSecretKey.FromExternalKey(pgpKey, key)` open CMS and OpenPGP messages with it. The service reports a failed padding check as an error (HTTP 400, `BadRequest`), and a caller that can see that error can use RSAES-PKCS1-v1_5 decryption as a padding oracle. OneCrypto's CMS and OpenPGP paths turn every decryption failure into the same typed failure; applications that call `Decrypt` with PKCS #1 v1.5 on data from untrusted senders must do the same or use OAEP.
+`AzureKeyVaultRsaKey.Decrypt(ciphertext, spec)` is the service's `decrypt` operation. `CmsDecryptionKey.FromKey(key, certificate)` and `PgpSecretKey.FromExternalKey(pgpKey, key)` open CMS and OpenPGP messages with it. The service reports a failed padding check as an error (HTTP 400); `Decrypt` reports it as a plain `CryptographicException` that does not say why, as `IDecryptionKey` requires. Applications that decrypt PKCS #1 v1.5 data from untrusted senders must not reveal whether it failed, or use OAEP (RFC 8017 §7.2.2). OneCrypto's CMS and OpenPGP paths turn every decryption failure into the same typed failure; applications that call `Decrypt` with PKCS #1 v1.5 on data from untrusted senders must do the same or use OAEP.
 
 ## Two-phase signing
 
@@ -78,7 +78,8 @@ byte[] done = PreparedSignature.Decode(state).Complete(signature);
 | Token refused (401) | `Unauthenticated` |
 | Throttled (429) after the SDK's retries | `Throttled`, with `RetryAfter` when the service gave one |
 | 5xx or no connection after the SDK's retries | `Unavailable` |
-| Bad request (400): wrong digest size, undecryptable ciphertext | `BadRequest` |
+| Bad request (400): wrong digest size | `BadRequest` |
+| Bad request (400) on decryption: undecryptable ciphertext | plain `CryptographicException` |
 | Signature that does not verify | `BadSignature` |
 | Algorithm or key type the service or key does not offer; platform cannot check | `AlgorithmNotSupportedException` naming the algorithm and "Azure Key Vault" |
 

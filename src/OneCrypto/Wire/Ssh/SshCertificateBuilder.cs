@@ -68,7 +68,8 @@ public sealed class SshCertificateBuilder
     /// <param name="policy">Judges the CA signature and the certified key; null is <see cref="CryptoPolicy.Standard"/>.</param>
     /// <exception cref="InvalidOperationException">
     /// The request is incomplete or contradictory: no principals without <see cref="ValidForAnyPrincipal"/>, no end of validity without
-    /// <see cref="NeverExpires"/>, repeated options, or user options on a host certificate.
+    /// <see cref="NeverExpires"/>, repeated options, user options on a host certificate, or a
+    /// <c>force-command</c> whose data is not one UTF-8 string without a NUL.
     /// </exception>
     /// <exception cref="PolicyViolationException">The policy refuses the CA key or the certified key.</exception>
     /// <exception cref="NotSupportedException">The CA key type cannot sign OpenSSH certificates.</exception>
@@ -121,6 +122,11 @@ public sealed class SshCertificateBuilder
             if (_type == SshCertificateType.Host && (name is "force-command" or "source-address" or "verify-required" or "no-touch-required" || name.StartsWith("permit-", StringComparison.Ordinal) && !name.Contains('@', StringComparison.Ordinal)))
             {
                 throw new InvalidOperationException($"{name} is an option for user certificates.");
+            }
+
+            if (name == "force-command" && !sorted[i].TryReadText(out _))
+            {
+                throw new InvalidOperationException("The force-command is not one UTF-8 string without a NUL.");
             }
 
             w.WriteString(name);
@@ -242,7 +248,7 @@ public sealed class SshCertificateBuilder
         }
 
         // A remote signer is not trusted to have signed what it was given, with the key it claimed.
-        if (p.Ca.Verify(p.ToSign, signature.Written) != SshSignatureStatus.Valid)
+        if (p.Ca.Verify(p.ToSign, signature.Written, CryptoPolicy.Permissive) != SshSignatureStatus.Valid)
         {
             throw new CryptographicException("The CA signature does not verify with the CA's public key.");
         }

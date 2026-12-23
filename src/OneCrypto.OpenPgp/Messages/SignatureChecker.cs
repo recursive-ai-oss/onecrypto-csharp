@@ -81,6 +81,17 @@ internal sealed class SigHasher : IDisposable
 /// <summary>Turns a signature, its digest and the supplied certificates into a <see cref="PgpSignatureResult"/>.</summary>
 internal static class SignatureChecker
 {
+    // Every signature over some data hashes all of it again (a version 6 salt keeps hash states from being shared), so their number bounds the work.
+    internal const int MaxSignatures = 256;
+
+    internal static void RequireCount(int signatures)
+    {
+        if (signatures > MaxSignatures)
+        {
+            throw new PgpException(PgpFailure.LimitExceeded, $"More than {MaxSignatures} signatures over the same data.");
+        }
+    }
+
     internal static PgpSignatureResult Check(SignaturePacket sig, byte[]? digest, IReadOnlyList<PgpCertificate> certificates, CryptoPolicy policy, DateTimeOffset now)
     {
         var reasons = new List<string>();
@@ -143,7 +154,7 @@ internal static class SignatureChecker
         foreach (PgpKey k in candidates)
         {
             tried = k;
-            PgpKeyState state = k.StateAt(at);
+            PgpKeyState state = k.Evaluate(at, out _, certificates);
             if (!state.IsValid)
             {
                 reasons.Add(state.Reason ?? "The key was not valid when the signature was made.");
@@ -190,6 +201,11 @@ internal static class SignatureChecker
             if (!ok)
             {
                 continue;
+            }
+
+            if (state.Reason is { } note)
+            {
+                reasons.Add(note);
             }
 
             if (created > (ulong)now.ToUnixTimeSeconds())

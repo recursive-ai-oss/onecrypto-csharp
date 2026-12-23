@@ -233,7 +233,7 @@ public static class XmlSigner
                 throw new ArgumentException("Reference " + i + " covers the signature itself; add the enveloped-signature transform.", nameof(request));
             }
 
-            PolicyDecision dec = policy.CheckHash(rr.Hash!.Value, CryptoUse.SignatureHash, at);
+            PolicyDecision dec = policy.CheckHash(rr.Hash!.Value, CryptoUse.Sign, at);
             if (dec.Verdict == PolicyVerdict.Rejected)
             {
                 throw new PolicyViolationException(new PolicyReport([dec]));

@@ -5,7 +5,7 @@ namespace RecursiveAI.OneCrypto.Wire.Xml;
 
 /// <summary>
 /// Resolves a detached reference. The verifier never dereferences a URI itself: every URI that is not a same-document reference goes to this callback, which
-/// returns the octets the signer signed, or null when it has none. The callback is the only place a file, a stream or a URL is ever read.
+/// returns the octets the signer signed, or null when it has none (a null <c>byte[]</c> converts to empty octets, not to null). It is also asked for the parts that signed manifests list. The callback is the only place a file, a stream or a URL is ever read.
 /// </summary>
 /// <param name="uri">The URI attribute of the reference, as written.</param>
 public delegate ReadOnlyMemory<byte>? XmlReferenceResolver(string uri);
@@ -59,9 +59,58 @@ public sealed class XmlReferenceReport
     public HashAlgorithmName? Hash { get; internal set; }
 }
 
+/// <summary>
+/// The work one verification of a document may spend on references, shared by every reference of every signature in it, so that it stays bounded however
+/// often they name the same data. It is counted in bytes: what each transform writes (or, if more, the nodes it visits), and every detached part read again.
+/// The first read of each distinct part is not counted: the caller supplied those octets.
+/// </summary>
+internal sealed class XmlDigestBudget(long bytes = XmlDigestBudget.DefaultBytes)
+{
+    public const long DefaultBytes = 1L << 30;
+
+    // Eight signatures at the default per-signature limit: room for several signers of one large package, and it bounds the report a document can cause.
+    public const int MaxDocumentManifestEntries = 8 * 4096;
+    public const string Reason = "the references of the document ask for more data to be digested than the limit";
+
+    // By content, not by URI: a resolver may give the same part under any number of URIs.
+    private readonly HashSet<string> _parts = new(StringComparer.Ordinal);
+    private XmlTree? _tree;
+    private XmlNode[] _signatures = [];
+    private long _remaining = bytes;
+
+    public bool IsSpent => _remaining < 0;
+
+    /// <summary>The manifest entries the signatures of the document may still list.</summary>
+    public int ManifestEntriesLeft { get; private set; } = MaxDocumentManifestEntries;
+
+    public void TakeManifestEntry() => ManifestEntriesLeft--;
+
+    public void Charge(long cost) => _remaining -= cost;
+
+    public void ChargePart(ReadOnlySpan<byte> part)
+    {
+        if (!_parts.Add(Convert.ToHexString(SHA256.HashData(part))))
+        {
+            Charge(part.Length);
+        }
+    }
+
+    /// <summary>Every <c>ds:Signature</c> of the document, found once however many references ask.</summary>
+    public XmlNode[] Signatures(XmlTree tree)
+    {
+        if (!ReferenceEquals(tree, _tree))
+        {
+            _tree = tree;
+            _signatures = [.. tree.Document.Descendants(XmlAlgorithms.Ds, "Signature")];
+        }
+
+        return _signatures;
+    }
+}
+
 internal static class XmlReferenceProcessor
 {
-    public static XmlReferenceReport Process(XmlTree tree, XmlSignature signature, int index, XmlReference reference, XmlReferenceResolver? resolver)
+    public static XmlReferenceReport Process(XmlTree tree, XmlSignature signature, int index, XmlReference reference, XmlReferenceResolver? resolver, XmlDigestBudget? budget = null)
     {
         XmlReferenceReport report = new(index, reference);
         List<string> applied = [];
@@ -74,6 +123,12 @@ internal static class XmlReferenceProcessor
             }
 
             report.Hash = hash;
+            if (budget is { IsSpent: true })
+            {
+                report.UnresolvedReason = XmlDigestBudget.Reason;
+                return report;
+            }
+
             XmlNodeSet? set = null;
             byte[]? octets = null;
             string? uri = reference.Uri;
@@ -133,6 +188,13 @@ internal static class XmlReferenceProcessor
                     return report;
                 }
 
+                budget?.ChargePart(data.Value.Span);
+                if (budget is { IsSpent: true })
+                {
+                    report.UnresolvedReason = XmlDigestBudget.Reason;
+                    return report;
+                }
+
                 octets = data.Value.ToArray();
             }
 
@@ -142,7 +204,23 @@ internal static class XmlReferenceProcessor
                 return report;
             }
 
-            foreach (XmlTransform t in reference.Transforms)
+            // ECMA-376-2 §10.6: the relationships transform and the canonicalisation after it are one step over the part's octets.
+            IReadOnlyList<XmlTransform> transforms = reference.Transforms;
+            if (transforms.Any(static t => t.Algorithm == XmlAlgorithms.RelationshipTransform))
+            {
+                if (!XmlRelationshipsTransform.TryApply(reference, octets, tree.Limits, out byte[] selected, out string refused))
+                {
+                    report.UnresolvedReason = refused;
+                    return report;
+                }
+
+                applied.AddRange(transforms.Select(static t => t.Algorithm));
+                budget?.Charge(selected.Length);
+                octets = selected;
+                transforms = [];
+            }
+
+            foreach (XmlTransform t in transforms)
             {
                 applied.Add(t.Algorithm);
                 switch (t.Algorithm)
@@ -165,14 +243,14 @@ internal static class XmlReferenceProcessor
                         }
 
                         // XML Signature 1.1 §6.6.4 / XPath Filter 2.0 §4: subtracting /descendant::ds:Signature removes every signature element and what is inside it.
-                        foreach (XmlNode other in tree.Document.Descendants(XmlAlgorithms.Ds, "Signature"))
-                        {
-                            set = set.Excluding(other);
-                        }
+                        XmlNode[] others = budget?.Signatures(tree) ?? [.. tree.Document.Descendants(XmlAlgorithms.Ds, "Signature")];
+                        // Each excluded element is kept in two collections, whether or not anything is written for it.
+                        budget?.Charge(32L * others.Length);
+                        set = new XmlNodeSet(set.Root, set.IncludesComments, [.. set.Excluded, .. others]);
 
                         break;
                     case XmlAlgorithms.Base64:
-                        octets = Base64Transform(set, octets);
+                        octets = Base64Transform(set, octets, budget);
                         set = null;
                         break;
                     default:
@@ -185,7 +263,7 @@ internal static class XmlReferenceProcessor
                                 set = new XmlNodeSet(parsed.Document, includesComments: true);
                             }
 
-                            octets = XmlCanonicalizer.Canonicalize(set, method, t.InclusiveNamespaces);
+                            octets = Canonical(set, method, t.InclusiveNamespaces, budget);
                             set = null;
                         }
                         else
@@ -202,12 +280,18 @@ internal static class XmlReferenceProcessor
             {
                 // XML Signature §4.3.3.2: a node-set that reaches the digest is canonicalised with Canonical XML 1.0 without comments.
                 applied.Add(XmlAlgorithms.C14n10);
-                octets = XmlCanonicalizer.Canonicalize(set, C14nMethod.Canonical10, null);
+                octets = Canonical(set, C14nMethod.Canonical10, null, budget);
                 report.Excluded = [.. set.Excluded];
             }
             else
             {
                 report.Excluded = [];
+            }
+
+            if (budget is { IsSpent: true })
+            {
+                report.UnresolvedReason = XmlDigestBudget.Reason;
+                return report;
             }
 
             byte[]? digest = XmlAlgorithms.Hash(hash, octets!);
@@ -279,13 +363,31 @@ internal static class XmlReferenceProcessor
         return kids[0].InScopeNamespaces().TryGetValue(name[..colon], out string? uri) && uri == XmlAlgorithms.Ds;
     }
 
-    private static byte[] Base64Transform(XmlNodeSet? set, byte[]? octets)
+    // A canonicalisation is paid for also when it stops at its own limit.
+    private static byte[] Canonical(XmlNodeSet set, C14nMethod method, IReadOnlyList<string>? inclusiveNamespaces, XmlDigestBudget? budget)
+    {
+        C14nWriter writer = new(set, method, inclusiveNamespaces);
+        try
+        {
+            writer.Run();
+        }
+        finally
+        {
+            budget?.Charge(Math.Max(writer.Output.Length, writer.Visited));
+        }
+
+        return new System.Text.UTF8Encoding(false).GetBytes(writer.Output.ToString());
+    }
+
+    private static byte[] Base64Transform(XmlNodeSet? set, byte[]? octets, XmlDigestBudget? budget)
     {
         string text;
         if (set is not null)
         {
             System.Text.StringBuilder sb = new();
-            Collect(set.Root, set, sb);
+            long visited = 0;
+            Collect(set.Root, set, sb, ref visited);
+            budget?.Charge(Math.Max(sb.Length, visited));
             text = sb.ToString();
         }
         else
@@ -295,17 +397,18 @@ internal static class XmlReferenceProcessor
 
         return XmlSignature.DecodeBase64(text, "base64 transform");
 
-        static void Collect(XmlNode n, XmlNodeSet set, System.Text.StringBuilder sb)
+        static void Collect(XmlNode n, XmlNodeSet set, System.Text.StringBuilder sb, ref long visited)
         {
             foreach (XmlNode c in n.Children)
             {
+                visited++;
                 if (c.Kind == XmlNodeKind.Text)
                 {
                     sb.Append(c.Value);
                 }
                 else if (c.Kind == XmlNodeKind.Element && !set.Excluded.Contains(c))
                 {
-                    Collect(c, set, sb);
+                    Collect(c, set, sb, ref visited);
                 }
             }
         }

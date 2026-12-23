@@ -16,7 +16,8 @@ One executable (`fuzz/OneCrypto.Fuzz`) holds one target per input surface. Sharp
 | `pkcs8` | a structure byte, then bytes or PEM text | PrivateKeyInfo with every key conversion, EncryptedPrivateKeyInfo with decryption under tight cost caps, legacy and PKCS#8 PEM private keys |
 | `pkcs12` | a PFX | structure, MAC check (both kinds), decryption of every safe, every bag type |
 | `ssh` | a structure byte, then bytes or text | OpenSSH public keys (blob, authorized_keys line, RFC 4716 text), certificates with signature check, private key files with a bcrypt round cap |
-| `sshkrl` | a surface byte, then a key revocation list, or a public key and a signature blob | the KRL reader, update and rewrite; FIDO, WebAuthn and `ssh-dss` signature checks |
+| `sshkrl` | a surface byte, then a key revocation list, or a public key and a signature blob | the KRL reader, checks of a key and a certificate, update and rewrite to the same verdicts; FIDO, WebAuthn and `ssh-dss` signature checks |
+| `sshkex` | a surface byte, then a key-exchange value or group | sntrup761 public keys, ciphertexts and stored secret keys; finite-field DH groups chosen by the peer (`FromSafePrime`) and peer public values |
 | `load` | a file as `Crypto.Load` takes it | the sniffing table and every container parser behind it (PEM, DER/BER, PKCS#8, PKCS#12, PKCS#7 bags, OpenSSH, X.509 objects), with a password callback that always answers |
 | `scan` | a file name chosen by the first byte, then the file | the inventory scan with every detector and small limits: nothing escapes, depth limit holds, the CBOM writer accepts the result |
 | `fixfrom` | a scan result as JSON | the reader behind `onecrypto fix --from`: only the documented refusals escape, every finding it returns prints back |

@@ -44,6 +44,8 @@ public sealed class CmsSignerSpec
     /// <summary>
     /// A key behind the key interfaces (in memory, operating system, token or remote) to sign with, instead of <see cref="Signer"/>. RSA and ECDSA
     /// keys are handed the digest of the signed attributes (<see cref="ISigningKey.SignDigest"/>); EdDSA and ML-DSA keys the DER of the signed attributes.
+    /// An RSA or ECDSA key that cannot sign a digest (<see cref="ISigningKey.CanSignDigest"/> is false, as for an ssh-agent key) is handed the DER of the signed attributes too.
+    /// Without signed attributes the content takes their place.
     /// </summary>
     public ISigningKey? Key { get; init; }
 
@@ -64,6 +66,10 @@ public sealed class CmsSignerSpec
     public string? DigestAlgorithm { get; init; }
 
     /// <summary>True (the default) to sign attributes, which carry the digest of the content; false to sign the content itself, which needs the content in memory.</summary>
+    /// <remarks>
+    /// Keep them on. Without them nothing but the content itself is signed (RFC 5652 §5.4), and in a countersignature (§11.4) the signature is a plain
+    /// signature over the octets of the signature value given, with nothing that marks it as a countersignature.
+    /// </remarks>
     public bool SignedAttributes { get; init; } = true;
 
     /// <summary>The signing-time attribute. Null omits it: the library never reads a clock on its own.</summary>
@@ -238,6 +244,11 @@ public sealed partial class SignedData
     /// A countersignature (RFC 5652 §11.4) of <paramref name="target"/>'s signature, as an unsigned attribute ready for
     /// <see cref="WithUnsignedAttribute"/>. Its signed attributes hold the message digest of the signature value and no content type.
     /// </summary>
+    /// <remarks>
+    /// With <see cref="CmsSignerSpec.SignedAttributes"/> set to false the countersignature is a plain signature over the octets of the signature value of
+    /// <paramref name="target"/> (RFC 5652 §5.4 and §11.4), so nothing marks it as a countersignature. Leave signed attributes on, which is the default,
+    /// and countersign without them only when you have verified the signature being countersigned.
+    /// </remarks>
     public static CmsAttributeEntry CreateCountersignature(SignerInfo target, CmsSignerSpec signer, CryptoPolicy? policy = null)
     {
         ArgumentNullException.ThrowIfNull(target);
@@ -351,6 +362,11 @@ public sealed partial class SignedData
                 throw new ArgumentException("A signer spec needs a Signer, a Key or (to prepare a signature) a SignatureSpec.", nameof(spec));
             }
 
+            if (!SameKey(pub, spec.Certificate.PublicKey))
+            {
+                throw new ArgumentException("The signer's key is not the key in the signer's certificate.", nameof(spec));
+            }
+
             string? natural = null;
             if (SignatureAlgorithms.TryScheme(alg, out SignatureScheme sch))
             {
@@ -367,6 +383,12 @@ public sealed partial class SignedData
             if (natural is not null && natural != chosen)
             {
                 throw new ArgumentException($"{alg.Name} signs with {AlgorithmNames.Describe(natural)}; the digest algorithm {AlgorithmNames.Describe(chosen)} does not match.", nameof(spec));
+            }
+
+            // RFC 8419 §3.1: the digest algorithm of an EdDSA signer is fixed by the curve.
+            if ((alg.Oid == KnownOids.Ed25519 && chosen != KnownOids.Sha512) || (alg.Oid == KnownOids.Ed448 && chosen != CmsOids.Shake256))
+            {
+                throw new ArgumentException($"{alg.Name} signs with {AlgorithmNames.Describe(alg.Oid == KnownOids.Ed25519 ? KnownOids.Sha512 : CmsOids.Shake256)} in CMS, not {AlgorithmNames.Describe(chosen)} (RFC 8419 §3.1).", nameof(spec));
             }
 
             if (!CmsDigest.IsSupported(chosen))
@@ -394,6 +416,25 @@ public sealed partial class SignedData
             return new SignerPlan(spec, chosen, alg, pub, scheme);
         }
 
+        // The key itself, whatever algorithm identifier it travels under (an RSA certificate may restrict it to RSASSA-PSS). A point given compressed
+        // on one side is compared by its x coordinate.
+        private static bool SameKey(PublicKeyInfo a, PublicKeyInfo b)
+        {
+            ReadOnlySpan<byte> x = a.KeyBits.Span, y = b.KeyBits.Span;
+            if (x.SequenceEqual(y))
+            {
+                return true;
+            }
+
+            if (a.KeyAlgorithm != KeyAlgorithm.EllipticCurve || b.KeyAlgorithm != KeyAlgorithm.EllipticCurve || a.CurveOid != b.CurveOid || x.IsEmpty || y.IsEmpty)
+            {
+                return false;
+            }
+
+            int length = x[0] == 4 ? (x.Length - 1) / 2 : x.Length - 1;
+            return (x[0] == 4) != (y[0] == 4) && y.Length > length && x.Slice(1, length).SequenceEqual(y.Slice(1, length));
+        }
+
         /// <summary>The signature algorithm written into the SignerInfo: rsaEncryption for PKCS #1 v1.5 (RFC 3370 §3.2), otherwise the signer's own identifier.</summary>
         public AlgorithmIdentifier SignatureAlgorithm() =>
             SigAlgorithm.Oid is KnownOids.Sha1WithRsa or KnownOids.Sha224WithRsa or KnownOids.Sha256WithRsa or KnownOids.Sha384WithRsa or KnownOids.Sha512WithRsa
@@ -402,14 +443,15 @@ public sealed partial class SignedData
 
         /// <summary>
         /// Signs the octets the signature covers. A key behind the key interfaces gets the digest for RSA and ECDSA (so a token or remote service never
-        /// sees the data) and the data itself for EdDSA and ML-DSA; a bare signer signs the data.
+        /// sees the data) and the data itself for EdDSA and ML-DSA; a bare signer signs the data. A key that says it cannot sign a digest
+        /// (<see cref="ISigningKey.CanSignDigest"/>: an ssh-agent) gets the data.
         /// </summary>
         public byte[] SignData(ReadOnlySpan<byte> data)
         {
             X509Signer sg = Spec.Signer;
             if (sg.Key is { } key && sg.Spec is { } scheme)
             {
-                return scheme.SignsDigest ? key.SignDigest(CryptographicOperations.HashData(scheme.Hash, data), scheme) : key.Sign(data, scheme);
+                return scheme.SignsDigest && key.CanSignDigest ? key.SignDigest(CryptographicOperations.HashData(scheme.Hash, data), scheme) : key.Sign(data, scheme);
             }
 
             return sg.Sign(data);
@@ -421,7 +463,7 @@ public sealed partial class SignedData
             X509Signer sg = Spec.Signer;
             if (sg.Key is { } key && sg.Spec is { } scheme)
             {
-                return scheme.SignsDigest
+                return scheme.SignsDigest && key.CanSignDigest
                     ? await key.SignDigestAsync(CryptographicOperations.HashData(scheme.Hash, data.Span), scheme, cancellationToken).ConfigureAwait(false)
                     : await key.SignAsync(data, scheme, cancellationToken).ConfigureAwait(false);
             }
@@ -438,6 +480,17 @@ public sealed partial class SignedData
         {
             if (!Spec.SignedAttributes)
             {
+                // RFC 5652 §5.3: signed attributes may be left out only for id-data. A countersignature has no content type of its own.
+                if (!countersignature && contentType != CmsOids.Data)
+                {
+                    throw new ArgumentException("SignedData of a type other than id-data needs signed attributes (RFC 5652 §5.3).");
+                }
+
+                if (SignedAttributeSet.Matches(content))
+                {
+                    throw new ArgumentException("Content that is itself a set of signed attributes can only be signed with signed attributes (RFC 5652 §5.4).");
+                }
+
                 return new Parts(null, content.ToArray());
             }
 

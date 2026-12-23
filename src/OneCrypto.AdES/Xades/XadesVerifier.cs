@@ -143,7 +143,10 @@ public sealed class XadesReport
 /// <summary>Verifies XAdES signatures (EN 319 132-1) on top of the hardened XML Signature layer and the core path validator.</summary>
 public static class XadesVerifier
 {
-    /// <summary>Verifies every signature in a document.</summary>
+    /// <summary>
+    /// Verifies every signature in a document. A document with more signatures than <see cref="XmlLimits.MaxSignatures"/> gets one further Invalid report that says
+    /// so: the signatures past the limit are not verified.
+    /// </summary>
     /// <exception cref="XmlSignatureParseException">The document is not acceptable XML.</exception>
     public static IReadOnlyList<XadesReport> VerifyAll(ReadOnlyMemory<byte> xml, XadesVerifyOptions options, XmlLimits? limits = null)
     {
@@ -151,14 +154,24 @@ public static class XadesVerifier
         return VerifyAll(tree, options);
     }
 
-    /// <summary>Verifies every signature of a parsed document; a malformed signature gives an Invalid report, not an exception.</summary>
+    /// <summary>
+    /// Verifies every signature of a parsed document; a malformed signature gives an Invalid report, not an exception. A document with more signatures than
+    /// <see cref="XmlLimits.MaxSignatures"/> gets one further Invalid report that says so: the signatures past the limit are not verified.
+    /// </summary>
     public static IReadOnlyList<XadesReport> VerifyAll(XmlTree tree, XadesVerifyOptions options)
     {
         ArgumentNullException.ThrowIfNull(tree);
         List<XadesReport> reports = [];
-        foreach (XmlNode s in tree.Document.Descendants(XmlAlgorithms.Ds, "Signature").Take(tree.Limits.MaxSignatures))
+        XmlDigestBudget budget = new();
+        foreach (XmlNode s in tree.Document.Descendants(XmlAlgorithms.Ds, "Signature"))
         {
-            reports.Add(Verify(tree, s, options));
+            if (reports.Count >= tree.Limits.MaxSignatures)
+            {
+                reports.Add(Malformed("more signatures than the limit (XmlLimits.MaxSignatures is " + tree.Limits.MaxSignatures + "): the rest were not verified", options.ReferenceTime));
+                break;
+            }
+
+            reports.Add(Verify(tree, s, options, budget));
         }
 
         return reports;
@@ -169,6 +182,31 @@ public static class XadesVerifier
     {
         ArgumentNullException.ThrowIfNull(tree);
         ArgumentNullException.ThrowIfNull(signatureElement);
+        ArgumentNullException.ThrowIfNull(options);
+        return Verify(tree, signatureElement, options, new XmlDigestBudget());
+    }
+
+    private static XadesReport Verify(XmlTree tree, XmlNode signatureElement, XadesVerifyOptions options, XmlDigestBudget budget)
+    {
+        try
+        {
+            return Check(tree, signatureElement, options, budget);
+        }
+        catch (XmlSignatureParseException e)
+        {
+            // A limit met while canonicalising what a time-stamp covers.
+            return Malformed(e.Message, options.ReferenceTime);
+        }
+    }
+
+    private static XadesReport Malformed(string reason, DateTimeOffset referenceTime)
+    {
+        XmlCheck failed = new("structure", XmlCheckStatus.Failed, reason, "XML Signature §4");
+        return new XadesReport(new XmlSignatureReport(null, [], [failed], [], null, null, null), null, null, null, [], [], [failed], XadesLevel.None, XadesStatus.Invalid, referenceTime);
+    }
+
+    private static XadesReport Check(XmlTree tree, XmlNode signatureElement, XadesVerifyOptions options, XmlDigestBudget budget)
+    {
         ArgumentNullException.ThrowIfNull(options);
         XmlSignature sig;
         try
@@ -219,7 +257,7 @@ public static class XadesVerifier
             Certificates = signer is null ? [] : [signer],
             Resolver = options.Resolver,
             RequiredSignedNodes = options.RequiredSignedNodes,
-        });
+        }, budget);
 
         if (props is not null)
         {
@@ -299,12 +337,13 @@ public static class XadesVerifier
             }
         }
 
-        bool cryptoFailed = xml.Checks.Any(static c => c.Status == XmlCheckStatus.Failed) || xml.SignerKey is null || checks.Any(static c => c.Status == XmlCheckStatus.Failed);
+        // A manifest entry that could not be checked leaves the signature undecided; every other failed check refutes it.
+        bool cryptoFailed = xml.Checks.Any(static c => c.Status == XmlCheckStatus.Failed && c.Rule != XmlManifestProcessor.ResolvedRule) || xml.SignerKey is null || checks.Any(static c => c.Status == XmlCheckStatus.Failed);
         XadesLevel level = Level(props, xml, checks, sts, ats);
         XadesStatus status = cryptoFailed ? XadesStatus.Invalid
             : chain is null || chain.Verdict == ValidationVerdict.Indeterminate ? XadesStatus.Indeterminate
             : chain.Verdict == ValidationVerdict.Valid ? XadesStatus.Valid : XadesStatus.Invalid;
-        if (status == XadesStatus.Valid && sts.Concat(ats).Any(static r => !r.Trusted))
+        if (status == XadesStatus.Valid && (!xml.IsValid || sts.Concat(ats).Any(static r => !r.Trusted)))
         {
             status = XadesStatus.Indeterminate;
         }

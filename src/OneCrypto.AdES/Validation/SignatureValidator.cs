@@ -13,7 +13,7 @@ namespace RecursiveAI.OneCrypto.AdES.Validation;
 /// </summary>
 public static class SignatureValidator
 {
-    private const int MaxCounterSignatureDepth = 4;
+    internal const int MaxCounterSignatureDepth = 4;
 
     /// <summary>Validates one signature.</summary>
     /// <param name="input">The signature in the format-neutral view.</param>
@@ -74,16 +74,51 @@ public static class SignatureValidator
 
         if (depth < MaxCounterSignatureDepth)
         {
+            // RFC 5652 §11.4: a countersignature attests to another signature, so it says nothing until that one is known to hold.
+            bool holds = ctx.Blocks.Any(static b => b.Name == "CryptographicVerification" && b.Indication == ValidationIndication.TotalPassed);
             var counters = new List<SignatureValidationResult>();
             foreach (SignatureValidationInput c in input.CounterSignatures)
             {
-                counters.Add(Run(c, policy, validationTime, process == ValidationProcess.Auto ? ValidationProcess.Basic : process, depth + 1));
+                SignatureValidationResult counter = Run(c, policy, validationTime, process == ValidationProcess.Auto ? ValidationProcess.Basic : process, depth + 1);
+                if (!holds)
+                {
+                    Unsupport(counter);
+                }
+
+                counters.Add(counter);
             }
 
             result.CounterSignatures = counters;
         }
+        else
+        {
+            // Past the limit: listed, and INDETERMINATE.
+            result.CounterSignatures = input.CounterSignatures.Select(c => new SignatureValidationResult(c, process, validationTime)
+            {
+                Policy = policy,
+                TrustSourceName = policy.TrustSource.Name,
+                ControlTime = validationTime,
+                Reason = "The countersignature is nested deeper than the limit of " + MaxCounterSignatureDepth + " and was not checked.",
+            }).ToArray();
+        }
 
         return Finish(result, ctx, basic, ctx.Blocks, poe, control);
+    }
+
+    private static void Unsupport(SignatureValidationResult counter)
+    {
+        if (counter.Indication == ValidationIndication.TotalPassed)
+        {
+            counter.Indication = ValidationIndication.Indeterminate;
+            counter.SubIndication = ValidationSubIndication.Generic;
+            counter.Reason = "The countersigned signature has not been shown to hold.";
+            counter.Level = SignatureLevel.None;
+        }
+
+        foreach (SignatureValidationResult nested in counter.CounterSignatures)
+        {
+            Unsupport(nested);
+        }
     }
 
     // §5.5.4 and §5.6.3.4: these are the failures a proof of existence can change.
@@ -126,7 +161,8 @@ public static class SignatureValidator
         }
 
         level = SignatureLevel.BaselineT;
-        RevocationData? rev = ctx.Revocation;
+        // The level says what the signature carries (EN 319 122-1 §6.3); data the caller supplies for the validation is not part of it.
+        RevocationData? rev = ctx.Input.ValidationData.Revocation;
         bool lt = rev is not null && (rev.Crls.Count > 0 || rev.OcspResponses.Count > 0) && ctx.Input.ValidationData.Certificates.Count > 0;
         if (!lt)
         {
@@ -231,7 +267,7 @@ public static class SignatureValidator
             {
                 problem = "The signature references no signed content, only its own properties.";
             }
-            else if (Input.References.Any(static r => r.DeclaredDigest.IsEmpty))
+            else if (Input.References.Any(static r => r.DeclaredDigest.IsEmpty && !(r.Kind == SignedDataReferenceKind.Manifest && r.ComputedDigest.IsEmpty)))
             {
                 problem = "A signed data object reference carries no digest.";
             }
@@ -378,7 +414,12 @@ public static class SignatureValidator
         private BasicOutcome CryptographicVerification(Certificate cert)
         {
             const string Clause = "EN 319 102-1 §5.2.7";
-            foreach (SignedDataReference r in Input.References)
+
+            // A part a manifest lists is shown to have changed whether or not the other parts could be obtained (an Office package always lists some
+            // that need a transform this library does not have).
+            SignedDataReference? changed = Input.References.FirstOrDefault(static r => r.Kind == SignedDataReferenceKind.Manifest && !r.ComputedDigest.IsEmpty
+                && !CryptographicOperations.FixedTimeEquals(r.DeclaredDigest.Span, r.ComputedDigest.Span));
+            foreach (SignedDataReference r in changed is null ? Input.References : [])
             {
                 if (r.ComputedDigest.IsEmpty)
                 {
@@ -388,7 +429,7 @@ public static class SignatureValidator
                 }
             }
 
-            foreach (SignedDataReference r in Input.References)
+            foreach (SignedDataReference r in changed is null ? Input.References : [changed])
             {
                 if (!CryptographicOperations.FixedTimeEquals(r.DeclaredDigest.Span, r.ComputedDigest.Span))
                 {
@@ -552,7 +593,10 @@ public static class SignatureValidator
                 {
                     for (int j = 0; j < i; j++)
                     {
-                        controls[j] = gen < controls[j] ? gen : controls[j];
+                        if (ts.CoveredTimeStamps?.Contains(Input.TimeStamps[j]) != false)
+                        {
+                            controls[j] = gen < controls[j] ? gen : controls[j];
+                        }
                     }
                 }
             }

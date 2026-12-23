@@ -29,6 +29,81 @@ public abstract class CmsDecryptionKey : IDisposable
     /// <summary>Decrypts a key-transport <c>EncryptedKey</c> (RSA PKCS #1 v1.5 or OAEP, as the algorithm says); null on failure or when this key is not an RSA key.</summary>
     public virtual byte[]? UnwrapKeyTransport(AlgorithmIdentifier keyEncryptionAlgorithm, ReadOnlySpan<byte> encryptedKey) => null;
 
+    // Stands in for the private key of a key that cannot be exported: the same for one process, so one message gets one answer until a restart.
+    private static readonly byte[] ProcessSecret = RandomNumberGenerator.GetBytes(32);
+
+    /// <summary>False for a key that cannot open RSA PKCS #1 v1.5 key transport whatever the message holds.</summary>
+    internal virtual bool CanUnwrapPkcs1 => PublicKey is null || PublicKey.KeyAlgorithm == KeyAlgorithm.Rsa;
+
+    /// <summary>The secret a stand-in key is derived from.</summary>
+    internal virtual byte[] StandInSecret() => (byte[])ProcessSecret.Clone();
+
+    /// <summary>
+    /// RSA PKCS #1 v1.5 key transport (RFC 3218 §2.3): the unwrapped key when it comes out and has a usable length, else a
+    /// stand-in that depends on the private key (or the process secret) and the encrypted key only. The caller cannot tell which it got.
+    /// Null when this key cannot do the operation, or the backend reports a failure of its own that does not depend on the ciphertext.
+    /// </summary>
+    internal byte[]? UnwrapPkcs1(AlgorithmIdentifier algorithm, ReadOnlySpan<byte> encryptedKey, int cekLength, int standInLength, out bool cameOut)
+    {
+        cameOut = false;
+        try
+        {
+            if (!CanUnwrapPkcs1)
+            {
+                return null;
+            }
+
+            // RFC 8017 §7.2.2 step 1: the encrypted key is exactly as long as the modulus. Some tokens and services take other lengths, so it is
+            // checked here, before anything is derived from it.
+            if (PublicKey is { KeyAlgorithm: KeyAlgorithm.Rsa } pub && encryptedKey.Length != (pub.KeySizeBits + 7) / 8)
+            {
+                return null;
+            }
+
+            // Derived before the key operation, and always, so it costs the same whether it is used or not.
+            byte[] secret = StandInSecret();
+            // Over the integer the block stands for, so that a key whose modulus is not known here still gets one answer for each.
+            byte[] info = [.. "CMS RSA PKCS #1 v1.5 stand-in key"u8, .. encryptedKey.TrimStart((byte)0)];
+            byte[] standIn = HKDF.DeriveKey(HashAlgorithmName.SHA256, secret, standInLength, info: info);
+            CryptographicOperations.ZeroMemory(secret);
+
+            byte[]? found = null;
+            try
+            {
+                found = UnwrapKeyTransport(algorithm, encryptedKey);
+            }
+            catch (Exception e) when (IsCiphertextFailure(e))
+            {
+                // Folded into the stand-in.
+            }
+
+            // A MAC key may have any length in RFC 5652 §9; lengths outside what a sender would choose count as a failure.
+            bool usable = found is not null && (cekLength > 0 ? found.Length == cekLength : found.Length is >= 16 and <= 128);
+            cameOut = usable;
+            return usable ? found : standIn;
+        }
+        catch (Exception e) when (!IsKeyFailure(e) && e is CryptographicException or ArgumentException or (NotSupportedException and not AlgorithmNotSupportedException))
+        {
+            return null;
+        }
+    }
+
+    // IDecryptionKey: a ciphertext the key could not use is exactly CryptographicException, and the platform raises subclasses of its own for it. A
+    // subclass from anywhere else is a token or service saying it could not do the work (locked, refused, unreachable): it reaches the caller as it is.
+    internal static bool IsKeyFailure(Exception e) =>
+        e is KeyUnavailableException
+        || (e is CryptographicException c && IsUserCancelled(c))
+        || (e is CryptographicException && !FromPlatform(e.GetType()) && e.GetType().Assembly != typeof(CmsDecryptionKey).Assembly);
+
+    // The user cancelling a PIN or consent prompt, as Windows reports it: NTE_USER_CANCELLED (CNG), SCARD_W_CANCELLED_BY_USER (smart card) and
+    // HRESULT_FROM_WIN32(ERROR_CANCELLED). Decided by the error code alone, which says nothing about the ciphertext.
+    internal static bool IsUserCancelled(CryptographicException e) => unchecked((uint)e.HResult) is 0x80090036 or 0x8010006E or 0x800704C7;
+
+    // CryptographicException itself and the platform's subclasses live in different assemblies.
+    private static bool FromPlatform(Type type) => type.Assembly == typeof(CryptographicException).Assembly || type.Assembly == typeof(RSA).Assembly;
+
+    private static bool IsCiphertextFailure(Exception e) => !IsKeyFailure(e) && (e is ArgumentException || (e is CryptographicException && FromPlatform(e.GetType())));
+
     /// <summary>Computes the key-agreement secret with the originator's ephemeral public key (ECDH, X25519 or X448); null on failure or when not applicable.</summary>
     public virtual byte[]? DeriveAgreementSecret(PublicKeyInfo originator) => null;
 
@@ -68,6 +143,11 @@ public abstract class CmsDecryptionKey : IDisposable
     }
 
     /// <summary>An RSA key; the key stays owned by the caller.</summary>
+    /// <remarks>
+    /// A key passed as an <see cref="RSA"/> object counts as held elsewhere, one from <c>RSA.Create()</c> included: RSA PKCS #1 v1.5 decryption uses it
+    /// once for each recipient info and leaves a small timing difference. A refused PIN prompt can look like a wrong key; with CBC content that gives
+    /// unrelated octets about once in 256 (docs/cms.md). Loading the key's bytes with <c>Crypto.Load</c> gives a key in memory, which avoids both.
+    /// </remarks>
     public static CmsDecryptionKey FromRsa(RSA key, Certificate? certificate = null) => new KeyAdapter(PrivateKey.FromRsa(key), certificate, true);
 
     /// <summary>An ECDH key on a NIST or Brainpool curve; the key stays owned by the caller.</summary>
@@ -130,6 +210,10 @@ public abstract class CmsDecryptionKey : IDisposable
 
         public override PublicKeyInfo? PublicKey => _key.PublicKey;
 
+        internal override bool CanUnwrapPkcs1 => _key is IDecryptionKey dk && _key.PublicKey.KeyAlgorithm == KeyAlgorithm.Rsa && dk.Supports(DecryptionSpec.RsaPkcs1());
+
+        internal override byte[] StandInSecret() => _key is ILocalRsaKey { InMemory: true } local && local.TryGetStandInSecret(out byte[] secret) ? secret : base.StandInSecret();
+
         public override byte[]? UnwrapKeyTransport(AlgorithmIdentifier keyEncryptionAlgorithm, ReadOnlySpan<byte> encryptedKey)
         {
             if (_key is not IDecryptionKey dk)
@@ -142,7 +226,19 @@ public abstract class CmsDecryptionKey : IDisposable
                 if (keyEncryptionAlgorithm.Oid == KnownOids.RsaEncryption)
                 {
                     DecryptionSpec spec = DecryptionSpec.RsaPkcs1();
-                    return dk.Supports(spec) ? dk.Decrypt(encryptedKey, spec) : null;
+                    if (!dk.Supports(spec))
+                    {
+                        return null;
+                    }
+
+                    if (dk is ILocalRsaKey { InMemory: true } local)
+                    {
+                        return local.DecryptPkcs1Uniformly(encryptedKey);
+                    }
+
+                    byte[] unwrapped = dk.Decrypt(encryptedKey, spec);
+                    RaiseAndCatch();
+                    return unwrapped;
                 }
 
                 if (keyEncryptionAlgorithm.Oid == KnownOids.RsaOaep && OaepPadding(keyEncryptionAlgorithm) is { } padding)
@@ -151,12 +247,26 @@ public abstract class CmsDecryptionKey : IDisposable
                     return dk.Supports(spec) ? dk.Decrypt(encryptedKey, spec) : null;
                 }
             }
-            catch (Exception e) when (e.GetType() == typeof(CryptographicException) || e is NotSupportedException or ArgumentException)
+            catch (Exception e) when (!IsKeyFailure(e) && (e.GetType() == typeof(CryptographicException) || e is NotSupportedException or ArgumentException))
             {
                 // Padding errors are folded into "no key" so the caller cannot tell which check failed (RFC 3218 §2.3).
             }
 
             return null;
+        }
+
+        // A backend that refuses a block raises an exception, which costs a few microseconds. One that returns is charged the same here; what the
+        // backend itself does differently is not evened out.
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static void RaiseAndCatch()
+        {
+            try
+            {
+                throw new CryptographicException("The ciphertext could not be decrypted.");
+            }
+            catch (CryptographicException)
+            {
+            }
         }
 
         public override byte[]? DeriveAgreementSecret(PublicKeyInfo originator)
@@ -292,6 +402,8 @@ public abstract class CmsDecryptionKey : IDisposable
 
     private sealed class KekKey : CmsDecryptionKey
     {
+        internal override bool CanUnwrapPkcs1 => false;
+
         private readonly PinnedSecret _kek;
         private readonly byte[] _id;
 
@@ -316,6 +428,8 @@ public abstract class CmsDecryptionKey : IDisposable
 
     private sealed class PasswordKey : CmsDecryptionKey
     {
+        internal override bool CanUnwrapPkcs1 => false;
+
         private readonly PinnedSecret _password;
 
         public PasswordKey(byte[] password)

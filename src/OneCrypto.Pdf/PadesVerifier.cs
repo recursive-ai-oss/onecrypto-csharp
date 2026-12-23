@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using OnePdf;
+using RecursiveAI.OneCrypto.AdES.Pades;
 using RecursiveAI.OneCrypto.Policy;
 using RecursiveAI.OneCrypto.Tsp;
 using RecursiveAI.OneCrypto.Validation;
@@ -305,6 +306,7 @@ public static class PadesVerifier
 
         DateTimeOffset at = stamp.GenTime ?? options.ReferenceTime;
         PdfSignatureVerification one = s.Verify(OnePdfOptions(options, anchors, pool, at), ct);
+        AddChangeCheck(checks, one);
         bool valid = one.IsValid && checks.All(static c => c.Status is not (CmsCheckStatus.Failed or CmsCheckStatus.Unsupported));
         return new PadesSignatureReport(one, PadesSignatureKind.DocumentTimestamp, checks, null, null, [stamp], stamp.IsTrusted ? stamp.GenTime : null, at, PadesLevel.None, valid);
     }
@@ -339,13 +341,32 @@ public static class PadesVerifier
     private static bool OnePdfDefersToBridge(PdfSignatureVerification one, bool requireKeyUsage) =>
         (one.Integrity == PdfCheckStatus.NotChecked || one.SignatureCheck == PdfCheckStatus.NotChecked)
         && one.ByteRange == PdfByteRangeStatus.Valid
-        && one.Integrity != PdfCheckStatus.Invalid
-        && one.SignatureCheck != PdfCheckStatus.Invalid
+        && one.Integrity is PdfCheckStatus.Valid or PdfCheckStatus.NotChecked
+        && one.SignatureCheck is PdfCheckStatus.Valid or PdfCheckStatus.NotChecked
         && one.Chain is PdfChainStatus.Trusted or PdfChainStatus.NotChecked
-        && (one.KeyUsage != PdfCheckStatus.Invalid || !requireKeyUsage)
+        && (one.KeyUsage is PdfCheckStatus.Valid or PdfCheckStatus.NotChecked || !requireKeyUsage)
         && (one.Timestamp is null || one.Timestamp.IsValid)
         && one.Revocation != PdfRevocationStatus.Revoked
-        && one.Coverage != PdfSignatureCoverage.EarlierRevisionDisallowedChanges;
+        && PdfChanges.Judge(one.Coverage, one.Changes) == PadesChangeStatus.Permitted;
+
+    // For a signature the bridge does not evaluate there is no path validation here, and OnePDF refuses only a certificate it knows to be revoked: valid needs revocation settled.
+    private static void AddUnsettledRevocationCheck(List<CmsCheck> checks, PdfSignatureVerification one)
+    {
+        if (one.Revocation is not (PdfRevocationStatus.Good or PdfRevocationStatus.Revoked))
+        {
+            checks.Add(new CmsCheck("chain", CmsCheckStatus.RevocationUnknown, "Revocation is unknown: the bridge does not validate the chain of a signature with this sub-filter, and OnePDF has no revocation data for it.", "RFC 5280 §6"));
+        }
+    }
+
+    // OnePDF's answer on what was added after the signature binds every verdict: only its known good answers pass.
+    private static void AddChangeCheck(List<CmsCheck> checks, PdfSignatureVerification one)
+    {
+        PadesChange change = PdfChanges.Check(one);
+        if (change.Status != PadesChangeStatus.Permitted)
+        {
+            checks.Add(new CmsCheck("changes", change.Status == PadesChangeStatus.Refused ? CmsCheckStatus.Failed : CmsCheckStatus.Unsupported, change.Reason, "ISO 32000-2 §12.8"));
+        }
+    }
 
     private static async ValueTask<PadesSignatureReport> SignatureReport(
         PdfSignature s,
@@ -364,7 +385,10 @@ public static class PadesVerifier
         {
             PdfSignatureVerification other = s.Verify(OnePdfOptions(options, anchors, pool, options.ReferenceTime), ct);
             checks.Add(new CmsCheck("subfilter", CmsCheckStatus.Warning, "The sub-filter " + (s.SubFilter ?? "(none)") + " is not evaluated by the bridge; OnePDF's verdict stands.", "ISO 32000-2 §12.8.3"));
-            return new PadesSignatureReport(other, PadesSignatureKind.Other, checks, null, null, [], null, options.ReferenceTime, PadesLevel.None, other.IsValid);
+            AddChangeCheck(checks, other);
+            AddUnsettledRevocationCheck(checks, other);
+            bool accepted = other.IsValid && PdfChanges.Check(other).Status == PadesChangeStatus.Permitted;
+            return new PadesSignatureReport(other, PadesSignatureKind.Other, checks, null, null, [], null, options.ReferenceTime, PadesLevel.None, accepted);
         }
 
         bool rangeOk = PdfLayout.TryRanges(s, file, out long a, out long b, out long c) && s.CoveredRevision >= 0;
@@ -505,6 +529,7 @@ public static class PadesVerifier
             : delegated
                 ? new CmsCheck("onepdf", CmsCheckStatus.Warning, "OnePDF does not check this signature algorithm; the verdict is the bridge's.", "ISO 32000-2 §12.8")
                 : new CmsCheck("onepdf", CmsCheckStatus.Failed, OnePdfReason(one), "ISO 32000-2 §12.8"));
+        AddChangeCheck(checks, one);
 
         PadesLevel level = LevelOf(s, cms, cmsReport, chain, embedded, timestamps, dss, vri, checks);
         bool valid = (one.IsValid || delegated) && checks.All(static k => k.Status is not (CmsCheckStatus.Failed or CmsCheckStatus.Unsupported));
@@ -515,6 +540,11 @@ public static class PadesVerifier
     private static string OnePdfReason(PdfSignatureVerification one)
     {
         PdfSignatureChange? refused = one.Changes.FirstOrDefault(static c => !c.Allowed);
+        if (refused is not null && one.HasOnlyUncheckedVisibleContent)
+        {
+            return "OnePDF could not check visible content added after the signature: " + refused.Description + ".";
+        }
+
         if (refused is not null)
         {
             return "OnePDF reports a change after the signature that its permission level does not allow: " + refused.Description + ".";

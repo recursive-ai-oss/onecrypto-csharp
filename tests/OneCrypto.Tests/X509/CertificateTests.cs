@@ -43,17 +43,22 @@ public class CertificateTests
         Assert.Equal(256, again.PublicKey.KeySizeBits);
     }
 
-    [Fact]
-    public void PlatformCertificateAgreesWithOurFields()
+    // The serials cover a random one, one whose first octet needs a sign octet in DER, one given with it, and one that needs none.
+    [Theory]
+    [InlineData("")]
+    [InlineData("A30C5640")]
+    [InlineData("00A30C5640")]
+    [InlineData("230C5640")]
+    public void PlatformCertificateAgreesWithOurFields(string serial)
     {
         using var rootKey = new TestKey(KeyKind.Rsa2048);
         using var leafKey = new TestKey(KeyKind.EcP256);
-        Certificate leaf = Pki.Leaf(leafKey, Pki.Root(rootKey), rootKey);
+        Certificate leaf = Pki.Leaf(leafKey, Pki.Root(rootKey), rootKey, serial: Convert.FromHexString(serial));
         using X509Certificate2 bcl = leaf.ToX509Certificate2();
 
         Assert.Equal(bcl.SubjectName.RawData, leaf.Subject.Encoded.ToArray());
         Assert.Equal(bcl.IssuerName.RawData, leaf.Issuer.Encoded.ToArray());
-        Assert.Equal(bcl.GetSerialNumber().Reverse().ToArray(), leaf.SerialNumber.ToArray().SkipWhile(b => b == 0).ToArray());
+        Assert.Equal(bcl.GetSerialNumber().Reverse().ToArray(), leaf.SerialNumber.ToArray());
         Assert.Equal(bcl.NotBefore.ToUniversalTime(), leaf.NotBefore.UtcDateTime);
         Assert.Equal(bcl.NotAfter.ToUniversalTime(), leaf.NotAfter.UtcDateTime);
         Assert.Equal(bcl.Extensions.Select(e => e.Oid!.Value).ToArray(), leaf.Extensions.Select(e => e.Oid).ToArray());

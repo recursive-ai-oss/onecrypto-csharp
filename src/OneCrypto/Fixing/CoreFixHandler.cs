@@ -139,8 +139,6 @@ internal sealed class CoreFixHandler : IFixHandler
         }
 
         FixTarget target = r.Target is { IsSignature: true } t ? t : FixTarget.DefaultSignature(r.Policy ?? CryptoPolicy.Standard);
-        Certificate? prior = old.Certificates.FirstOrDefault(static c => !(c.TryGetExtension(out BasicConstraints? bc) && bc?.IsCA == true));
-        using FixSignerIdentity identity = FixSignerIdentity.Resolve(r, target, prior);
         ReadOnlyMemory<byte> detached = default;
         if (!old.HasEncapsulatedContent)
         {
@@ -149,8 +147,23 @@ internal sealed class CoreFixHandler : IFixHandler
                 : File.ReadAllBytes(r.DetachedContent);
         }
 
-        FixResult res = CmsFix.ReSign(der, identity.Certificate, identity.Key, new ReSignOptions
+        IReadOnlyList<Certificate> vouchers = SignerVouching.Load(r);
+        Certificate? prior;
+        if (SignerVouching.CaIssuesSigner(r))
         {
+            ReadOnlyMemory<byte> content = old.HasEncapsulatedContent ? old.EncapsulatedContent : detached;
+            prior = CmsFix.SignerToCertify(old, content, r.Now, vouchers, r.Policy ?? CryptoPolicy.Standard, out string signedBy)
+                ?? throw SignerVouching.NoNamesToCertify(r.Path, signedBy);
+        }
+        else
+        {
+            prior = old.Certificates.FirstOrDefault(static c => !(c.TryGetExtension(out BasicConstraints? bc) && bc?.IsCA == true));
+        }
+
+        using FixSignerIdentity identity = FixSignerIdentity.Resolve(r, target, prior);
+        var options = new ReSignOptions
+        {
+            VerifyCertificates = vouchers,
             Now = r.Now,
             DetachedContent = detached,
             Replace = r.Replace,
@@ -158,7 +171,17 @@ internal sealed class CoreFixHandler : IFixHandler
             ForceReason = r.ForceReason,
             Policy = r.Policy,
             SignatureTimestamp = r.SignatureTimestamp,
-        });
+        };
+        FixResult res;
+        try
+        {
+            res = CmsFix.ReSign(der, identity.Certificate, identity.Key, options);
+        }
+        catch (FixException e) when (e.Failure == FixFailure.InvalidOriginal)
+        {
+            throw new FixException(e.Failure, $"'{r.Path}': {e.Message}", e);
+        }
+
         identity.AddTo(res);
         if (label is not null)
         {

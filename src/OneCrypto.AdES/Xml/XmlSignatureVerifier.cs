@@ -90,7 +90,11 @@ public sealed class XmlSignatureReport
     /// <summary>The certificate that key came from, when it was supplied as one.</summary>
     public Certificate? SignerCertificate { get; }
 
-    /// <summary>True when no check failed: the signature value verifies under a supplied key and every reference resolved to one node and its digest matches.</summary>
+    /// <summary>
+    /// True when no check failed: the signature value verifies under a supplied key, every reference resolved to one node and its digest matches, and so does
+    /// every entry of every <c>ds:Manifest</c> a reference signs. A failed <c>manifest-digest</c> check means a listed part changed; a failed
+    /// <c>manifest-resolved</c> check means a listed part could not be checked, which its reason names.
+    /// </summary>
     public bool IsValid => SignerKey is not null && Checks.All(static c => c.Status != XmlCheckStatus.Failed);
 
     /// <summary>The nodes the reference digests cover (the document node for a whole-document reference).</summary>
@@ -120,7 +124,7 @@ public sealed class XmlSignatureReport
 
 /// <summary>
 /// Verifies XML signatures (XML Signature Syntax and Processing 1.1, §3.2). It canonicalises SignedInfo, checks every reference digest over the bytes the
-/// transforms produce from the original document, and checks the signature value under a key the caller supplies. It reads no URL and no file.
+/// transforms produce from the original document (those of SignedInfo and of every manifest it signs), and checks the signature value under a key the caller supplies. It reads no URL and no file.
 /// </summary>
 public static class XmlSignatureVerifier
 {
@@ -138,6 +142,7 @@ public static class XmlSignatureVerifier
         ArgumentNullException.ThrowIfNull(tree);
         ArgumentNullException.ThrowIfNull(options);
         List<XmlSignatureReport> reports = [];
+        XmlDigestBudget budget = new();
         int count = 0;
         foreach (XmlNode s in tree.Document.Descendants(XmlAlgorithms.Ds, "Signature"))
         {
@@ -147,7 +152,7 @@ public static class XmlSignatureVerifier
                 break;
             }
 
-            reports.Add(Verify(tree, s, options));
+            reports.Add(Verify(tree, s, options, budget));
         }
 
         return reports;
@@ -159,6 +164,11 @@ public static class XmlSignatureVerifier
         ArgumentNullException.ThrowIfNull(tree);
         ArgumentNullException.ThrowIfNull(signatureElement);
         ArgumentNullException.ThrowIfNull(options);
+        return Verify(tree, signatureElement, options, new XmlDigestBudget());
+    }
+
+    private static XmlSignatureReport Verify(XmlTree tree, XmlNode signatureElement, XmlVerifyOptions options, XmlDigestBudget budget)
+    {
         XmlSignature sig;
         try
         {
@@ -169,7 +179,7 @@ public static class XmlSignatureVerifier
             return Malformed(e.Message);
         }
 
-        return Verify(tree, sig, options);
+        return Verify(tree, sig, options, budget);
     }
 
     /// <summary>Verifies one parsed signature.</summary>
@@ -178,6 +188,11 @@ public static class XmlSignatureVerifier
         ArgumentNullException.ThrowIfNull(tree);
         ArgumentNullException.ThrowIfNull(sig);
         ArgumentNullException.ThrowIfNull(options);
+        return Verify(tree, sig, options, new XmlDigestBudget());
+    }
+
+    internal static XmlSignatureReport Verify(XmlTree tree, XmlSignature sig, XmlVerifyOptions options, XmlDigestBudget budget)
+    {
         List<XmlCheck> checks = [];
         const string Dsig = "XML Signature §3.2.2";
 
@@ -185,7 +200,7 @@ public static class XmlSignatureVerifier
         List<XmlReferenceReport> refs = [];
         for (int i = 0; i < sig.References.Count; i++)
         {
-            XmlReferenceReport r = XmlReferenceProcessor.Process(tree, sig, i, sig.References[i], options.Resolver);
+            XmlReferenceReport r = XmlReferenceProcessor.Process(tree, sig, i, sig.References[i], options.Resolver, budget);
             refs.Add(r);
             string where = "reference " + i + (sig.References[i].Uri is { } u ? " (" + (u.Length > 40 ? u[..40] + "..." : u) + ")" : string.Empty);
             if (!r.Resolved)
@@ -198,14 +213,22 @@ public static class XmlSignatureVerifier
             checks.Add(r.DigestMatches
                 ? new XmlCheck("reference-digest", XmlCheckStatus.Passed, where + ": the digest matches", Dsig)
                 : new XmlCheck("reference-digest", XmlCheckStatus.Failed, where + ": the digest does not match the data", Dsig));
-            if (r.Hash is { } h)
+            CheckDigestPolicy(options, r.Hash, where, checks);
+        }
+
+        // §5.1: the parts a signed manifest lists. One that cannot be checked is told apart from one that changed by the rule's name.
+        foreach (XmlManifestEntry e in XmlManifestProcessor.Process(tree, sig, refs, options.Resolver, budget))
+        {
+            if (e.UncheckedReason is not null)
             {
-                PolicyDecision d = options.Policy.CheckHash(h, CryptoUse.SignatureHash, options.ReferenceTime);
-                if (d.Verdict != PolicyVerdict.Accepted)
-                {
-                    checks.Add(new XmlCheck("policy-digest", d.Verdict == PolicyVerdict.Rejected ? XmlCheckStatus.Failed : XmlCheckStatus.Warning, where + ": " + d.Reason, d.Reference));
-                }
+                checks.Add(new XmlCheck(XmlManifestProcessor.ResolvedRule, XmlCheckStatus.Failed, e.Description + " was not checked: " + e.UncheckedReason, XmlManifestProcessor.Clause));
+                continue;
             }
+
+            checks.Add(e.DigestMatches
+                ? new XmlCheck(XmlManifestProcessor.DigestRule, XmlCheckStatus.Passed, e.Description + ": the digest matches", XmlManifestProcessor.Clause)
+                : new XmlCheck(XmlManifestProcessor.DigestRule, XmlCheckStatus.Failed, e.Description + ": the digest does not match the data", XmlManifestProcessor.Clause));
+            CheckDigestPolicy(options, e.Hash, e.Description, checks);
         }
 
         // §3.2.2: SignedInfo is canonicalised and the signature value is checked over it.
@@ -216,7 +239,14 @@ public static class XmlSignatureVerifier
         }
         else
         {
-            signedInfo = XmlCanonicalizer.Canonicalize(new XmlNodeSet(sig.SignedInfo, includesComments: true), c14n, sig.CanonicalizationPrefixes);
+            try
+            {
+                signedInfo = XmlCanonicalizer.Canonicalize(new XmlNodeSet(sig.SignedInfo, includesComments: true), c14n, sig.CanonicalizationPrefixes);
+            }
+            catch (XmlSignatureParseException e)
+            {
+                checks.Add(new XmlCheck("canonicalization", XmlCheckStatus.Failed, e.Message, "XML Signature §6.5"));
+            }
         }
 
         SignatureSpec? spec = ResolveSpec(sig);
@@ -288,6 +318,18 @@ public static class XmlSignatureVerifier
         }
 
         return report;
+    }
+
+    private static void CheckDigestPolicy(XmlVerifyOptions options, HashAlgorithmName? hash, string where, List<XmlCheck> checks)
+    {
+        if (hash is { } h)
+        {
+            PolicyDecision d = options.Policy.CheckHash(h, CryptoUse.SignatureHash, options.ReferenceTime);
+            if (d.Verdict != PolicyVerdict.Accepted)
+            {
+                checks.Add(new XmlCheck("policy-digest", d.Verdict == PolicyVerdict.Rejected ? XmlCheckStatus.Failed : XmlCheckStatus.Warning, where + ": " + d.Reason, d.Reference));
+            }
+        }
     }
 
     private static XmlSignatureReport Malformed(string reason) =>

@@ -469,7 +469,7 @@ public sealed class PgpSecretKey : IDisposable
                     return PrivateKey.FromEd448(Ed448PrivateKey.FromSeed(p[0]), true);
                 case PublicKeyAlgorithm.Rsa:
                 case PublicKeyAlgorithm.RsaSignOnly:
-                    return PrivateKey.FromRsa(ImportRsa(pub, p), true);
+                    return PrivateKey.FromOwnRsa(ImportRsa(pub, p));
                 case PublicKeyAlgorithm.Ecdsa:
                     {
                         ECCurve curve = SignatureEngine.Curves.Find(pub.CurveOid.Span, out int size);

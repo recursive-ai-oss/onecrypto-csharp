@@ -30,7 +30,7 @@ The layout comes from GnuPG's format documents, the output of the `kbxutil` bina
 
 ### Gaps
 
-Fields whose meaning black-box probing could not settle are read and written back unchanged but not interpreted: the key flag `0x0080` (seen on a Kyber subkey), user-ID flags, the meaning of the validity values and of a zero signature-expiry, the reserved-space field, header bytes 12-15 and 24-31, padding between data and checksum, MD5-checksum blobs from GnuPG before 2.1, and the X.509 key-ID offset. GnuPG 2.2 to 2.5 write zero for blob flags, owner trust and validity, so those are not exercised by real files. A `trustdb.gpg` 20-byte fingerprint field is untested against version 5 or 6 primary keys. The trust database version byte is 3 in files written by 2.4; the format notes say 2.
+Fields whose meaning black-box probing could not settle are read and written back unchanged but not interpreted: the key flag `0x0080` (seen on a Kyber subkey), user-ID flags, the meaning of the validity values and of a zero signature-expiry, the reserved-space field, header bytes 12-15 and 24-31, padding between data and checksum, MD5-checksum blobs from GnuPG before 2.1, and the X.509 key-ID offset. GnuPG 2.2 to 2.5 write zero for blob flags, owner trust and validity, so those are not exercised by real files. A `trustdb.gpg` 20-byte fingerprint field is untested against version 5 or 6 primary keys. The trust database version byte is 3 in files written by 2.4 (the format notes say 2); any other version is refused as unsupported.
 
 ## Certificate directory (draft-nwjw-openpgp-cert-d-00)
 

@@ -335,6 +335,9 @@ public sealed class SshAgentKey : ISigningKey
     /// <inheritdoc/>
     public byte[] Sign(ReadOnlySpan<byte> data, SignatureSpec spec) => SignAsync(data.ToArray(), spec).AsTask().GetAwaiter().GetResult();
 
+    /// <summary>False: the agent hashes the data itself.</summary>
+    public bool CanSignDigest => false;
+
     /// <summary>Not available: the agent hashes the data itself.</summary>
     /// <exception cref="NotSupportedException">Always.</exception>
     public byte[] SignDigest(ReadOnlySpan<byte> digest, SignatureSpec spec) => throw new NotSupportedException("An ssh-agent hashes the data itself; it cannot sign a digest.");

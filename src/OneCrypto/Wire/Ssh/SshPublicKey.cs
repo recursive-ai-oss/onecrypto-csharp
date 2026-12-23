@@ -1,3 +1,4 @@
+using RecursiveAI.OneCrypto.Policy;
 using System.Security.Cryptography;
 using System.Text;
 using RecursiveAI.OneCrypto.Primitives;
@@ -542,53 +543,35 @@ public sealed partial class SshPublicKey : IEquatable<SshPublicKey>
     /// <inheritdoc/>
     public override string ToString() => $"{TypeName} {Fingerprint}";
 
-    // ---- verification (used by certificates) ----
+    // ---- verification of certificates and SSHSIG ----
 
-    internal SshSignatureStatus Verify(ReadOnlySpan<byte> data, ReadOnlySpan<byte> signatureBlob)
+    // Every signature that may vouch for something: all but those of SHA-1.
+    private static readonly string[] s_vouchingAlgorithms =
+    [
+        "ssh-ed25519", "rsa-sha2-256", "rsa-sha2-512", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521",
+        "sk-ssh-ed25519@openssh.com", "sk-ecdsa-sha2-nistp256@openssh.com", WebAuthnP256,
+    ];
+
+    internal SshSignatureStatus Verify(ReadOnlySpan<byte> data, ReadOnlySpan<byte> signatureBlob, CryptoPolicy? policy = null) =>
+        VerifySignature(data, signatureBlob, s_vouchingAlgorithms, policy).Status;
+
+    // Ed25519 and ECDSA; the caller has matched the algorithm name to this key.
+    private SshSignatureStatus VerifyEdwardsOrEcdsa(ReadOnlySpan<byte> data, ref SshReader r)
     {
-        try
+        ReadOnlySpan<byte> sig = r.ReadString();
+        r.ThrowIfNotEmpty();
+        bool valid;
+        if (Type == SshKeyType.Ed25519)
         {
-            var r = new SshReader(signatureBlob, "SSH signature");
-            string alg = r.ReadAscii();
-            ReadOnlySpan<byte> sig = r.ReadString();
-            r.ThrowIfNotEmpty();
-            switch (Type)
-            {
-                case SshKeyType.Ed25519 when alg == "ssh-ed25519":
-                    return sig.Length == 64 && Ed25519.Verify(_a, data, sig) ? SshSignatureStatus.Valid : SshSignatureStatus.Invalid;
-                case SshKeyType.Rsa when alg is "rsa-sha2-256" or "rsa-sha2-512":
-                    if (!PlatformSignatures.RsaSignatureInRange(_b, sig))
-                    {
-                        return SshSignatureStatus.Invalid; // RFC 8017 §8.2.2 step 1, on every platform
-                    }
-
-                    using (RSA rsa = Platform.CreateRsa("RSA public key object"))
-                    {
-                        rsa.ImportParameters(new RSAParameters { Exponent = _a, Modulus = _b });
-                        return rsa.VerifyData(data, sig, alg == "rsa-sha2-256" ? HashAlgorithmName.SHA256 : HashAlgorithmName.SHA512, RSASignaturePadding.Pkcs1) ? SshSignatureStatus.Valid : SshSignatureStatus.Invalid;
-                    }
-
-                case SshKeyType.Rsa when alg == "ssh-rsa":
-                    // ssh-rsa signs with SHA-1; it is refused rather than verified.
-                    return SshSignatureStatus.UnsupportedAlgorithm;
-                case SshKeyType.EcdsaP256 or SshKeyType.EcdsaP384 or SshKeyType.EcdsaP521 when alg == TypeName:
-                {
-                    int n = (_a.Length - 1) / 2;
-                    HashAlgorithmName h = Type == SshKeyType.EcdsaP256 ? HashAlgorithmName.SHA256 : Type == SshKeyType.EcdsaP384 ? HashAlgorithmName.SHA384 : HashAlgorithmName.SHA512;
-                    return VerifyEcdsa(data, sig, n, h) ? SshSignatureStatus.Valid : SshSignatureStatus.Invalid;
-                }
-
-                default:
-                    return SshSignatureStatus.UnsupportedAlgorithm;
-            }
+            valid = sig.Length == 64 && Ed25519.Verify(_a, data, sig);
         }
-        catch (SshParseException)
+        else
         {
-            return SshSignatureStatus.Invalid;
+            int n = (_a.Length - 1) / 2;
+            HashAlgorithmName h = Type == SshKeyType.EcdsaP256 ? HashAlgorithmName.SHA256 : Type == SshKeyType.EcdsaP384 ? HashAlgorithmName.SHA384 : HashAlgorithmName.SHA512;
+            valid = VerifyEcdsa(data, sig, n, h);
         }
-        catch (CryptographicException)
-        {
-            return SshSignatureStatus.Invalid;
-        }
+
+        return valid ? SshSignatureStatus.Valid : SshSignatureStatus.Invalid;
     }
 }

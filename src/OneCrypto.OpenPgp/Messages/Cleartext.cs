@@ -193,8 +193,10 @@ internal static class Cleartext
         var sigs = new List<SignaturePacket>();
         foreach (Packet p in PacketParser.ParseAll(block.Data, options.Limits))
         {
+            UnrecognizedPacket.RejectCritical(p);
             if (p is SignaturePacket sp)
             {
+                SignatureChecker.RequireCount(sigs.Count + 1);
                 sigs.Add(sp);
             }
         }

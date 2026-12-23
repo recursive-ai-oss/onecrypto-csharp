@@ -8,9 +8,26 @@ namespace OneCrypto.Timing;
 /// </summary>
 internal static class Targets
 {
-    public static IReadOnlyList<TimingTarget> All { get; } =
+    public static IReadOnlyList<TimingTarget> All => s_all.Value;
+
+    /// <summary>The targets to look a name up in: its family alone where that is listed here, which saves building every other family's keys.</summary>
+    public static IEnumerable<TimingTarget> For(string name) => name.Split('/')[0] switch
+    {
+        "planted" => PlantedLeakTargets.Targets(),
+#if !TIMING_BASELINE
+        "ChaCha20" or "Poly1305" or "AES-CTR" or "UMAC" => StreamTargets.Targets(),
+        "FFDH" => FiniteFieldDhTargets.Targets(),
+        "sntrup761" => Sntrup761Targets.Targets(),
+#endif
+        _ => All,
+    };
+
+    private static readonly Lazy<IReadOnlyList<TimingTarget>> s_all = new(() =>
     [
         .. SelfCheck.Targets(),
+        .. PlantedLeakTargets.Targets(),
+        .. CmsKeyTransportTargets.Targets(),
+#if !TIMING_BASELINE
         .. CurveTargets.Targets(),
         .. AesModesTargets.Targets(),
         .. LegacyCipherTargets.Targets(),
@@ -30,7 +47,8 @@ internal static class Targets
         .. StreamTargets.Targets(),
         .. FiniteFieldDhTargets.Targets(),
         .. Sntrup761Targets.Targets(),
-    ];
+#endif
+    ]);
 }
 
 /// <summary>

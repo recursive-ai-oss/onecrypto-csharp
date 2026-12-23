@@ -1,3 +1,4 @@
+using RecursiveAI.OneCrypto.Scanning;
 using System.Security.Cryptography;
 using OneCrypto.Tests.Support;
 using RecursiveAI.OneCrypto;
@@ -207,8 +208,9 @@ public class SignedDataTests
     public void WrongKeyForTheCertificateFails()
     {
         SignerKit a = CmsKeys.Get(SigKind.P256), b = CmsKeys.Get(SigKind.P384);
-        // The signer b signs but names a's certificate.
-        SignedData sd = SignedData.Create(Content, [new CmsSignerSpec { Certificate = a.Certificate, Signer = b.Signer }]);
+        // The signer b signs but says its key is the one in a's certificate, and names that certificate.
+        X509Signer claiming = X509Signer.FromDelegate(b.Signer.SignatureAlgorithm, a.Certificate.PublicKey, data => b.Signer.Sign(data));
+        SignedData sd = SignedData.Create(Content, [new CmsSignerSpec { Certificate = a.Certificate, Signer = claiming }]);
         SignedDataReport r = sd.Verify();
         Assert.False(r.IsValid);
         Assert.Equal(CmsCheckStatus.Failed, r.Signers[0].Find("signature")!.Status);
@@ -235,6 +237,55 @@ public class SignedDataTests
         Assert.True(v1.Verify().IsValid);
         SignedData none = SignedData.Create(Content, [a.Spec(x => x.SigningCertificate = EssSigningCertificate.None)]);
         Assert.Equal(CmsCheckStatus.NotApplicable, none.Verify().Signers[0].Find("signing-certificate")!.Status);
+    }
+
+    [Fact]
+    public void ACountersignaturePastTheDepthLimitLeavesTheSignerUndecided()
+    {
+        SignerKit a = CmsKeys.Get(SigKind.Rsa), c = CmsKeys.Get(SigKind.P256);
+        SignedData made = SignedData.Create(Content, [a.Spec()]);
+        SignedData both = made.WithUnsignedAttribute(0, SignedData.CreateCountersignature(made.Signers[0], c.Spec()), [c.Certificate]);
+
+        SignedDataReport at = both.Verify(new SignedDataVerifyOptions { Limits = new CmsLimits { MaxCountersignatureDepth = 1 } });
+        Assert.True(at.IsValid, Describe(at));
+
+        SignedDataReport past = both.Verify(new SignedDataVerifyOptions { Limits = new CmsLimits { MaxCountersignatureDepth = 0 } });
+        Assert.Equal(VerificationOutcome.Indeterminate, past.Outcome);
+        CmsCheck check = past.Signers[0].Find("countersignatures")!;
+        Assert.Equal(CmsCheckStatus.Unsupported, check.Status);
+        Assert.Contains("MaxCountersignatureDepth", check.Reason, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ACountersignatureThatCannotBeReadLeavesTheSignerUndecided()
+    {
+        SignerKit a = CmsKeys.Get(SigKind.Rsa);
+        SignedData made = SignedData.Create(Content, [a.Spec()]);
+        SignedData odd = made.WithUnsignedAttribute(0, CmsAttributeEntry.Create(CmsOids.Countersignature, new byte[] { 0x30, 0x00 }));
+
+        SignedDataReport r = SignedData.Parse(odd.Encoded).Verify();
+        Assert.Equal(VerificationOutcome.Indeterminate, r.Outcome);
+        Assert.Equal(CmsCheckStatus.Unsupported, r.Signers[0].Find("countersignatures")!.Status);
+    }
+
+    [Fact]
+    public void ACertificateThatCannotBeReadIsAScanIssue()
+    {
+        SignerKit a = CmsKeys.Get(SigKind.Rsa);
+        byte[] message = SignedData.Create(Content, [a.Spec()]).Encoded.ToArray();
+        int cert = message.AsSpan().IndexOf(a.Certificate.Encoded.Span);
+        int version = a.Certificate.Encoded.Span.IndexOf(new byte[] { 0xA0, 0x03, 0x02, 0x01, 0x02 });
+
+        InventoryReport Scan(byte[] data)
+        {
+            var scanner = new InventoryScanner(new ScanOptions { ReferenceTime = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero) });
+            scanner.ScanBytes("signed.p7m", data);
+            return scanner.Build();
+        }
+
+        Assert.Empty(Scan(message).Issues);
+        message[cert + version] = 0xA7;
+        Assert.Contains(Scan(message).Issues, static i => i.Reason.Contains("cannot be read", StringComparison.Ordinal));
     }
 
     [Fact]

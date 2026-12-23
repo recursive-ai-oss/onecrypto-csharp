@@ -45,6 +45,23 @@ public sealed class CmsDecryptOptions
     public bool AllowPkcs1V15KeyTransport { get; init; } = true;
 
     /// <summary>
+    /// The position in <c>RecipientInfos</c> (from 0, in the order received) of the recipient info that is the caller's. Null (default) picks by the
+    /// key's certificate, or else by the subject key identifier of the key. When set, only that recipient info is tried; a certificate given with the
+    /// key must still match it. A position the message does not have fails with <see cref="CmsError.NoMatchingRecipient"/>. An RSA PKCS #1 v1.5
+    /// recipient info chosen this way still never says whether its RSA block was well formed.
+    /// </summary>
+    public int? RecipientIndex { get; init; }
+
+    /// <summary>
+    /// Try every RSA PKCS #1 v1.5 recipient info in turn and use one whose RSA block comes out (default false). It is needed only for a message with
+    /// several such recipient infos, read without the recipient's certificate, a matching subject key identifier or <see cref="RecipientIndex"/>.
+    /// Turning it on makes a badly formed RSA block behave differently from a well-formed one, which lets someone who can submit messages and see
+    /// whether they decrypt recover keys (RFC 3218 §2.3). Use it only where no sender ever learns whether decryption worked, such as someone opening
+    /// their own mail; never in a service. Reading a stream, the first recipient info that comes out is the one used.
+    /// </summary>
+    public bool TryEveryPkcs1V15Recipient { get; init; }
+
+    /// <summary>
     /// The policy that judges the message's content cipher and the key that opens it. Null applies none. Standard flags CBC content encryption (no
     /// integrity of its own) and decrypts it; Strict refuses it. A refusal throws <see cref="Policy.PolicyViolationException"/> before any key is used.
     /// </summary>
@@ -87,23 +104,46 @@ internal sealed class EncryptedContentInfoData
         DerWriter.Sequence(DerWriter.Oid(contentType), alg.Encoded.ToArray(), DerWriter.ContextPrimitive(0, ciphertext));
 }
 
+/// <summary>The content-encryption (or MAC) keys a message gave for one decryption key.</summary>
+/// <param name="Keys">The keys to use; empty when nothing could be opened. More than one only when the key has no certificate and several recipients could be it.</param>
+/// <param name="Reject">The key only keeps the work going: the operation fails whatever it yields.</param>
+/// <param name="Matched">A recipient info was meant for the key.</param>
+/// <param name="Several">Several RSA PKCS #1 v1.5 recipient infos could be the key's and none was singled out. Public: it follows from the message and options.</param>
+internal readonly record struct OpenedKeys(List<byte[]> Keys, bool Reject, bool Matched, bool Several = false);
+
 /// <summary>Opens recipient infos with a key and returns the content-encryption key.</summary>
 internal static class RecipientOpener
 {
+    /// <summary>Most RSA PKCS #1 v1.5 recipients tried against the whole content when a key has no certificate to pick one.</summary>
+    public const int MaxTrials = 16;
+
     /// <summary>
-    /// Tries the recipient infos meant for <paramref name="key"/>. When the key is an RSA key and every key transport fails, a random key of the
-    /// right length comes back with <paramref name="real"/> false, so decryption runs on and fails the same way whatever went wrong (RFC 3218 §2.3).
+    /// Tries the recipient infos meant for <paramref name="key"/>. A recipient that fails in no way depending on padding wins when it opens. RSA PKCS #1
+    /// v1.5 key transport never says whether it failed: a stand-in key, fixed for this private key and encrypted key, takes the place of the one that did
+    /// not come out, and the caller uses it like any other (RFC 3218 §2.3). Which recipient is used never depends on padding either.
     /// </summary>
-    public static bool TryOpen(IReadOnlyList<RecipientInfo> recipients, CmsDecryptionKey key, int cekLength, CmsDecryptOptions options, out byte[] cek, out bool real, out bool matched)
+    /// <param name="recipients">The recipient infos of the message.</param>
+    /// <param name="key">The decryption key.</param>
+    /// <param name="cekLength">The key length the content algorithm needs, or zero when any length will do (a MAC key).</param>
+    /// <param name="standInLength">The length of a stand-in key.</param>
+    /// <param name="maxTrials">How many v1.5 candidates the caller can try; one when the content can only be read once.</param>
+    /// <param name="options">Decryption options.</param>
+    public static OpenedKeys Open(IReadOnlyList<RecipientInfo> recipients, CmsDecryptionKey key, int cekLength, int standInLength, int maxTrials, CmsDecryptOptions options)
     {
-        cek = [];
-        real = false;
-        matched = false;
+        bool matched = false;
         bool transportFailed = false;
+        var pkcs1 = new List<KeyTransRecipientInfo>();
         // One PBKDF2 budget for the whole call: each PasswordRecipientInfo asks for its own iteration count, so without it a message with many
         // recipients multiplies the work a wrong password costs (RFC 8018 §5.2 leaves the count to the sender).
         long pbkdf2Budget = options.Limits.MaxPbkdf2IterationsPerMessage;
         bool budgetExceeded = false;
+        if (options.RecipientIndex is { } index)
+        {
+            recipients = index >= 0 && index < recipients.Count
+                ? [recipients[index]]
+                : throw new CmsParseException("RecipientInfo", CmsError.NoMatchingRecipient, "the message has no recipient info at position CmsDecryptOptions.RecipientIndex");
+        }
+
         foreach (RecipientInfo ri in recipients)
         {
             byte[]? found = null;
@@ -112,8 +152,14 @@ internal static class RecipientOpener
                 switch (ri)
                 {
                     case KeyTransRecipientInfo kt when key.Certificate is null || kt.Identifier.Matches(key.Certificate):
-                        if (kt.KeyEncryptionAlgorithm.Oid == KnownOids.RsaEncryption && !options.AllowPkcs1V15KeyTransport)
+                        if (kt.KeyEncryptionAlgorithm.Oid == KnownOids.RsaEncryption)
                         {
+                            if (options.AllowPkcs1V15KeyTransport)
+                            {
+                                matched = true;
+                                pkcs1.Add(kt);
+                            }
+
                             break;
                         }
 
@@ -138,32 +184,115 @@ internal static class RecipientOpener
                         break;
                 }
             }
-            catch (Exception e) when (e is CryptographicException or ArgumentException or Asn1ParseException or X509ParseException or CmsParseException or (NotSupportedException and not AlgorithmNotSupportedException))
+            catch (Exception e) when (!CmsDecryptionKey.IsKeyFailure(e) && e is CryptographicException or ArgumentException or Asn1ParseException or X509ParseException or CmsParseException or (NotSupportedException and not AlgorithmNotSupportedException))
             {
                 // A platform that lacks a primitive says so by type: that does not depend on the message, so it is no oracle, and "could not be decrypted" would hide it.
                 found = null;
+                transportFailed |= ri is KeyTransRecipientInfo;
             }
 
             if (found is not null && (cekLength == 0 || found.Length == cekLength))
             {
-                cek = found;
-                real = true;
-                return true;
+                return new OpenedKeys([found], false, true);
             }
         }
 
-        if (transportFailed && cekLength > 0)
+        if (pkcs1.Count > 0)
         {
-            cek = RandomNumberGenerator.GetBytes(cekLength);
-            return true;
+            if (key.Certificate is null && options.RecipientIndex is null)
+            {
+                pkcs1 = NamingThisKey(pkcs1, key);
+            }
+
+            bool every = options.TryEveryPkcs1V15Recipient;
+            var keys = new List<byte[]>();
+            foreach (KeyTransRecipientInfo kt in every ? pkcs1 : Candidates(pkcs1, key, maxTrials))
+            {
+                byte[]? k = key.UnwrapPkcs1(kt.KeyEncryptionAlgorithm, kt.EncryptedKey.Span, cekLength, standInLength, out bool cameOut);
+                if (k is null || (every && !cameOut))
+                {
+                    transportFailed = true;
+                }
+                else
+                {
+                    keys.Add(k);
+                    if (every && keys.Count == Math.Min(maxTrials, MaxTrials))
+                    {
+                        break;
+                    }
+                }
+            }
+
+            if (keys.Count > 0)
+            {
+                return new OpenedKeys(keys, false, true, !every && keys.Count > 1);
+            }
+        }
+
+        if (transportFailed)
+        {
+            return new OpenedKeys([RandomNumberGenerator.GetBytes(standInLength)], true, true);
         }
 
         if (budgetExceeded)
         {
-            throw new CmsParseException("PasswordRecipientInfo", CmsError.LimitExceeded, "the password recipients ask for more key derivation than one call may spend");
+            throw new CmsParseException("PasswordRecipientInfo", CmsError.LimitExceeded, "the recipients together ask for more PBKDF2 iterations than the limit");
         }
 
-        return false;
+        return new OpenedKeys([], false, matched);
+    }
+
+    // A recipient info that names the key by an identifier computed from its public key is the key's, and then only such count. RFC 5280 §4.2.1.2
+    // method 1 and 2 (SHA-1 of the subjectPublicKey bits), RFC 7093 §2 methods 1 to 3 (truncated SHA-2) and 4 (a hash of the SubjectPublicKeyInfo).
+    private static List<KeyTransRecipientInfo> NamingThisKey(List<KeyTransRecipientInfo> all, CmsDecryptionKey key)
+    {
+        if (key.PublicKey is not { } pub || !all.Exists(static k => k.Identifier.Kind == CmsIdentifierKind.SubjectKeyIdentifier))
+        {
+            return all;
+        }
+
+        ReadOnlySpan<byte> bits = pub.KeyBits.Span, spki = pub.Encoded.Span;
+#pragma warning disable CA5350 // RFC 5280 §4.2.1.2 defines the key identifier with SHA-1; it is a name for a public key and protects nothing.
+        byte[] sha1 = SHA1.HashData(bits);
+#pragma warning restore CA5350
+        byte[] method2 = sha1[^8..];
+        method2[0] = (byte)(0x40 | (method2[0] & 0x0F));
+        List<byte[]> ids =
+        [
+            sha1, method2,
+            SHA256.HashData(bits)[..20], SHA384.HashData(bits)[..20], SHA512.HashData(bits)[..20],
+            SHA256.HashData(spki), SHA384.HashData(spki), SHA512.HashData(spki),
+        ];
+        List<KeyTransRecipientInfo> named = all.FindAll(k => k.Identifier.Kind == CmsIdentifierKind.SubjectKeyIdentifier
+            && ids.Exists(id => k.Identifier.SubjectKeyIdentifier.Span.SequenceEqual(id)));
+        return named.Count > 0 ? named : all;
+    }
+
+    // Which v1.5 recipients to open, from public data only: the one the certificate names, else those whose encrypted key is as long as the modulus.
+    private static List<KeyTransRecipientInfo> Candidates(List<KeyTransRecipientInfo> all, CmsDecryptionKey key, int maxTrials)
+    {
+        if (all.Count == 1 || key.Certificate is not null)
+        {
+            return [all[0]];
+        }
+
+        List<KeyTransRecipientInfo> fitting = all;
+        if (key.PublicKey is { KeyAlgorithm: KeyAlgorithm.Rsa } pub)
+        {
+            int size = (pub.KeySizeBits + 7) / 8;
+            fitting = all.FindAll(k => k.EncryptedKey.Length == size);
+            if (fitting.Count == 0)
+            {
+                return [all[0]];
+            }
+        }
+
+        if (fitting.Count > maxTrials)
+        {
+            throw new CmsParseException("RecipientInfo", CmsError.NoMatchingRecipient, "the recipient's certificate is needed: several RSA PKCS #1 v1.5 recipient infos could be this key's. " + EnvelopedData.RecipientHelp);
+        }
+
+        return fitting;
     }
 
     private static byte[]? OpenAgreement(KeyAgreeRecipientInfo ka, CmsDecryptionKey key, ref bool matched)
@@ -580,21 +709,75 @@ public sealed partial class EnvelopedData
 
         CmsCiphers.ReadParameters(cipher, ContentEncryptionAlgorithm, out byte[] iv, out _);
         CmsPolicyChecks.BeforeDecrypt(options, cipher, key);
-        if (!RecipientOpener.TryOpen(RecipientInfos, key, cipher.KeyBytes, options, out byte[] cek, out bool real, out bool matched))
+        OpenedKeys opened = RecipientOpener.Open(RecipientInfos, key, cipher.KeyBytes, cipher.KeyBytes, int.MaxValue, options);
+        if (opened.Keys.Count == 0)
         {
-            throw matched ? DecryptionFailed("EnvelopedData") : new CmsParseException("EnvelopedData", CmsError.NoMatchingRecipient, "no recipient info matches the key");
+            throw opened.Matched ? DecryptionFailed("EnvelopedData") : new CmsParseException("EnvelopedData", CmsError.NoMatchingRecipient, "no recipient info matches the key");
         }
 
-        bool ok = CmsCiphers.TryDecryptCbc(cipher, cek, iv, EncryptedContent.Span, out byte[] plaintext);
-        CryptographicOperations.ZeroMemory(cek);
-        if (!ok || !real)
+        byte[] plaintext = [];
+        bool ok = TryChooseByPadding(cipher, opened.Keys, iv, EncryptedContent.Span, out byte[] cek)
+            && CmsCiphers.TryDecryptCbc(cipher, cek, iv, EncryptedContent.Span, out plaintext);
+        foreach (byte[] k in opened.Keys)
+        {
+            CryptographicOperations.ZeroMemory(k);
+        }
+
+        if (!ok || opened.Reject)
         {
             CryptographicOperations.ZeroMemory(plaintext);
-            throw DecryptionFailed("EnvelopedData");
+            throw DecryptionFailed("EnvelopedData", opened);
         }
 
         return new CmsDecryptResult(plaintext, cipher.Name, cipher.Authenticated);
     }
 
+    // One key is used as it is. Several (nothing singles out a recipient) are told apart by the padding of the last block: the one key whose padding
+    // fits, or, when more than one fits, the one with strictly the longest, if it is at least 4 octets. A wrong key pads that far by chance once in
+    // 2^32, so a shorter "longest" is refused rather than risk returning another key's output. The choice never depends on the RSA padding.
+    private static bool TryChooseByPadding(ContentCipher cipher, List<byte[]> keys, byte[] iv, ReadOnlySpan<byte> ciphertext, out byte[] chosen)
+    {
+        chosen = keys[0];
+        int block = cipher.BlockBytes;
+        if (keys.Count == 1 || ciphertext.Length < block || ciphertext.Length % block != 0)
+        {
+            return true;
+        }
+
+        byte[] previous = ciphertext.Length > block ? ciphertext.Slice(ciphertext.Length - (2 * block), block).ToArray() : iv;
+        int fitting = 0, longest = 0;
+        bool tied = false;
+        foreach (byte[] k in keys)
+        {
+            bool fits = CmsCiphers.TryDecryptCbc(cipher, k, previous, ciphertext[^block..], out byte[] tail);
+            int padding = block - tail.Length;
+            CryptographicOperations.ZeroMemory(tail);
+            if (!fits || (fitting > 0 && CryptographicOperations.FixedTimeEquals(chosen, k)))
+            {
+                continue;
+            }
+
+            fitting++;
+            tied = padding == longest || (tied && padding < longest);
+            if (padding > longest)
+            {
+                longest = padding;
+                chosen = k;
+            }
+        }
+
+        return fitting == 1 || (fitting > 1 && !tied && longest >= 4);
+    }
+
     internal static CmsParseException DecryptionFailed(string what) => new(what, CmsError.DecryptionFailed, "the message could not be decrypted");
+
+    // What a caller can do about several RSA PKCS #1 v1.5 recipient infos.
+    internal const string RecipientHelp =
+        "Give the recipient's certificate with the key, or set CmsDecryptOptions.RecipientIndex (a recipient info that names the key by its subject key identifier is found without either). "
+        + "CmsDecryptOptions.TryEveryPkcs1V15Recipient tries each one; use it only where no sender ever learns whether decryption worked.";
+
+    // The hint follows from the message and the options alone, so it says nothing about any RSA block.
+    internal static CmsParseException DecryptionFailed(string what, OpenedKeys opened) => opened.Several
+        ? new(what, CmsError.DecryptionFailed, "the message could not be decrypted. It has several RSA PKCS #1 v1.5 recipient infos and none was singled out, which can be the reason. " + RecipientHelp)
+        : DecryptionFailed(what);
 }

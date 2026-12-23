@@ -91,6 +91,14 @@ public sealed class CmpInteropTests
         }
     }
 
+    private static readonly CertificateProfile RaProfile = new()
+    {
+        Name = "cmp-ra",
+        KeyUsages = KeyUsages.DigitalSignature,
+        ExtendedKeyUsages = [AuthorityKit.CmcRa],
+        MaxValidity = TimeSpan.FromDays(398),
+    };
+
     private static int FreePort()
     {
         var l = new TcpListener(IPAddress.Loopback, 0);
@@ -102,7 +110,7 @@ public sealed class CmpInteropTests
 
     private sealed class Scenario : IDisposable
     {
-        public Scenario(bool signedServer = false, bool postQuantum = false)
+        public Scenario(bool signedServer = false, bool postQuantum = false, bool serverRole = false)
         {
             OpenSslTool.RequireOrSkip();
             // The mock checks the proof of possession itself, so it needs an OpenSSL that knows the client's algorithm.
@@ -132,7 +140,7 @@ public sealed class CmpInteropTests
             if (signedServer)
             {
                 ServerEc = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-                ServerCert = w.Intermediate.Issue(PublicKeyInfo.FromAsymmetricAlgorithm(ServerEc), DistinguishedName.Parse("CN=cmp server"), new CertificateIssueOptions { Profile = CertificateProfile.TlsClient, NotBefore = DateTimeOffset.UtcNow.AddDays(-1), Validity = TimeSpan.FromDays(30) });
+                ServerCert = w.Intermediate.Issue(PublicKeyInfo.FromAsymmetricAlgorithm(ServerEc), DistinguishedName.Parse("CN=cmp server"), new CertificateIssueOptions { Profile = serverRole ? RaProfile : CertificateProfile.TlsClient, NotBefore = DateTimeOffset.UtcNow.AddDays(-1), Validity = TimeSpan.FromDays(30) });
                 args.AddRange(["-srv_cert", IssuanceKit.Write(Dir, "srv.pem", ServerCert.ToPem()), "-srv_key", IssuanceKit.Write(Dir, "srv.key", ServerEc.ExportPkcs8PrivateKeyPem())]);
             }
 
@@ -168,14 +176,14 @@ public sealed class CmpInteropTests
             }
         }
 
-        public CmpClient Client(CmpProtection protection, Action<CmpOptions>? _ = null, bool implicitConfirm = false, int version = 2) =>
+        public CmpClient Client(CmpProtection protection, Action<CmpOptions>? _ = null, bool implicitConfirm = false, int version = 2, IReadOnlyList<Certificate>? trusted = null) =>
             new(Server.Url, new CmpOptions
             {
                 Protection = protection,
                 Fetcher = new Fetcher(new HttpTransport(), new FetchOptions { Guard = NetworkGuard.AllowAll, Cache = null }),
                 ImplicitConfirm = implicitConfirm,
                 ProtocolVersion = version,
-                TrustedServerCertificates = ServerCert is null ? [] : [ServerCert],
+                TrustedServerCertificates = trusted ?? (ServerCert is null ? [] : [ServerCert]),
                 Recipient = World.Get().Intermediate.Certificate.Subject,
             });
 
@@ -242,6 +250,26 @@ public sealed class CmpInteropTests
         Assert.True(r.Status.IsGranted, s.Server.Log);
         CmpStatusInfo rv = await client.RevokeAsync(s.ClientCert, CmpRevocationReason.KeyCompromise);
         Assert.True(rv.IsGranted, s.Server.Log);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ASignedReplyUnderATrustedRootNeedsARoleCertificate(bool serverRole)
+    {
+        using var s = new Scenario(signedServer: true, serverRole: serverRole);
+        World w = World.Get();
+        CmpClient client = s.Client(CmpProtection.Signature(s.ClientCert, s.ClientKey, [w.Intermediate.Certificate]), trusted: [w.Root.Certificate]);
+        Func<Task<CmpStatusInfo>> revoke = async () => await client.RevokeAsync(s.ClientCert, CmpRevocationReason.Superseded);
+        if (serverRole)
+        {
+            Assert.True((await s.RunAsync(revoke)).IsGranted, s.Server.Log);
+        }
+        else
+        {
+            EnrollmentException ex = await Assert.ThrowsAsync<EnrollmentException>(revoke);
+            Assert.Equal(EnrollmentFailure.VerificationFailed, ex.Failure);
+        }
     }
 
     [Fact]

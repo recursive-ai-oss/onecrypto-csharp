@@ -318,6 +318,12 @@ public sealed class XmlNode
             return _inScope;
         }
 
+        // Maps are never changed once built, so an element that declares nothing shares its parent's.
+        if (_declarations.Count == 0 && Parent is { Kind: XmlNodeKind.Element } parent)
+        {
+            return _inScope = parent.InScopeNamespaces();
+        }
+
         Dictionary<string, string> map = Parent is { Kind: XmlNodeKind.Element } p ? new Dictionary<string, string>(p.InScopeNamespaces(), StringComparer.Ordinal) : new(StringComparer.Ordinal);
         foreach (XmlNamespaceDeclaration d in _declarations)
         {
@@ -373,8 +379,15 @@ public sealed class XmlLimits
     /// <summary>Whether two elements with the same ID value refuse the document. Default true: a duplicate ID is the usual way to make a signature cover one element while the application reads another.</summary>
     public bool RejectDuplicateIds { get; init; } = true;
 
-    /// <summary>The most references in one signature. Default 64.</summary>
+    /// <summary>The most references in the SignedInfo of one signature. Default 64.</summary>
     public int MaxReferences { get; init; } = 64;
+
+    /// <summary>
+    /// The most entries checked in the signed <c>ds:Manifest</c> elements of one signature, further manifests included. Default 4096: an Office signature lists
+    /// every signed part of its package. Entries past it are not checked, so the signature is not valid.
+    /// All the signatures of one document together have 32,768 entries checked, whatever this is set to.
+    /// </summary>
+    public int MaxManifestEntries { get; init; } = 4096;
 
     /// <summary>The most transforms in one reference. Default 8.</summary>
     public int MaxTransforms { get; init; } = 8;
@@ -449,10 +462,14 @@ public sealed class XmlTree
     /// <summary>The limits the tree was parsed under.</summary>
     public XmlLimits Limits { get; }
 
+    // Canonicalisation may write every binding in scope at an element, so both the number of bindings and their length are bounded.
+    private const int MaxPrefixesInScope = 256;
+    private const int MaxNamespaceUriLength = 4096;
+
     /// <summary>Parses a document.</summary>
     /// <param name="xml">The document bytes (UTF-8 or UTF-16, detected as XML does).</param>
     /// <param name="limits">The limits, or null for <see cref="XmlLimits.Default"/>.</param>
-    /// <exception cref="XmlSignatureParseException">The input is not well-formed, declares a DTD, or breaks a limit.</exception>
+    /// <exception cref="XmlSignatureParseException">The input is not well-formed, declares a DTD, or breaks a limit: those of <paramref name="limits"/>, 256 namespace prefixes in scope at one element, or a namespace name of more than 4096 characters.</exception>
     public static XmlTree Parse(ReadOnlyMemory<byte> xml, XmlLimits? limits = null)
     {
         limits ??= XmlLimits.Default;
@@ -518,6 +535,8 @@ public sealed class XmlTree
         int declarations = 0;
         bool haveRoot = false;
         Dictionary<string, List<XmlNode>> ids = new(StringComparer.Ordinal);
+        HashSet<string> boundPrefixes = new(StringComparer.Ordinal);
+        Stack<(XmlNode Owner, string Prefix)> bindings = new();
 
         while (r.Read())
         {
@@ -585,6 +604,24 @@ public sealed class XmlTree
                         throw new XmlSignatureParseException("XML", "more namespace declarations than the limit");
                     }
 
+                    foreach (XmlNamespaceDeclaration d in decls)
+                    {
+                        if (d.Uri.Length > MaxNamespaceUriLength)
+                        {
+                            throw new XmlSignatureParseException("XML", "a namespace name is longer than the limit");
+                        }
+
+                        if (boundPrefixes.Add(d.Prefix))
+                        {
+                            bindings.Push((e, d.Prefix));
+                        }
+                    }
+
+                    if (boundPrefixes.Count > MaxPrefixesInScope)
+                    {
+                        throw new XmlSignatureParseException("XML", "more namespace prefixes are in scope than the limit");
+                    }
+
                     e.SetAttributes(attrs);
                     e.SetDeclarations(decls);
                     current.Add(e);
@@ -621,9 +658,14 @@ public sealed class XmlTree
                     {
                         current = e;
                     }
+                    else
+                    {
+                        Unbind(e, bindings, boundPrefixes);
+                    }
 
                     break;
                 case XmlNodeType.EndElement:
+                    Unbind(current, bindings, boundPrefixes);
                     current = current.Parent ?? doc;
                     break;
                 case XmlNodeType.Text:
@@ -669,6 +711,14 @@ public sealed class XmlTree
         }
 
         return new XmlTree(doc, source, limits, ids);
+    }
+
+    private static void Unbind(XmlNode owner, Stack<(XmlNode Owner, string Prefix)> bindings, HashSet<string> boundPrefixes)
+    {
+        while (bindings.TryPeek(out (XmlNode Owner, string Prefix) top) && top.Owner == owner)
+        {
+            boundPrefixes.Remove(bindings.Pop().Prefix);
+        }
     }
 
     private static string Truncate(string s) => s.Length <= 40 ? s : s[..40] + "...";

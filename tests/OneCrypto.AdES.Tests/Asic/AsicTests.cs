@@ -46,6 +46,28 @@ public class AsicTests
         Assert.Equal(SignatureFormat.CAdES, input.Format);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ASimpleContainerNeedsASignerWithSignedAttributes(bool signedAttributes)
+    {
+        AsicContainer c = await AsicSigner.SignSimpleAsync("doc.txt", Doc, CadesRoundTripTests.Spec(KeyKind.P256), Basic());
+        if (!signedAttributes)
+        {
+            // A sound detached CMS signature over the data file, but not a CAdES one (EN 319 122-1 §6.3).
+            CmsSignerSpec spec = CadesRoundTripTests.Spec(KeyKind.P256);
+            SignedData plain = SignedData.Create(Doc, [new CmsSignerSpec { Certificate = spec.Certificate, Key = spec.Key, SignedAttributes = false }], new SignedDataOptions { Detached = true });
+            c = c.With(new AsicEntry("META-INF/signature.p7s", plain.Encoded.ToArray()));
+        }
+
+        AsicReport report = await AsicVerifier.VerifyAsync(c.Write(), Verify());
+        Assert.True(report.Verdict == (signedAttributes ? CadesVerdict.Valid : CadesVerdict.Invalid), Why(report));
+        if (!signedAttributes)
+        {
+            Assert.Contains(Assert.Single(report.Signatures).Cades!.Signers[0].Checks, static k => k.Rule == "signed-attributes" && k.Status == CmsCheckStatus.Failed);
+        }
+    }
+
     [Fact]
     public async Task SimpleContainerWithATimeStampToken()
     {

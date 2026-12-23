@@ -43,7 +43,9 @@ public class AsicXadesTests
         AsicReport report = await AsicVerifier.VerifyAsync(c.Write(), Verify());
         Assert.Equal(extended ? AsicKind.Extended : AsicKind.Simple, report.Kind);
         AsicSignatureReport sigs = Assert.Single(report.Signatures);
-        Assert.Equal(files.Length, sigs.Inputs.Count);
+        // One signature covers every data file.
+        Assert.Single(sigs.Inputs);
+        Assert.Equal(files.Length, sigs.CoveredDataObjects.Count);
         Assert.Empty(report.UncoveredDataObjects);
         // Without revocation proof for a signature that has no validation data the process says Indeterminate; with it, and a time-stamp, it passes.
         if (level == XadesLevel.LongTermArchive)
@@ -68,13 +70,42 @@ public class AsicXadesTests
         Assert.Equal(CadesVerdict.Invalid, tampered.Verdict);
 
         AsicContainer missing = new(good.Entries.Where(static e => e.Name != "b.txt"));
-        Assert.Equal(CadesVerdict.Invalid, (await AsicVerifier.VerifyAsync(missing.Write(), Verify())).Verdict);
+        Assert.Equal(CadesVerdict.Indeterminate, (await AsicVerifier.VerifyAsync(missing.Write(), Verify())).Verdict);
 
         // A data object no signature covers is reported, and the verdict is not Valid.
         AsicContainer extra = good.With(new AsicEntry("c.txt", "unsigned"u8.ToArray()));
         AsicReport uncovered = await AsicVerifier.VerifyAsync(extra.Write(), Verify());
         Assert.Contains("c.txt", uncovered.UncoveredDataObjects);
         Assert.NotEqual(CadesVerdict.Valid, uncovered.Verdict);
+    }
+
+    [Theory]
+    [InlineData(XadesLevel.Basic)]
+    [InlineData(XadesLevel.LongTermArchive)]
+    public async Task ASignedEmptyFileIsNotTheSameAsAFileThatIsNotThere(XadesLevel level)
+    {
+        using TestIdentity id = s_kit.Signer();
+        AsicContainer good = await AsicXadesMaker.MakeAsync(true, [("a.txt", s_a), ("empty.txt", [])], id.Key, Sign(id), level, Augment());
+        CadesVerdict present = (await AsicVerifier.VerifyAsync(good.Write(), Verify())).Verdict;
+
+        AsicContainer missing = new(good.Entries.Where(static e => e.Name != "empty.txt"));
+        AsicReport report = await AsicVerifier.VerifyAsync(missing.Write(), Verify());
+        Assert.Equal(CadesVerdict.Indeterminate, report.Verdict);
+        var reference = Assert.Single(Assert.Single(Assert.Single(report.Signatures).Inputs).References, static r => r.UnresolvedReason is not null);
+        Assert.True(reference.ComputedDigest.IsEmpty);
+        Assert.Contains("empty.txt", reference.UnresolvedReason, StringComparison.Ordinal);
+
+        if (level == XadesLevel.LongTermArchive)
+        {
+            Assert.Equal(CadesVerdict.Valid, present);
+        }
+        else
+        {
+            // The archive time-stamp takes in the data files, so it cannot be made without one.
+            AsicContainer raised = await AsicXadesSigner.AugmentAsync(good, XadesLevel.LongTermArchive, Augment());
+            Assert.Equal(CadesVerdict.Valid, (await AsicVerifier.VerifyAsync(raised.Write(), Verify())).Verdict);
+            await Assert.ThrowsAsync<ArgumentException>(async () => await AsicXadesSigner.AugmentAsync(missing, XadesLevel.LongTermArchive, Augment()));
+        }
     }
 
     [Fact]

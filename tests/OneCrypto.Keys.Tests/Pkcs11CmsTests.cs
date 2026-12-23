@@ -99,9 +99,9 @@ public class Pkcs11CmsTests
             {
                 Assert.Equal(Doc, ed.Decrypt(dk));
             }
-            catch (CmsParseException) when (scheme is KeyTransportScheme.OaepSha256)
+            catch (Pkcs11MechanismException) when (scheme is KeyTransportScheme.OaepSha256)
             {
-                // SoftHSM2 does OAEP with SHA-1 only: a token that refuses the hash cannot open a SHA-256 message, and says so as a decryption failure here.
+                // SoftHSM2 does OAEP with SHA-1 only: a token that refuses the hash says so itself.
                 Assert.True(session.Slot.Module.Info.Manufacturer.Contains("SoftHSM", StringComparison.Ordinal));
             }
         }

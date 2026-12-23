@@ -94,16 +94,16 @@ public sealed class QualificationCriteria
     /// <summary>How the criteria combine.</summary>
     public CriteriaAssertion Assertion { get; init; } = CriteriaAssertion.All;
 
-    /// <summary>Required key-usage bits by name (<c>nonRepudiation</c>, <c>digitalSignature</c>) and the value each must have.</summary>
+    /// <summary>Required key-usage bits by name (<c>nonRepudiation</c>, <c>digitalSignature</c>) and the value each must have: the bits of one KeyUsage element. A list with several holds each in <see cref="Nested"/>, and this is empty.</summary>
     public ImmutableArray<KeyValuePair<string, bool>> KeyUsage { get; init; } = [];
 
-    /// <summary>Policy identifiers (dotted OIDs); a certificate matches when it asserts any of them.</summary>
+    /// <summary>The policy identifiers (dotted OIDs) of one PolicySet element; a certificate matches when it asserts all of them (TS 119 612 §5.5.9.2.2.2). A list with several sets holds each in <see cref="Nested"/>, and this is empty.</summary>
     public ImmutableArray<string> PolicySets { get; init; } = [];
 
-    /// <summary>Nested criteria lists.</summary>
+    /// <summary>Nested criteria lists, including one for each KeyUsage or PolicySet element of a list that has several of that kind.</summary>
     public ImmutableArray<QualificationCriteria> Nested { get; init; } = [];
 
-    /// <summary>True when the list holds criteria this library does not evaluate (<c>otherCriteriaList</c> contents). The element then cannot be applied and the qualification says so.</summary>
+    /// <summary>True when the list holds criteria this library does not evaluate (<c>otherCriteriaList</c> contents, or an unknown element, key-usage bit name or <c>assert</c> value). Unless the other criteria of the element decide it, the element cannot be applied and the qualification says so; if it carries NotQualified or another purpose's QCFor qualifier, an answer that would be Qualified is Indeterminate, and if it carries QCNoQSCD a QSCD is not confirmed.</summary>
     public bool HasUnsupportedCriteria { get; init; }
 }
 

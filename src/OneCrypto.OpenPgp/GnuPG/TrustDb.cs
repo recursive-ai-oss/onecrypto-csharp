@@ -137,7 +137,7 @@ public sealed class TrustDb
     /// <summary>Reads a trust database.</summary>
     /// <param name="data">The file contents.</param>
     /// <param name="limits">Limits; null for <see cref="GnuPGLimits.Default"/>.</param>
-    /// <exception cref="GnuPGFormatException">The length is not a multiple of 40, the first record is not a version record with the <c>gpg</c> magic, or a limit is exceeded.</exception>
+    /// <exception cref="GnuPGFormatException">The length is not a multiple of 40, the first record is not a version record with the <c>gpg</c> magic and version 3, or a limit is exceeded.</exception>
     public static TrustDb Parse(ReadOnlySpan<byte> data, GnuPGLimits? limits = null)
     {
         limits ??= GnuPGLimits.Default;
@@ -156,6 +156,12 @@ public sealed class TrustDb
         if (v[0] != VersionRecord || v[1] != (byte)'g' || v[2] != (byte)'p' || v[3] != (byte)'g')
         {
             throw new GnuPGFormatException(GnuPGError.BadHeader, 0, "trust database version record");
+        }
+
+        // The record layout below is that of version 3, the one GnuPG writes; another version may lay its records out differently.
+        if (v[4] != 3)
+        {
+            throw new GnuPGFormatException(GnuPGError.Unsupported, 4, "trust database version");
         }
 
         var entries = new List<OwnerTrustEntry>();

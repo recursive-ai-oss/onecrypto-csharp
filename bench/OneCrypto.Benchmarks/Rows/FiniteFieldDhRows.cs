@@ -7,7 +7,7 @@ using BcInteger = Org.BouncyCastle.Math.BigInteger;
 
 namespace OneCrypto.Benchmarks;
 
-// Finite-field Diffie-Hellman agreement over the RFC 3526 groups 14, 16 and 18, with the same 512-bit private exponent on both sides.
+// Finite-field Diffie-Hellman agreement over the RFC 3526 groups 14 to 18, with the same 512-bit private exponent on both sides.
 // The comparator's arithmetic is not constant time.
 
 /// <summary>Shared-secret computation against the comparator.</summary>
@@ -20,7 +20,7 @@ public class FiniteFieldDhRows : IDisposable
     private byte[] _peer = [];
     private byte[] _secret = [];
 
-    [Params(2048, 4096, 8192)]
+    [Params(2048, 3072, 4096, 6144, 8192)]
     public int Bits { get; set; }
 
     [GlobalSetup]
@@ -29,7 +29,9 @@ public class FiniteFieldDhRows : IDisposable
         FiniteFieldDhGroup group = Bits switch
         {
             2048 => FiniteFieldDhGroup.Modp2048,
+            3072 => FiniteFieldDhGroup.Modp3072,
             4096 => FiniteFieldDhGroup.Modp4096,
+            6144 => FiniteFieldDhGroup.Modp6144,
             _ => FiniteFieldDhGroup.Modp8192,
         };
         byte[] x = RandomNumberGenerator.GetBytes(64);

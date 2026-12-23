@@ -45,6 +45,12 @@ public sealed class XadesSignRequest
 
     internal bool Binary { get; private init; }
 
+    // Further detached data objects the same signature covers.
+    internal IReadOnlyList<(string Uri, ReadOnlyMemory<byte> Data, string MimeType)> More { get; private init; } = [];
+
+    internal static XadesSignRequest DetachedAll(IReadOnlyList<(string Uri, ReadOnlyMemory<byte> Data, string MimeType)> objects) =>
+        new() { DetachedUri = objects[0].Uri, Data = objects[0].Data, MimeType = objects[0].MimeType, More = [.. objects.Skip(1)] };
+
     /// <summary>An enveloped signature: the whole document is signed and the signature is appended under <paramref name="parent"/> (default: the root element).</summary>
     public static XadesSignRequest Enveloped(XmlTree document, XmlNode? parent = null) =>
         new() { Document = document ?? throw new ArgumentNullException(nameof(document)), Parent = parent, MimeType = "text/xml" };
@@ -128,6 +134,11 @@ public static class XadesSigner
         else if (request.DetachedUri is not null)
         {
             refs.Add(new XmlReferenceSpec { Uri = request.DetachedUri, Id = refId, Digest = options.Digest, DetachedData = request.Data });
+            for (int i = 0; i < request.More.Count; i++)
+            {
+                refs.Add(new XmlReferenceSpec { Uri = request.More[i].Uri, Id = sigId + "-ref" + (i + 1).ToString(CultureInfo.InvariantCulture), Digest = options.Digest, DetachedData = request.More[i].Data });
+            }
+
             uriForFormat = refId;
         }
         else if (request.Binary)
@@ -144,7 +155,7 @@ public static class XadesSigner
         }
 
         refs.Add(new XmlReferenceSpec { Uri = "#" + propsId, Type = XadesNames.SignedPropertiesType, Digest = options.Digest, Transforms = [canon] });
-        objects.Add("<ds:Object>" + QualifyingProperties(sigId, propsId, uriForFormat, request.MimeType, options) + "</ds:Object>");
+        objects.Add("<ds:Object>" + QualifyingProperties(sigId, propsId, [(uriForFormat, request.MimeType), .. request.More.Select((m, i) => (sigId + "-ref" + (i + 1).ToString(CultureInfo.InvariantCulture), (string?)m.MimeType))], options) + "</ds:Object>");
 
         List<Certificate> keyInfo = [options.SignerCertificate, .. options.Chain];
         XmlSignRequest xr = new()
@@ -179,7 +190,7 @@ public static class XadesSigner
         return p.Complete(value);
     }
 
-    private static string QualifyingProperties(string sigId, string propsId, string dataRefId, string? mimeType, XadesSignOptions o)
+    private static string QualifyingProperties(string sigId, string propsId, IReadOnlyList<(string RefId, string? MimeType)> dataObjects, XadesSignOptions o)
     {
         StringBuilder sb = new();
         sb.Append("<xades:QualifyingProperties xmlns:xades=\"").Append(XadesNames.V132).Append("\" Target=\"#").Append(sigId).Append("\">");
@@ -203,13 +214,17 @@ public static class XadesSigner
         }
 
         sb.Append("</xades:SignedSignatureProperties><xades:SignedDataObjectProperties>");
-        sb.Append("<xades:DataObjectFormat ObjectReference=\"#").Append(dataRefId).Append("\">");
-        if (mimeType is not null)
+        foreach ((string dataRefId, string? mimeType) in dataObjects)
         {
-            sb.Append("<xades:MimeType>").Append(XmlSigner.Esc(mimeType)).Append("</xades:MimeType>");
+            sb.Append("<xades:DataObjectFormat ObjectReference=\"#").Append(dataRefId).Append("\">");
+            if (mimeType is not null)
+            {
+                sb.Append("<xades:MimeType>").Append(XmlSigner.Esc(mimeType)).Append("</xades:MimeType>");
+            }
+
+            sb.Append("</xades:DataObjectFormat>");
         }
 
-        sb.Append("</xades:DataObjectFormat>");
         foreach (string c in o.CommitmentTypes)
         {
             sb.Append("<xades:CommitmentTypeIndication><xades:CommitmentTypeId><xades:Identifier>").Append(XmlSigner.Esc(c)).Append("</xades:Identifier></xades:CommitmentTypeId><xades:AllSignedDataObjects/></xades:CommitmentTypeIndication>");

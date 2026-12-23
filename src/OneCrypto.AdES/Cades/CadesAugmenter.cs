@@ -20,7 +20,7 @@ public static class CadesAugmenter
     /// <param name="options">The level, the time-stamp function and what to collect.</param>
     /// <param name="cancellationToken">Cancels the calls to the time-stamp function and the sources.</param>
     /// <returns>The augmented message; the same instance when it already has everything asked for.</returns>
-    /// <exception cref="CadesException">An argument is missing, a time-stamp is refused, a chain cannot be built or content is needed and absent.</exception>
+    /// <exception cref="CadesException">An argument is missing, a time-stamp is refused, a chain cannot be built, content is needed and absent, a signer lacks signed content-type or message-digest attributes, or at B-LT and above revocation data is missing for a certificate below the trust anchor.</exception>
     public static async ValueTask<SignedData> AugmentAsync(SignedData signature, CadesAugmentOptions options, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(signature);
@@ -33,6 +33,15 @@ public static class CadesAugmenter
         if (options.Level >= CadesLevel.LongTerm && options.ValidationData is null)
         {
             throw new CadesException(CadesError.InvalidArgument, $"Level {options.Level} needs validation data options (trust anchors and a reference time).");
+        }
+
+        // EN 319 122-1 §6.3: only a signature over its attributes has a baseline level to reach.
+        foreach (SignerInfo signer in signature.Signers)
+        {
+            if (signer.SignedAttributes is null || signer.FindSigned(CmsOids.ContentType) is null || signer.FindSigned(CmsOids.MessageDigest) is null)
+            {
+                throw new CadesException(CadesError.UnsupportedSignature, "A signer has no signed content-type and message-digest attributes, so it is not a CAdES signature (RFC 5652 §5.3).");
+            }
         }
 
         SignedData cms = signature;
@@ -249,7 +258,7 @@ public static class CadesAugmenter
         }
 
         targets.Insert(0, (signerCert, signerAt, false));
-        return await CollectTargetsAsync(targets, pool, vd, ct).ConfigureAwait(false);
+        return await CollectTargetsAsync(targets, pool, Held([cms, .. tokens]), vd, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -271,14 +280,30 @@ public static class CadesAugmenter
             throw new CadesException(CadesError.NoChain, "The time-stamp token's authority certificate cannot be found.");
         }
 
-        Needs needs = await CollectTargetsAsync([(t.Cert, t.GenTime, true)], pool, vd, ct).ConfigureAwait(false);
+        Needs needs = await CollectTargetsAsync([(t.Cert, t.GenTime, true)], pool, Held([token]), vd, ct).ConfigureAwait(false);
         var revocation = new List<ReadOnlyMemory<byte>>();
         revocation.AddRange(needs.Crls.Select(static c => c.Encoded));
         revocation.AddRange(needs.Ocsp.Select(static o => (ReadOnlyMemory<byte>)CadesAttributes.OcspRevocationChoice(o)));
         return token.WithValidationData(needs.Certificates, revocation);
     }
 
-    private static async ValueTask<Needs> CollectTargetsAsync(List<(Certificate Cert, DateTimeOffset At, bool Tsa)> targets, List<Certificate> pool, CadesValidationData vd, CancellationToken ct)
+    // The revocation data a signature and its tokens already carry counts towards what a level needs.
+    private static RevocationData Held(IEnumerable<SignedData> messages)
+    {
+        var crls = new List<CertificateRevocationList>();
+        var ocsp = new List<OcspBasicResponse>();
+        foreach (SignedData message in messages)
+        {
+            foreach (SignerInfo signer in message.Signers)
+            {
+                CadesAttributes.ReadRevocation(message, signer, crls, ocsp);
+            }
+        }
+
+        return new RevocationData { Crls = crls, OcspResponses = ocsp };
+    }
+
+    private static async ValueTask<Needs> CollectTargetsAsync(List<(Certificate Cert, DateTimeOffset At, bool Tsa)> targets, List<Certificate> pool, RevocationData held, CadesValidationData vd, CancellationToken ct)
     {
         var needs = new Needs();
         foreach ((Certificate cert, DateTimeOffset at, bool tsa) in targets)
@@ -320,6 +345,10 @@ public static class CadesAugmenter
                 if (issuer is not null)
                 {
                     await AddRevocationAsync(needs, cr.Certificate, issuer, vd, ct).ConfigureAwait(false);
+                    if (!RevocationCoverage.Has(cr.Certificate, issuer, needs.Crls, needs.Ocsp) && !RevocationCoverage.Has(cr.Certificate, issuer, held.Crls, held.OcspResponses))
+                    {
+                        throw new CadesException(CadesError.NoChain, RevocationCoverage.Missing(cr.Certificate));
+                    }
                 }
             }
         }

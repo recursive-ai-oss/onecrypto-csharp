@@ -138,7 +138,7 @@ public abstract class AzureKeyVaultKey : ISigningKey
         }
         catch (RequestFailedException e)
         {
-            throw Map(e, "decryption");
+            throw MapDecryption(e);
         }
     }
 
@@ -152,8 +152,18 @@ public abstract class AzureKeyVaultKey : ISigningKey
         }
         catch (RequestFailedException e)
         {
-            throw Map(e, "decryption");
+            throw MapDecryption(e);
         }
+    }
+
+    // IDecryptionKey: a ciphertext the key could not undo is a plain CryptographicException that does not say why. The service answers a failed
+    // padding check with HTTP 400, which is that failure (RFC 8017 §7.2.2).
+    private static Exception MapDecryption(RequestFailedException e)
+    {
+        Exception mapped = Map(e, "decryption");
+        return mapped is AzureKeyVaultException { Outcome: AzureKeyVaultOutcome.BadRequest }
+            ? new CryptographicException("The ciphertext could not be decrypted.")
+            : mapped;
     }
 
     internal static string PlatformName => RuntimeInformation.OSDescription;

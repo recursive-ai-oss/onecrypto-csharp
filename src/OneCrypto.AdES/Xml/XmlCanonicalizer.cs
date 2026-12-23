@@ -77,6 +77,7 @@ public static class XmlCanonicalizer
     /// <param name="method">The algorithm.</param>
     /// <param name="inclusiveNamespaces">For the exclusive methods, the InclusiveNamespaces PrefixList as a list of prefixes (<c>#default</c> for the default namespace); ignored by the others.</param>
     /// <param name="includeComments">Whether comments are in the node-set; they are written only if the method is a with-comments one too. A document is canonicalised with comments in the set for the with-comments methods.</param>
+    /// <exception cref="XmlSignatureParseException">The canonical form would be longer than 128 Mi characters.</exception>
     public static byte[] Canonicalize(XmlNode node, C14nMethod method, IReadOnlyList<string>? inclusiveNamespaces = null, bool includeComments = true)
     {
         ArgumentNullException.ThrowIfNull(node);
@@ -93,6 +94,9 @@ public static class XmlCanonicalizer
 
 internal sealed class C14nWriter
 {
+    // Exclusive canonicalisation can repeat a declaration on many elements, so the canonical form is bounded too.
+    internal const int MaxOutputLength = 128 << 20;
+
     private readonly XmlNodeSet _set;
     private readonly bool _exclusive;
     private readonly bool _v11;
@@ -118,6 +122,9 @@ internal sealed class C14nWriter
 
     public StringBuilder Output { get; } = new();
 
+    /// <summary>The child nodes looked at, written or not.</summary>
+    public long Visited { get; private set; }
+
     public void Run()
     {
         XmlNode root = _set.Root;
@@ -131,6 +138,7 @@ internal sealed class C14nWriter
         bool afterRoot = false;
         foreach (XmlNode c in root.Children)
         {
+            Visited++;
             switch (c.Kind)
             {
                 case XmlNodeKind.Element:
@@ -179,6 +187,11 @@ internal sealed class C14nWriter
 
     private void Element(XmlNode e, Dictionary<string, string> parentRendered, bool isApex)
     {
+        if (Output.Length > MaxOutputLength)
+        {
+            throw new XmlSignatureParseException("XML", "the canonical form is larger than the limit");
+        }
+
         Dictionary<string, string> inScope = e.InScopeNamespaces();
         List<string> prefixes = [];
         if (_exclusive)
@@ -203,9 +216,14 @@ internal sealed class C14nWriter
 
             prefixes.AddRange(used);
         }
-        else
+        else if (isApex || e.Parent is not { Kind: XmlNodeKind.Element })
         {
             prefixes.AddRange(inScope.Keys);
+        }
+        else
+        {
+            // The parent is written with every binding it has in scope, so only this element's own declarations can differ.
+            prefixes.AddRange(e.NamespaceDeclarations.Select(static d => d.Prefix));
         }
 
         prefixes.Sort(StringComparer.Ordinal);
@@ -278,6 +296,7 @@ internal sealed class C14nWriter
         Output.Append('>');
         foreach (XmlNode c in e.Children)
         {
+            Visited++;
             switch (c.Kind)
             {
                 case XmlNodeKind.Element:
@@ -377,19 +396,22 @@ internal sealed class C14nWriter
         }
     }
 
-    private void EscapeAttribute(string s)
+    private void EscapeAttribute(string s) => AppendAttributeValue(Output, s);
+
+    // Canonical XML 1.0 §2.3: how an attribute value is written.
+    internal static void AppendAttributeValue(StringBuilder output, string s)
     {
         foreach (char ch in s)
         {
             switch (ch)
             {
-                case '&': Output.Append("&amp;"); break;
-                case '<': Output.Append("&lt;"); break;
-                case '"': Output.Append("&quot;"); break;
-                case '\t': Output.Append("&#x9;"); break;
-                case '\n': Output.Append("&#xA;"); break;
-                case '\r': Output.Append("&#xD;"); break;
-                default: Output.Append(ch); break;
+                case '&': output.Append("&amp;"); break;
+                case '<': output.Append("&lt;"); break;
+                case '"': output.Append("&quot;"); break;
+                case '\t': output.Append("&#x9;"); break;
+                case '\n': output.Append("&#xA;"); break;
+                case '\r': output.Append("&#xD;"); break;
+                default: output.Append(ch); break;
             }
         }
     }

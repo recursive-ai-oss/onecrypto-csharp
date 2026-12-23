@@ -16,7 +16,7 @@ public static class CadesSigner
     /// <param name="options">The level, signing time, optional attributes and what the higher levels need.</param>
     /// <param name="cancellationToken">Cancels the calls to the time-stamp function and the sources.</param>
     /// <returns>The SignedData message (definite-length DER, content attached unless <see cref="CadesSignOptions.Detached"/>).</returns>
-    /// <exception cref="CadesException">The options are unusable, the time-stamp is refused or a chain cannot be built.</exception>
+    /// <exception cref="CadesException">The options are unusable, the time-stamp is refused, a chain cannot be built, or at B-LT and above revocation data is missing for a certificate below the trust anchor.</exception>
     /// <exception cref="ArgumentException">The signer's algorithm combination cannot be written.</exception>
     public static async ValueTask<SignedData> SignAsync(ReadOnlyMemory<byte> content, CmsSignerSpec signer, CadesSignOptions options, CancellationToken cancellationToken = default)
     {
@@ -36,7 +36,7 @@ public static class CadesSigner
     /// <param name="options">The level, signing time, optional attributes and what the higher levels need. <see cref="CadesSignOptions.Detached"/> is implied.</param>
     /// <param name="cancellationToken">Cancels the read and the calls to the time-stamp function and the sources.</param>
     /// <returns>The detached SignedData message.</returns>
-    /// <exception cref="CadesException">The options are unusable, the time-stamp is refused or a chain cannot be built.</exception>
+    /// <exception cref="CadesException">The options are unusable, the time-stamp is refused, a chain cannot be built, or at B-LT and above revocation data is missing for a certificate below the trust anchor.</exception>
     public static async ValueTask<SignedData> SignDetachedAsync(Stream content, CmsSignerSpec signer, CadesSignOptions options, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(content);

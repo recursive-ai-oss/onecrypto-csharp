@@ -17,10 +17,13 @@ internal static class Program
     private static int Main(string[] args)
     {
         // ONECRYPTO_KECCAK4=scalar forces the single-state permutation in the four-way users (to compare before and after a vector path).
+#if !TIMING_BASELINE
         if (Environment.GetEnvironmentVariable("ONECRYPTO_KECCAK4") == "scalar")
         {
             RecursiveAI.OneCrypto.Primitives.Fallback.Keccak4.UseVectors = false;
         }
+
+#endif
 
         if (args.Length == 0)
         {
@@ -66,7 +69,7 @@ internal static class Program
                 return SelfCheckRun(options, outFile);
 
             case "run" when name is not null:
-                var chosen = Targets.All.Where(t => (t.Primitive == name || $"{t.Primitive}/{t.Operation}" == name) && !(t.Operation.EndsWith("public-variation", StringComparison.Ordinal) && t.Primitive == name) && (only is null || t.Operation.Contains(only, StringComparison.Ordinal))).ToList();
+                var chosen = Targets.For(name).Where(t => (t.Primitive == name || $"{t.Primitive}/{t.Operation}" == name) && !(t.Operation.EndsWith("public-variation", StringComparison.Ordinal) && t.Primitive == name) && (only is null || t.Operation.Contains(only, StringComparison.Ordinal))).ToList();
                 if (chosen.Count == 0)
                 {
                     Console.Error.WriteLine("no such target; try 'list'");
@@ -135,6 +138,9 @@ internal static class Program
                 w.WriteNumber("firstHalfAbsT", Math.Round(r.FirstHalfAbsT, 3));
                 w.WriteNumber("secondHalfAbsT", Math.Round(r.SecondHalfAbsT, 3));
                 w.WriteBoolean("replicated", r.Replicated);
+                w.WriteNumber("detectableNs", Math.Round(r.DetectableTicks * 1e9 / r.TicksPerSecond, 3));
+                w.WriteNumber("croppedDifferenceNs", Math.Round(r.CroppedDifferenceTicks * 1e9 / r.TicksPerSecond, 3));
+                w.WriteNumber("croppedMeanNs", Math.Round(r.CroppedMeanTicks * 1e9 / r.TicksPerSecond, 2));
                 w.WriteString("verdict", r.Leak ? "leak" : "pass");
                 w.WriteEndObject();
             }

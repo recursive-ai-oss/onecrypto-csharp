@@ -454,7 +454,8 @@ public sealed partial class PrivateKeyInfo : IDisposable
         {
             var w = new Asn1Writer();
             w.PushSequence();
-            w.WriteEncodedValue(Algorithm.Encoded.Span);
+            // The identifier is written again, so a private key read from BER still gives a DER SubjectPublicKeyInfo.
+            w.WriteEncodedValue(AlgorithmIdentifier.Create(Algorithm.Oid, Algorithm.Parameters).Encoded.Span);
             w.WriteBitString(_publicKeyBits);
             w.Pop();
             return PublicKeyInfo.Parse(w.Encode());
@@ -545,7 +546,7 @@ public sealed partial class PrivateKeyInfo : IDisposable
     {
         var w = new Asn1Writer();
         w.PushSequence();
-        w.WriteEncodedValue(Algorithm.Encoded.Span);
+        w.WriteEncodedValue(AlgorithmIdentifier.Create(Algorithm.Oid, Algorithm.Parameters).Encoded.Span);
         w.WriteBitString(pk);
         w.Pop();
         return PublicKeyInfo.Parse(w.Encode());

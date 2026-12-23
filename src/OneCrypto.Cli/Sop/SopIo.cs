@@ -23,9 +23,10 @@ internal sealed class SopIo
 
     /// <summary>
     /// Opens an indirect output (draft-dkg-openpgp-stateless-cli §7.1): <c>@FD:n</c> writes to descriptor n, any other <c>@</c> prefix is refused, and a
-    /// plain name is created new (an existing file is OUTPUT_EXISTS) and never matched against the special forms.
+    /// plain name is created new (an existing file is OUTPUT_EXISTS) and never matched against the special forms. A <paramref name="secret"/> output
+    /// is created readable and writable by its owner only; on Windows it takes the directory's permissions.
     /// </summary>
-    public static Stream OpenOutput(string designator)
+    public static Stream OpenOutput(string designator, bool secret = false)
     {
         if (designator.StartsWith('@'))
         {
@@ -45,7 +46,13 @@ internal sealed class SopIo
 
         try
         {
-            return new FileStream(designator, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
+            if (secret && !OperatingSystem.IsWindows())
+            {
+                options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            }
+
+            return new FileStream(designator, options);
         }
         catch (IOException) when (File.Exists(designator))
         {

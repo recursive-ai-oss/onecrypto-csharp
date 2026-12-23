@@ -52,11 +52,11 @@ internal static class SessionKeys
                     return null;
             }
         }
-        catch (CryptographicException e) when (key.External is null || e.GetType() == typeof(CryptographicException))
+        catch (CryptographicException e) when (key.External is null || FromPlatform(e))
         {
-            // A key that lives elsewhere reports a ciphertext it could not use as a plain CryptographicException (see IDecryptionKey and IAgreementKey).
-            // Its other failures (a locked or removed token, an unsupported mechanism) do not depend on the message, so they are no oracle and
-            // pass through: folding them would blame the message for a problem with the key.
+            // A key that lives elsewhere reports a ciphertext it could not use as a CryptographicException (see IDecryptionKey and IAgreementKey); a
+            // key that wraps the platform's may let the platform's own subclass through, which is the same failure. Other types (a locked or removed
+            // token, an unsupported mechanism) do not depend on the message and pass through: folding them would blame the message for the key.
             return null;
         }
         catch (ArgumentException)
@@ -64,6 +64,9 @@ internal static class SessionKeys
             return null;
         }
     }
+
+    // CryptographicException itself, or one of the platform's subclasses of it (which live beside RSA); not a key backend's own types.
+    private static bool FromPlatform(CryptographicException e) => e.GetType() == typeof(CryptographicException) || e.GetType().Assembly == typeof(RSA).Assembly;
 
     /// <summary>Has an external key derive the shared secret with a peer point: the raw u-coordinate for X25519 and X448, a SEC 1 uncompressed point for the NIST and Brainpool curves.</summary>
     internal static byte[] ExternalAgree(IAgreementKey agent, ReadOnlySpan<byte> point)
@@ -97,7 +100,8 @@ internal static class SessionKeys
         // An external key (an agent, a token) is asked directly: it need not sign to decrypt.
         var rsa = key.External as IDecryptionKey ?? (IDecryptionKey)key.SigningKey;
         int n = key.Key.Packet.Material.Values[0].Length;
-        byte[] c = SignatureEngine.LeftPad(p.Values[0].Span, n);
+        // The ciphertext is the integer's value: an MPI may be shorter than the modulus (RFC 9580 §3.2), and leading zero octets do not change it.
+        byte[] c = SignatureEngine.LeftPad(p.Values[0].Span.TrimStart((byte)0), n);
         byte[] m = rsa.Decrypt(c, DecryptionSpec.RsaPkcs1());
         try
         {

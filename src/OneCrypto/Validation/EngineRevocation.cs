@@ -30,10 +30,22 @@ internal sealed partial class Engine
 
         var notes = _revNotes;
         notes.Clear();
-        Finding? crl = CheckCrls(v, issuer, path, anchor, data, notes);
-        Finding? ocsp = CheckOcsp(v, issuer, path, anchor, data, notes);
+
+        // A work limit met while this certificate's data is read means that something supplied was not looked at, and that may have been a revocation:
+        // a "good" found beside it does not stand. A revocation that was found does.
+        bool limitedBefore = _limit;
+        _limit = false;
+        // OCSP is read first: a response past its nextUpdate that reports a hold bears on whether the CRLs show an earlier hold lifted.
+        var heldAgain = new List<HeldAt>();
+        var ocspNotes = new List<string>();
+        Finding? ocsp = CheckOcsp(v, issuer, path, anchor, data, ocspNotes, heldAgain);
+        Finding? crl = CheckCrls(v, issuer, path, anchor, data, notes, heldAgain);
+        notes.AddRange(ocspNotes);
+        bool limited = _limit;
+        _limit |= limitedBefore;
         Finding? pick = crl is { Status: RevocationStatus.Revoked } ? crl
             : ocsp is { Status: RevocationStatus.Revoked } ? ocsp
+            : limited ? null
             : ocsp is { Status: RevocationStatus.Good } ? ocsp
             : crl is { Status: RevocationStatus.Good } ? crl
             : null;
@@ -42,7 +54,8 @@ internal sealed partial class Engine
             return new RevocationReport(pick.Status, pick.Reason, pick.Clause, pick.Time, pick.RevReason, pick.Source) { Notes = [.. notes], PolicyDecisions = [.. _revPolicy] };
         }
 
-        string why = notes.Count == 0 ? "no applicable CRL or OCSP response" : string.Join("; ", notes.Take(4));
+        string why = limited ? "a work limit stopped the reading of the revocation data before all of it was looked at"
+            : notes.Count == 0 ? "no applicable CRL or OCSP response" : string.Join("; ", notes.Take(4));
         return new RevocationReport(RevocationStatus.Unknown, why, "RFC 5280 §6.3.3; RFC 6960 §3.2") { Notes = [.. notes], PolicyDecisions = [.. _revPolicy] };
     }
 
@@ -67,21 +80,26 @@ internal sealed partial class Engine
 
     // ---------------------------------------------------------------- CRLs (RFC 5280 §6.3)
 
-    private Finding? CheckCrls(CertView v, IssuerInfo issuer, Certificate[] path, TrustAnchor anchor, RevocationData data, List<string> notes)
+    // Authentic data saying that the certificate is on hold, as of its thisUpdate: a CRL (with its scope and number) or, with no list, an OCSP response.
+    private readonly record struct HeldAt(DateTimeOffset ThisUpdate, CertificateRevocationList? List);
+
+    private Finding? CheckCrls(CertView v, IssuerInfo issuer, Certificate[] path, TrustAnchor anchor, RevocationData data, List<string> notes, List<HeldAt> heldAgain)
     {
+        // Every usable list is read before "good" is answered, so the order of the lists does not matter: a revocation in any of them counts.
         RevocationReasons covered = RevocationReasons.None;
-        int examined = 0;
+        Finding? good = null;
+        // Every hold and every list that could lift one is kept: by date and number together, neither the newest hold nor the newest release stands for the others.
+        var holds = new List<(Finding Finding, CertificateRevocationList List)>();
+        var releases = new List<(CertificateRevocationList List, bool EveryReason)>(); // lists that show the certificate is not on hold
+        var deltas = new HashSet<CertificateRevocationList>();
+        var removing = new HashSet<CertificateRevocationList>(); // the deltas among them that release the certificate
+        var seen = new HashSet<CertificateRevocationList>();
+        int used = 0;
         foreach (CertificateRevocationList crl in data.Crls)
         {
-            if (crl.IsDelta)
+            if (crl.IsDelta || !seen.Add(crl))
             {
                 continue;
-            }
-
-            if (++examined > _l.MaxRevocationObjectsPerCertificate)
-            {
-                _limit = true;
-                break;
             }
 
             try
@@ -104,7 +122,7 @@ internal sealed partial class Engine
                     // RFC 5280 §6.3.3 (a) wants a current CRL, so a stale one cannot show a certificate is good. What it can still show is a revocation that
                     // nothing undoes: §5.3.1 makes every reason except certificateHold final, so a stale but authentic CRL that lists the certificate
                     // for another reason is as good as a current one for that purpose. A hold may have been lifted since, so it is not relied on.
-                    Finding? old = StatusIn(v, crl, null, coverage);
+                    Finding? old = StatusOf(FindEntry(v, crl));
                     if (old is { Status: RevocationStatus.Revoked } && old.RevReason != RevocationReason.CertificateHold)
                     {
                         return old with { Reason = old.Reason + $"; the CRL is stale (nextUpdate {crl.NextUpdate:u}) but a revocation for this reason is permanent" };
@@ -116,12 +134,78 @@ internal sealed partial class Engine
                     continue;
                 }
 
-                // Delta CRLs refine a complete CRL (§5.2.4, §6.3.3 (c)–(d)).
-                CertificateRevocationList? delta = FindDelta(crl, data, signerKey, notes);
-                Finding? f = StatusIn(v, crl, delta, coverage);
-                if (f is { Status: RevocationStatus.Revoked })
+                // Only a current list that applies and verifies counts towards the limit: anything else in the data cannot crowd such a list out.
+                if (++used > _l.MaxRevocationObjectsPerCertificate)
                 {
-                    return f;
+                    _limit = true;
+                    break;
+                }
+
+                // Delta CRLs refine a complete CRL (§5.2.4, §6.3.3 (c)–(d)). Every usable one is read: a revocation in any of them counts, whichever has the
+                // highest number, and only removeFromCRL or a later list ends a hold (§5.3.1).
+                List<CertificateRevocationList> usable = UsableDeltas(crl, data, signerKey, notes);
+                Finding f = StatusOf(FindEntry(v, crl));
+                if (f.Status == RevocationStatus.Revoked)
+                {
+                    if (f.RevReason != RevocationReason.CertificateHold)
+                    {
+                        return f;
+                    }
+
+                    holds.Add((f, crl));
+                }
+
+                bool everyReason = (coverage & AllReasons) == AllReasons;
+                bool broken = false;
+                Finding? afterwards = null; // a delta entry that does not count at the reference time
+                foreach (CertificateRevocationList delta in usable)
+                {
+                    try
+                    {
+                        deltas.Add(delta);
+                        if (FindEntry(v, delta) is not { } entry)
+                        {
+                            continue;
+                        }
+
+                        // A revocation that does not count at the reference time (past-time model) leaves the certificate good there, but not every such entry
+                        // ends an earlier hold.
+                        Finding? d = entry.Reason == RevocationReason.RemoveFromCrl ? null : StatusOf(entry);
+                        if (d is not { Status: RevocationStatus.Revoked })
+                        {
+                            afterwards = d ?? afterwards;
+                            if (EndsAHold(entry) && removing.Add(delta))
+                            {
+                                releases.Add((delta, everyReason));
+                            }
+
+                            continue;
+                        }
+
+                        if (d.RevReason != RevocationReason.CertificateHold)
+                        {
+                            return d;
+                        }
+
+                        holds.Add((d, delta));
+                    }
+                    catch (X509ParseException e)
+                    {
+                        broken = true;
+                        notes.Add($"a delta CRL from {delta.Issuer} is not usable: an entry cannot be decoded ({e.Message})");
+                    }
+                }
+
+                // With a delta that cannot be read, this list cannot show the certificate good.
+                if (broken)
+                {
+                    continue;
+                }
+
+                // A list too old to show the certificate good at the reference time can still show that a hold was lifted before it.
+                if (f.Status == RevocationStatus.Good && everyReason && EndsAHold(FindEntry(v, crl)))
+                {
+                    releases.Add((crl, true));
                 }
 
                 if (_o.RevocationModel == RevocationModel.PastTime && crl.ThisUpdate < _o.ReferenceTime)
@@ -130,11 +214,9 @@ internal sealed partial class Engine
                     continue;
                 }
 
+                // A hold, if one stands, is answered before "good" is.
                 covered |= coverage;
-                if (f is { Status: RevocationStatus.Good } && (covered & AllReasons) == AllReasons)
-                {
-                    return f with { Reason = "no applicable CRL lists the certificate, and the CRLs together cover every revocation reason" };
-                }
+                good = afterwards ?? (f.Status == RevocationStatus.Good ? f : StatusOf(null));
             }
             catch (X509ParseException e)
             {
@@ -143,12 +225,163 @@ internal sealed partial class Engine
             }
         }
 
+        // Two delta lists of one scope and number say the same (§5.2.3). Where they do not, the release is not relied on.
+        releases.RemoveAll(r => removing.Contains(r.List)
+            && deltas.Any(d => !removing.Contains(d) && d.Number == r.List.Number && SameScope(d, r.List)));
+
+        if (holds.Count > 0)
+        {
+            if (releases.Count > 0)
+            {
+                AddHoldsFromAnyList(v, issuer, path, anchor, data, heldAgain);
+            }
+
+            if (StandingHold(holds, releases, heldAgain) is { } standing)
+            {
+                return standing;
+            }
+        }
+
+        if (good is not null && (covered & AllReasons) == AllReasons)
+        {
+            return good with { Reason = "no applicable CRL lists the certificate, and the CRLs together cover every revocation reason" };
+        }
+
         if (covered != RevocationReasons.None && (covered & AllReasons) != AllReasons)
         {
             notes.Add("the usable CRLs do not cover every revocation reason");
         }
 
         return null;
+    }
+
+    // Every authentic list that applies and reports a hold, current or past its nextUpdate, delta lists with any base included. Such data does not revoke
+    // by itself here; it only keeps a release that does not follow it from lifting a hold.
+    private void AddHoldsFromAnyList(CertView v, IssuerInfo issuer, Certificate[] path, TrustAnchor anchor, RevocationData data, List<HeldAt> heldAgain)
+    {
+        foreach (CertificateRevocationList crl in data.Crls)
+        {
+            try
+            {
+                if (Applicable(v, issuer, crl, out _) != RevocationReasons.None
+                    && UsableCrl(crl, issuer, path, anchor, out PublicKeyInfo? signerKey, out _, out _) && signerKey is not null
+                    && StatusOf(FindEntry(v, crl)) is { Status: RevocationStatus.Revoked, RevReason: RevocationReason.CertificateHold })
+                {
+                    _ = crl.Number; // a number that cannot be decoded throws here, not when lists are compared
+                    heldAgain.Add(new HeldAt(crl.ThisUpdate, crl));
+                }
+            }
+            catch (X509ParseException)
+            {
+                // An unreadable list says nothing.
+            }
+        }
+    }
+
+    // A release follows a hold when its thisUpdate is later. Within one scope the numbers must also rise (RFC 5280 §5.2.3): where date and number
+    // contradict each other nothing shows which list came last. Lists of different scopes, lists without a number and OCSP responses are ordered by
+    // date alone.
+    private static bool Follows(CertificateRevocationList release, HeldAt hold) =>
+        release.ThisUpdate > hold.ThisUpdate
+        && !(hold.List is { } list && SameScope(release, list) && release.Number is { } later && list.Number is { } earlier && later <= earlier);
+
+    // A hold is lifted by a list that does not name the certificate, or a delta list that removes it, that follows the list with the hold, is not dated
+    // after the reference time (RFC 5280 §6.3.3: the status asked about is that of the reference time) and also follows all other data that reports the
+    // certificate on hold. Returns the newest hold that nothing lifts, saying why a release did not count, or null.
+    private Finding? StandingHold(List<(Finding Finding, CertificateRevocationList List)> holds, List<(CertificateRevocationList List, bool EveryReason)> releases, List<HeldAt> heldAgain)
+    {
+        foreach ((Finding finding, CertificateRevocationList list) in holds.OrderByDescending(static h => h.List.ThisUpdate).ThenBy(static h => h.Finding.Time))
+        {
+            var held = new HeldAt(list.ThisUpdate, list);
+            CertificateRevocationList? contradicting = null;
+            DateTimeOffset? afterReference = null; // the earliest release dated after the reference time
+            (DateTimeOffset Release, DateTimeOffset Held)? overtaken = null; // the newest release that later data on hold overrides, and that data
+            bool lifted = false;
+            foreach ((CertificateRevocationList release, bool everyReason) in releases)
+            {
+                // A list that does not speak for every reason releases only a hold of its own scope.
+                if (release.ThisUpdate <= list.ThisUpdate || (!everyReason && !SameScope(release, list)))
+                {
+                    continue;
+                }
+
+                if (!Follows(release, held))
+                {
+                    if (contradicting is null || release.ThisUpdate > contradicting.ThisUpdate
+                        || (release.ThisUpdate == contradicting.ThisUpdate && release.Number > contradicting.Number))
+                    {
+                        contradicting = release;
+                    }
+
+                    continue;
+                }
+
+                if (release.ThisUpdate > _o.ReferenceTime)
+                {
+                    if (afterReference is null || release.ThisUpdate < afterReference)
+                    {
+                        afterReference = release.ThisUpdate;
+                    }
+
+                    continue;
+                }
+
+                DateTimeOffset? again = heldAgain.Where(h => !Follows(release, h)).Max(static h => (DateTimeOffset?)h.ThisUpdate);
+                if (again is { } at)
+                {
+                    if (overtaken is not { } o || release.ThisUpdate > o.Release || (release.ThisUpdate == o.Release && at > o.Held))
+                    {
+                        overtaken = (release.ThisUpdate, at);
+                    }
+
+                    continue;
+                }
+
+                lifted = true;
+                break;
+            }
+
+            if (lifted)
+            {
+                continue;
+            }
+
+            if (overtaken is { } x)
+            {
+                return finding with
+                {
+                    Reason = finding.Reason + $"; the release with thisUpdate {x.Release:u} does not count, because data with thisUpdate {x.Held:u}, current or past its "
+                        + "nextUpdate, says the certificate is on hold and the release does not follow it (RFC 5280 §5.3.1)",
+                };
+            }
+
+            if (afterReference is { } after)
+            {
+                return finding with
+                {
+                    Reason = finding.Reason + $"; the release with thisUpdate {after:u} does not count, because it is later than the time asked about "
+                        + $"({_o.ReferenceTime:u}) and does not show that the hold had ended by then (RFC 5280 §6.3.3)",
+                };
+            }
+
+            return contradicting is null
+                ? finding
+                : finding with
+                {
+                    Reason = finding.Reason + $"; a list with a later thisUpdate ({contradicting.ThisUpdate:u}) does not name it, but its cRLNumber {contradicting.Number} does not exceed "
+                        + $"{list.Number} of the list with the hold, so it does not show that the hold was lifted (RFC 5280 §5.2.3)",
+                };
+        }
+
+        return null;
+    }
+
+    // The scope of a list (RFC 5280 §5.2.3, §5.2.4): its issuer and its issuingDistributionPoint.
+    private static bool SameScope(CertificateRevocationList a, CertificateRevocationList b)
+    {
+        Extension? x = a.Extensions.Find(KnownOids.IssuingDistributionPoint);
+        Extension? y = b.Extensions.Find(KnownOids.IssuingDistributionPoint);
+        return a.Issuer.Matches(b.Issuer) && (x is null ? y is null : y is not null && x.Value.Span.SequenceEqual(y.Value.Span));
     }
 
     private static RevocationReasons Applicable(CertView v, IssuerInfo issuer, CertificateRevocationList crl, out string? why)
@@ -598,10 +831,10 @@ internal sealed partial class Engine
         return refused is { } r ? $"the {what} signature is refused by the {_o.Policy.Name} policy ({r.Rule}): {r.Reason}" : null;
     }
 
-    private CertificateRevocationList? FindDelta(CertificateRevocationList baseCrl, RevocationData data, PublicKeyInfo signerKey, List<string> notes)
+    private List<CertificateRevocationList> UsableDeltas(CertificateRevocationList baseCrl, RevocationData data, PublicKeyInfo signerKey, List<string> notes)
     {
         System.Numerics.BigInteger? baseNo = baseCrl.Number;
-        CertificateRevocationList? best = null;
+        var usable = new List<CertificateRevocationList>();
         foreach (CertificateRevocationList d in data.Crls)
         {
             if (!d.IsDelta || !d.Issuer.Matches(baseCrl.Issuer))
@@ -628,9 +861,7 @@ internal sealed partial class Engine
                 continue;
             }
 
-            Extension? i1 = baseCrl.Extensions.Find(KnownOids.IssuingDistributionPoint);
-            Extension? i2 = d.Extensions.Find(KnownOids.IssuingDistributionPoint);
-            if ((i1 is null) != (i2 is null) || (i1 is not null && !i1.Value.Span.SequenceEqual(i2!.Value.Span)))
+            if (!SameScope(baseCrl, d))
             {
                 continue;
             }
@@ -648,27 +879,16 @@ internal sealed partial class Engine
                 continue;
             }
 
-            if (best is null || dNo > best.Number)
-            {
-                best = d;
-            }
+            usable.Add(d);
         }
 
-        return best;
+        return usable;
     }
 
-    private Finding? StatusIn(CertView v, CertificateRevocationList crl, CertificateRevocationList? delta, RevocationReasons coverage)
+    // What one list's entry for the certificate, or the lack of one, says.
+    private Finding StatusOf(RevokedCertificate? entry)
     {
-        RevokedCertificate? entry = FindEntry(v, crl);
-        RevokedCertificate? dentry = delta is null ? null : FindEntry(v, delta);
         string src = "CRL";
-        if (dentry is not null)
-        {
-            // §5.3.1: removeFromCRL in a delta CRL takes a certificate off the hold the base CRL put it on.
-            // RFC 5280 §5.3.1 defines removeFromCRL only for a certificate that was on hold, so a delta cannot lift any other revocation.
-            entry = dentry.Reason == RevocationReason.RemoveFromCrl ? (entry?.Reason == RevocationReason.CertificateHold ? null : entry) : dentry;
-        }
-
         if (entry is null)
         {
             return new Finding(RevocationStatus.Good, "not listed", "RFC 5280 §6.3.3", src);
@@ -686,6 +906,11 @@ internal sealed partial class Engine
         string why = $"listed on a CRL as revoked at {when:u}" + (reason is { } r ? $", reason {r}" : string.Empty);
         return new Finding(RevocationStatus.Revoked, why, "RFC 5280 §6.3.3", src, when, reason);
     }
+
+    // Whether a later list with this entry, or none, for a certificate that does not count as revoked shows that an earlier hold ended. In the past-time
+    // model an entry dated after the reference time may carry any reason. A new certificateHold begins only after the earlier one ended; a revocation for
+    // good can follow a hold that was never lifted.
+    private static bool EndsAHold(RevokedCertificate? entry) => entry is null || entry.Reason is RevocationReason.CertificateHold or RevocationReason.RemoveFromCrl;
 
     private static bool CompromiseReason(RevocationReason? r) =>
         r is null or RevocationReason.Unspecified or RevocationReason.KeyCompromise or RevocationReason.CACompromise or RevocationReason.AACompromise;
@@ -737,16 +962,16 @@ internal sealed partial class Engine
 
     // ---------------------------------------------------------------- OCSP (RFC 6960)
 
-    private Finding? CheckOcsp(CertView v, IssuerInfo issuer, Certificate[] path, TrustAnchor anchor, RevocationData data, List<string> notes)
+    private Finding? CheckOcsp(CertView v, IssuerInfo issuer, Certificate[] path, TrustAnchor anchor, RevocationData data, List<string> notes, List<HeldAt> heldAgain)
     {
         Finding? good = null;
-        int examined = 0;
+        var seen = new HashSet<OcspBasicResponse>();
+        int used = 0;
         foreach (OcspBasicResponse resp in data.OcspResponses)
         {
-            if (++examined > _l.MaxRevocationObjectsPerCertificate)
+            if (!seen.Add(resp))
             {
-                _limit = true;
-                break;
+                continue;
             }
 
             foreach (OcspSingleResponse s in resp.Responses)
@@ -786,8 +1011,22 @@ internal sealed partial class Engine
                 DateTimeOffset until = s.NextUpdate ?? s.ThisUpdate + _o.OcspMaxAge;
                 if (until < DataTime)
                 {
+                    // Not relied on for the status, but a release of a hold has to be later than this.
+                    if (s.Status == OcspCertStatus.Revoked && s.RevocationReason == RevocationReason.CertificateHold
+                        && !(_o.RevocationModel == RevocationModel.PastTime && (s.RevocationTime ?? s.ThisUpdate) > _o.ReferenceTime))
+                    {
+                        heldAgain.Add(new HeldAt(s.ThisUpdate, null));
+                    }
+
                     notes.Add($"an OCSP response is stale (valid until {until:u})");
                     continue;
+                }
+
+                // Only a current, verified answer about this certificate counts towards the limit.
+                if (++used > _l.MaxRevocationObjectsPerCertificate)
+                {
+                    _limit = true;
+                    return good;
                 }
 
                 switch (s.Status)
@@ -910,7 +1149,7 @@ internal sealed partial class Engine
             if (cv.Cert.Extensions.Find(KnownOids.OcspNoCheck) is null)
             {
                 var own = new List<string>();
-                Finding? status = CheckCrls(cv, issuer, path, anchor, data, own);
+                Finding? status = CheckCrls(cv, issuer, path, anchor, data, own, []);
                 if (status is { Status: RevocationStatus.Revoked })
                 {
                     why = "the responder certificate is revoked: " + status.Reason;

@@ -13,7 +13,7 @@ Normative references: EN 319 122-1 §4 (attributes), §5 (levels, archive time-s
 | `LongTerm` | B-LT | B-T plus the validation data: the certificates and the revocation values the signature and its time-stamps need |
 | `LongTermArchive` | B-LTA | B-LT plus an `archive-time-stamp-v3` (OID `0.4.0.1733.2.4`) with an `ats-hash-index-v3` attribute (OID `0.4.0.19122.1.5`) |
 
-`CadesReader.LevelOf` reports the level a signature already has, whoever made it. A signature with no `signing-certificate-v2` is `None`: OpenSSL's `cms -sign` makes one unless `-cades` is given.
+`CadesReader.LevelOf` reports the level a signature already has, whoever made it. The level a validation result reports counts only the revocation data the signature itself carries, not data supplied to the validation. A signature with no `signing-certificate-v2` is `None`: OpenSSL's `cms -sign` makes one unless `-cades` is given.
 
 The signature-policy-identifier is read when present; a signature without one is read as implied policy.
 
@@ -31,6 +31,7 @@ SignedData cms = await CadesSigner.SignAsync(content, spec, options);
 - B-T and above need a `CadesTimestampFunction`; without one `CadesException` reports `NoTimestampFunction`.
 - The time-stamp's hash is `TimestampHash` (SHA-256 by default). A token the authority refuses, or that does not match the request, reports `TimestampRefused`.
 - B-LT and B-LTA take `ValidationData`: trust anchors, intermediates, a reference time and revocation data supplied (`Revocation`) or fetched through the caller's `IRevocationSource` and `ICertificateSource`. Signing at B-LT or higher makes the validation data after the time-stamp is in place, since the time-stamp authority's own chain belongs in it.
+- B-LT and B-LTA need revocation data for every certificate below the trust anchor, the time-stamp authorities included (EN 319 122-1 §6.3). When some is missing, signing and augmentation throw `CadesException` (`NoChain`) and return no lower level in its place. An indirect CRL is not collected under its signer's name.
 
 ### The form of the validation data
 
@@ -65,6 +66,10 @@ The signature is checked over the signed attributes exactly as sent: a BER long-
 ## Verification
 
 `CadesVerifier.Verify` returns a `CadesReport`: a verdict (`Valid`, `Indeterminate`, `Invalid`) per signer with named checks, each with a reason and a section reference, plus a report per time-stamp. It checks the message digest against the original bytes, the signature, the signing-certificate-v2 binding, the signature time-stamp, the chain to the supplied anchors at the right time, and the archive time-stamps. With a valid signature time-stamp the chain is judged at the time-stamp's time (the past-time model of EN 319 102-1). Revocation that cannot be established gives `Indeterminate`, never `Valid`, unless `RequireRevocation` is false. The report of the full EN 319 102-1 process with TS 119 102-2 output is `RecursiveAI.OneCrypto.AdES.Validation`; this verifier is the CAdES-level check and the format adapter for it (`CadesReader.ToValidationInputs`).
+
+A CAdES signer has signed attributes, with exactly one `content-type` and a `message-digest` (RFC 5652 §5.3, EN 319 122-1 §6.3); a signer without them is `Invalid` (checks `signed-attributes`, `content-type`) even where plain CMS would allow it, and the augmenter refuses it (`UnsupportedSignature`).
+
+A countersignature has no `content-type` attribute (RFC 5652 §11.4). Without signed attributes it is refused when the countersigned value is itself an encoded attribute set (§5.4). It is `TOTAL-PASSED` only when the signature it counters has passed cryptographic verification; otherwise it is at best `INDETERMINATE`. Countersignature results are listed in `Validation.CounterSignatures` and do not change the verdict of the signature they counter. One that cannot be read is listed as a format failure, and one nested deeper than 4 levels as `INDETERMINATE`, not checked.
 
 Malformed input raises `CadesException` or CMS parse exceptions on the constructing entry points, and the verifier turns parse problems on received data into an `Invalid` or `Indeterminate` report instead of throwing.
 

@@ -1,6 +1,7 @@
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Unicode;
 
 namespace RecursiveAI.OneCrypto.Wire.Ssh;
 
@@ -280,7 +281,12 @@ public sealed class SshKrl
     /// <summary>Reads a revocation list.</summary>
     /// <param name="data">The file's bytes.</param>
     /// <param name="limits">Bounds; null for <see cref="SshKrlLimits.Default"/>.</param>
-    /// <exception cref="SshParseException">The list is malformed, over a limit, or holds something that must be understood and is not.</exception>
+    /// <exception cref="SshParseException">
+    /// The list is malformed, over a limit, or holds something that must be understood and is not. That includes an entry that could
+    /// wrongly match nothing: a CA key or listed key that is malformed or under another name for its type (<c>rsa-sha2-256</c>, a
+    /// certificate type name), or a key id that holds a NUL or is not UTF-8. A list is refused whole rather than loaded with fewer
+    /// revocations. A key of a type that is not read here at all is kept: nothing signed with it is accepted here either.
+    /// </exception>
     public static SshKrl Parse(ReadOnlySpan<byte> data, SshKrlLimits? limits = null)
     {
         limits ??= SshKrlLimits.Default;
@@ -304,7 +310,7 @@ public sealed class SshKrl
         ulong generated = r.ReadUInt64();
         r.ReadUInt64(); // flags: none are defined
         r.ReadString(); // reserved
-        string comment = Encoding.UTF8.GetString(r.ReadString());
+        string comment = CommentText(r.ReadString());
 
         var state = new State(limits.MaxEntries);
         HashSet<string> keys = new(StringComparer.Ordinal), sha1 = new(StringComparer.Ordinal), sha256 = new(StringComparer.Ordinal);
@@ -371,7 +377,11 @@ public sealed class SshKrl
         while (r.HasData)
         {
             ReadOnlySpan<byte> blob = r.ReadString();
-            if (length != 0 && blob.Length != length)
+            if (length == 0)
+            {
+                CheckListedKey(blob);
+            }
+            else if (blob.Length != length)
             {
                 throw new SshParseException(What, SshError.InvalidValue, "a fingerprint has the wrong length");
             }
@@ -381,9 +391,65 @@ public sealed class SshKrl
         }
     }
 
+    // Keys are matched by their bytes. A key of a type that is not read here can be left to stand: no login and no certificate with
+    // such a key is accepted either. A type that is read must be well formed and go by its own name, or the entry would revoke nothing
+    // here while OpenSSH may read it and revoke (it takes rsa-sha2-256 and rsa-sha2-512 for ssh-rsa in a CA key, observed against
+    // 10.6).
+    private static void CheckListedKey(ReadOnlySpan<byte> blob)
+    {
+        var r = new SshReader(blob, What);
+        string name = r.ReadAscii();
+        if (name.Length == 0 || name.AsSpan().ContainsAnyExceptInRange('!', '~'))
+        {
+            throw new SshParseException(What, SshError.InvalidValue, "a key has a malformed type name");
+        }
+
+        // A certificate type name is the type's name, without its domain, followed by -cert-.
+        int cert = name.IndexOf("-cert-", StringComparison.Ordinal);
+        string type = cert < 0 ? name : name[..cert];
+        if (cert >= 0 && (type.StartsWith("sk-", StringComparison.Ordinal) || type.StartsWith("webauthn-", StringComparison.Ordinal)))
+        {
+            type += "@openssh.com";
+        }
+
+        bool read = type is "ssh-ed25519" or "ssh-rsa" or "ssh-dss" or "ecdsa-sha2-nistp256" or "ecdsa-sha2-nistp384" or "ecdsa-sha2-nistp521"
+            or "sk-ssh-ed25519@openssh.com" or "sk-ecdsa-sha2-nistp256@openssh.com";
+        bool alias = type is "rsa-sha2-256" or "rsa-sha2-512" or "webauthn-sk-ecdsa-sha2-nistp256@openssh.com";
+        if (alias || (read && cert >= 0))
+        {
+            throw new SshParseException(What, SshError.Unsupported, $"a key is listed under {name}, another name for a type that is read");
+        }
+
+        if (read)
+        {
+            SshPublicKey.Parse(blob);
+        }
+    }
+
+    // Certificates are read only with a UTF-8 key id free of NULs, so any other could never match. OpenSSH drops one trailing NUL
+    // and matches the rest (observed against 10.6).
+    private static ReadOnlySpan<byte> KeyIdText(ReadOnlySpan<byte> id) =>
+        !id.Contains((byte)0) && Utf8.IsValid(id) ? id : throw new SshParseException(What, SshError.InvalidValue, "a key id holds a NUL or is not UTF-8");
+
+    // OpenSSH 10.6 takes a comment with one trailing NUL and refuses any other (observed).
+    private static string CommentText(ReadOnlySpan<byte> comment)
+    {
+        if (comment is [.. var text, 0])
+        {
+            comment = text;
+        }
+
+        return !comment.Contains((byte)0) ? Encoding.UTF8.GetString(comment) : throw new SshParseException(What, SshError.InvalidValue, "the comment holds a NUL");
+    }
+
     private static SshKrlExtension ReadExtension(ref SshReader r)
     {
         string name = r.ReadAscii();
+        if (name.Contains('\0', StringComparison.Ordinal))
+        {
+            throw new SshParseException(What, SshError.InvalidValue, "an extension name holds a NUL");
+        }
+
         bool critical = r.ReadByte() != 0;
         byte[] contents = r.ReadString().ToArray();
         r.ThrowIfNotEmpty();
@@ -400,14 +466,7 @@ public sealed class SshKrl
         r.ReadString(); // reserved
         if (!caKey.IsEmpty)
         {
-            try
-            {
-                SshPublicKey.Parse(caKey);
-            }
-            catch (SshParseException e) when (e.Error == SshError.Unsupported)
-            {
-                // A CA key type we do not read matches none of the certificates we read.
-            }
+            CheckListedKey(caKey);
         }
 
         string id = Encoding.Latin1.GetString(caKey);
@@ -443,7 +502,7 @@ public sealed class SshKrl
                     while (s.HasData)
                     {
                         state.Count();
-                        ca.KeyIds.Add(Encoding.Latin1.GetString(s.ReadString()));
+                        ca.KeyIds.Add(Encoding.Latin1.GetString(KeyIdText(s.ReadString())));
                     }
 
                     break;

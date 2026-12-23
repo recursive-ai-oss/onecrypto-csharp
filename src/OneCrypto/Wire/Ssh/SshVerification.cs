@@ -108,7 +108,7 @@ public sealed partial class SshPublicKey
                 }
 
                 case SshKeyType.Ed25519 or SshKeyType.EcdsaP256 or SshKeyType.EcdsaP384 or SshKeyType.EcdsaP521 when algorithm == TypeName:
-                    return new SshSignatureCheck(Verify(data, signatureBlob), algorithm);
+                    return new SshSignatureCheck(VerifyEdwardsOrEcdsa(data, ref r), algorithm);
                 default:
                     return refused; // not a name this key can make
             }

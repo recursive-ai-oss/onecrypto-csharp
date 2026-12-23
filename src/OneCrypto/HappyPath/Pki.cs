@@ -432,7 +432,7 @@ public static class Pki
             default:
                 {
                     var k = System.Security.Cryptography.RSA.Create(3072);
-                    return (PrivateKey.FromRsa(k, ownsKey: true), PrivateKeyInfo.FromAsymmetricAlgorithm(k));
+                    return (PrivateKey.FromOwnRsa(k), PrivateKeyInfo.FromAsymmetricAlgorithm(k));
                 }
         }
     }

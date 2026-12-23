@@ -159,6 +159,15 @@ public class GpgAgentTests : IClassFixture<GpgAgentFixture>
     }
 
     [Fact]
+    public void ABlockThatDoesNotComeOutIsNotToldApartFromAWrongKeyThroughCms()
+    {
+        using var key = (GpgAgentRsaKey)Client().GetKey(_f.Key("rsa").EncryptGrip);
+        var log = new StringWriter();
+        OutsideKeyTransport.CheckBlocks(key, log);
+        TestContext.Current.TestOutputHelper?.WriteLine(log.ToString());
+    }
+
+    [Fact]
     public void ACiphertextThatDoesNotDecryptIsAPlainCryptographicException()
     {
         using var key = (GpgAgentRsaKey)Client().GetKey(_f.Key("rsa").EncryptGrip);

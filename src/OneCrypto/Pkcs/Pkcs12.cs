@@ -606,7 +606,9 @@ public sealed class Pkcs12File
                 return PkcsStatus.UnsupportedAlgorithm;
             }
 
-            if (iterations < 1 || keyLength < 1 || keyLength > 1024)
+            // RFC 9579 §9: the key should be at least 20 octets; §5 asks for the length of the HMAC output. Under 20 octets (the shortest HMAC here) it can be guessed, which would
+            // let a file pass the check without the password.
+            if (iterations < 1 || keyLength < 20 || keyLength > 1024)
             {
                 return PkcsStatus.Malformed;
             }

@@ -196,6 +196,13 @@ public sealed class PgpWriteOptions
     public IReadOnlyList<PgpCertificate> Recipients { get; init; } = [];
 
     /// <summary>
+    /// Certificates holding designated revokers' keys (RFC 9580 §5.2.3.23), used to check revocations on <see cref="Recipients"/>: a recipient key
+    /// one of them revoked is not encrypted to. A revocation whose revoker is not here does not change the choice of key. Signers are chosen by the
+    /// caller; see <see cref="PgpCertificate.FindSigningKey(DateTimeOffset, IReadOnlyList{PgpCertificate})"/>. Default none.
+    /// </summary>
+    public IReadOnlyList<PgpCertificate> RevokerCertificates { get; init; } = [];
+
+    /// <summary>
     /// Recipients (matched by primary-key fingerprint) that get a classical encryption key even though they offer a post-quantum one, for a reader whose
     /// software cannot open ML-KEM messages. Default none: a post-quantum encryption key is preferred whenever the certificate has one.
     /// </summary>
@@ -366,7 +373,7 @@ public static partial class PgpMessageWriter
                 // recipient who has only a post-quantum key still gets it, since refusing would help nobody.
                 try
                 {
-                    keys.Add(EncryptionKey(c, o.Now, policy, classicalOnly: true));
+                    keys.Add(EncryptionKey(c, o.Now, o.RevokerCertificates, policy, classicalOnly: true));
                     continue;
                 }
                 catch (PgpException e) when (e.Failure == PgpFailure.KeyCannotPerform)
@@ -374,7 +381,7 @@ public static partial class PgpMessageWriter
                 }
             }
 
-            keys.Add(EncryptionKey(c, o.Now, policy, classical));
+            keys.Add(EncryptionKey(c, o.Now, o.RevokerCertificates, policy, classical));
         }
 
         (PgpEncryptionFormat format, string reason) = ChooseFormat(keys, o);
@@ -531,14 +538,14 @@ public static partial class PgpMessageWriter
 
     private static bool IsPostQuantum(PgpKey k) => k.Algorithm is PublicKeyAlgorithm.MlKem768X25519 or PublicKeyAlgorithm.MlKem1024X448 or PublicKeyAlgorithm.LibrePgpKyber;
 
-    private static PgpKey EncryptionKey(PgpCertificate c, DateTimeOffset now, CryptoPolicy policy, bool classicalOnly = false)
+    private static PgpKey EncryptionKey(PgpCertificate c, DateTimeOffset now, IReadOnlyList<PgpCertificate> revokers, CryptoPolicy policy, bool classicalOnly = false)
     {
         PgpKey? best = null;
         bool tooSmall = false;
         PublicKeyAlgorithm? fipsSkipped = null;
         foreach (PgpKey k in c.Keys)
         {
-            PgpKeyState st = k.StateAt(now);
+            PgpKeyState st = k.StateAt(now, revokers);
             bool algOk = k.Algorithm is PublicKeyAlgorithm.Rsa or PublicKeyAlgorithm.RsaEncryptOnly or PublicKeyAlgorithm.Ecdh or PublicKeyAlgorithm.X25519 or PublicKeyAlgorithm.X448 or PublicKeyAlgorithm.MlKem768X25519 or PublicKeyAlgorithm.MlKem1024X448 or PublicKeyAlgorithm.LibrePgpKyber;
             if (classicalOnly && IsPostQuantum(k))
             {

@@ -153,7 +153,11 @@ internal static class FixList
             return $"onecrypto fix reconfigure --tls {Shell(a.Location.Path.StartsWith("tls:", StringComparison.Ordinal) ? a.Location.Path[4..] : a.Name)} --to {target}";
         }
 
-        return $"onecrypto fix {Verb(verb)} {Shell(loc)} --to {target}";
+        // A re-sign needs the signer the caller vouches for, which a scan cannot choose: the reader puts a file in place of the capitals. --to stays last.
+        string vouch = verb != FixVerb.ReSign ? string.Empty
+            : a.Format.StartsWith("openpgp", StringComparison.Ordinal) ? " --verify-cert SIGNER-CERTIFICATE --signer-key NEW-SECRET-KEY"
+            : " --verify-cert SIGNER-CERTIFICATE";
+        return $"onecrypto fix {Verb(verb)} {Shell(loc)}{vouch} --to {target}";
     }
 
     private static string Target(CryptoAsset a, FixVerb verb, Candidate c)

@@ -70,6 +70,13 @@ public class ValidationReportTests
     [Fact]
     public void TheReportValidatesAgainstThePublishedSchema()
     {
+        DateTimeOffset now = At(2025, 6, 1);
+        AssertMatchesSchema(ValidationReportWriter.Build([Passed(now)]), ValidationReportWriter.Build([Failed(now), Passed(now)]));
+    }
+
+    /// <summary>Validates against the published XSD; skips the test when the schemas are not fetched, so it goes after every other assertion.</summary>
+    internal static void AssertMatchesSchema(params XDocument[] documents)
+    {
         string? dir = Environment.GetEnvironmentVariable("ONECRYPTO_SCHEMAS");
         if (string.IsNullOrEmpty(dir) || !File.Exists(Path.Combine(dir, "1910202xmlSchema.xsd")))
         {
@@ -85,8 +92,7 @@ public class ValidationReportTests
         }
 
         set.Compile();
-        DateTimeOffset now = At(2025, 6, 1);
-        foreach (XDocument doc in new[] { ValidationReportWriter.Build([Passed(now)]), ValidationReportWriter.Build([Failed(now), Passed(now)]) })
+        foreach (XDocument doc in documents)
         {
             var errors = new List<string>();
             doc.Validate(set, (_, e) => errors.Add(e.Message));
