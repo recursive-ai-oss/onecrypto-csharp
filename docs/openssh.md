@@ -18,7 +18,11 @@ Specifications: RFC 4251 §5 and RFC 4253 §6.6, and the OpenSSH documents `PROT
 
 The result carries the authenticator's flags and counter. **Touch (`UserPresent`) and user verification (`UserVerified`) are not required by the check**: the caller applies its rule, for example requiring touch unless the key or certificate says `no-touch-required`.
 
-For WebAuthn the client data must start with `"type":"webauthn.get"`, the signed data as an unpadded base64url `challenge`, and the signature's `origin`, in that order (WebAuthn §5.8.1.2, and what OpenSSH compares). It must also be one JSON object with no repeated member, which is stricter than OpenSSH. The extension-data flag must be set exactly when extension data is present. The origin is returned in `Origin`; **the caller decides which origins to accept**.
+For WebAuthn the client data must start with `"type":"webauthn.get"`, the signed data as an unpadded base64url `challenge`, and the signature's `origin`, in that order (WebAuthn §5.8.1.2, and what OpenSSH compares). It must also be one JSON object with no repeated member, which is stricter than OpenSSH. The extension-data flag must be set exactly when extension data is present. The attested-credential-data flag must be clear, as an assertion carries none (WebAuthn §6.1). The origin is returned in `Origin`; **the caller decides which origins to accept**.
+
+## `authorized_keys` options
+
+`SshPublicKey.ParseAuthorizedKey` returns the options as written. In a quoted value `\"` is a quote and does not end the value (sshd(8) AUTHORIZED_KEYS FILE FORMAT); an unterminated quote is a parse error.
 
 ## `ssh-dss`
 
@@ -31,10 +35,13 @@ For old network equipment only: 1024-bit p and 160-bit q, SHA-1, on the platform
 - No principals (valid for every name) needs `ValidForAnyPrincipal`; no expiry needs `NeverExpires`.
 - Nothing is permitted unless asked for. `SshCertificateOption.StandardUserExtensions` is the set `ssh-keygen` adds by default.
 - The signature is verified before the certificate is returned, so a faulty remote signer is caught.
+- A `source-address` entry is an IPv4 or IPv6 address with an optional prefix length and no address bit set after the prefix, in the forms `ssh-keygen` takes. Anything else (a pattern, `*`, a host name, a zone) is refused when issuing, and in a certificate that holds such an entry `SshCertificateOption.TryReadText` returns false, so it matches no address.
 
 `SshCertificate.VerifySignature` follows the same size limits and algorithm rules under `CryptoPolicy.Standard`, security-key CAs included. A valid signature alone does not make a certificate acceptable: the XML documentation of that method lists what else to check.
 
-`SshCertificate.Parse` refuses a certificate over 256 KiB, more than 256 principals (the most `ssh-keygen` issues), a key id or principal that is not UTF-8 or holds a NUL, and options that are repeated or out of order. Parsing does not check the signature, the validity, the principals or the critical options, or whether the CA is trusted: those are the verifier's.
+`SshCertificate.Parse` refuses a certificate over 256 KiB, more than 256 principals (the most `ssh-keygen` issues), a principal that is not UTF-8, a key id or principal that holds a NUL, and options that are repeated or out of order. Parsing does not check the signature, the validity, the principals or the critical options, or whether the CA is trusted: those are the verifier's.
+
+A key id, in a certificate or a revocation list, need not be UTF-8 (some are Latin-1). Each byte `b` that is not reads as the lone surrogate U+DC00 + `b`, so it equals no id written in UTF-8, and `SshKrlBuilder.RevokeKeyId` takes such a string back as the original bytes.
 
 ## Key revocation lists
 
@@ -46,7 +53,7 @@ A certificate is revoked when its certified key or its CA's key is revoked (in f
 
 The format is not authenticated. OpenSSH no longer writes signature sections; they are skipped **unverified** (`HasUnverifiedSignature`), as `ssh-keygen` 10.6 does. Get lists over a trusted channel, or sign the file with SSHSIG.
 
-A list is refused whole when it holds an entry that would wrongly revoke nothing: a CA key or listed key of a known type that is malformed or goes by another name (`rsa-sha2-256`, `rsa-sha2-512`, the WebAuthn name, a certificate type name), or a key id with a NUL or bytes that are not UTF-8. OpenSSH loads some of these. A key or CA key of a type that is not read here at all (a newer algorithm) is kept, and written again by `SshKrlBuilder.From`: no login or certificate with such a key is accepted here, so the entry loses nothing. The builder refuses a NUL in any text it writes.
+A list is refused whole when it holds an entry that would wrongly revoke nothing: a CA key or listed key of a known type that is malformed or goes by another name (`rsa-sha2-256`, `rsa-sha2-512`, the WebAuthn name, a certificate type name), or a key id with a NUL. OpenSSH loads some of these. A key or CA key of a type that is not read here at all (a newer algorithm) is kept, and written again by `SshKrlBuilder.From`: no login or certificate with such a key is accepted here, so the entry loses nothing. The builder refuses a NUL in any text it writes.
 
 Limits (`SshKrlLimits`): 32 MiB and 4,000,000 records. A serial bitmap has at most 16384 bits, the most OpenSSH reads.
 

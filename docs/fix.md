@@ -7,9 +7,20 @@ onecrypto fix <verb> <file> [--to TARGET] [options]
 onecrypto fix --from scan.json [options]       # every finding of 'scan --json'
 ```
 
+An option without its value is a usage error (exit status 2); an argument that starts with `--` is not taken for a value.
+
 **Dry run by default.** Without `--apply` the command checks everything it can without writing (keys load, recipients suit, the original verifies) and reports what it would do. With `--apply` the results go beside the input as `<name>.pq.<ext>` (or to `--out`, a directory or the principal file name). An existing file is never overwritten, a private key (including a new signer key) is created with mode 0600, never widened and narrowed afterwards (on Windows it takes the permissions of the directory it is written to), and the original is never touched. A fix that fails writes nothing: streamed output goes to `<name>.partial` and is deleted on any error.
 
-**Targets.** `ml-dsa-44|65|87`, `ml-dsa-65-ed25519` (composite), `ml-kem-512|768|1024`, `x25519-ml-kem-768`, `x448-ml-kem-1024`, `ed25519` (the names the scan prints). Without `--to` the crypto policy decides (`CryptoPolicy.NewSignatureSuite` and `NewKemSuite`): `--policy standard` (default) composite ML-DSA-65 with Ed25519 for signatures and ML-KEM-768 with X25519 for encryption; `--policy cnsa2` ML-DSA-87 and ML-KEM-1024. In OpenPGP the same choice means the RFC 9980 profiles (ML-DSA-65 with Ed25519 and ML-KEM-768 with X25519; ML-DSA-87 with Ed448 and ML-KEM-1024 with X448 under `cnsa2`). A signature target for an encryption certificate (or the reverse) is refused. New keys are generated on OneCrypto's own implementations and written as unencrypted PKCS #8 (RFC 9881 and RFC 9935 seed form).
+**Targets.** `ml-dsa-44|65|87`, `ml-dsa-65-ed25519` (composite), `ml-kem-512|768|1024`, `x25519-ml-kem-768`, `x448-ml-kem-1024`, `ed25519` (the names the scan prints). Without `--to` the crypto policy decides (`CryptoPolicy.NewSignatureSuite` and `NewKemSuite`): `--policy standard` (default) composite ML-DSA-65 with Ed25519 for signatures and ML-KEM-768 with X25519 for encryption; `--policy cnsa2` ML-DSA-87 and ML-KEM-1024. In OpenPGP the same choice means the RFC 9980 profiles (ML-DSA-65 with Ed25519 and ML-KEM-768 with X25519; ML-DSA-87 with Ed448 and ML-KEM-1024 with X448 under `cnsa2`). A signature target for an encryption certificate (or the reverse) is refused. New keys are generated on OneCrypto's own implementations (PKCS #8 in the seed form of RFC 9881 and RFC 9935).
+
+**Protection of new private keys.** It holds for every private key `fix` writes: PKCS #8 (reissue, a new signer's key, ACME), OpenSSH and OpenPGP.
+
+1. `--new-passphrase-file` (`NewPassphrase`): the key is written under that passphrase. For an OpenPGP key that gains a subkey, the whole key file is put under it.
+2. Otherwise, when the file being fixed held a protected key and `--password-file` opened it, the new key takes the same passphrase.
+3. Otherwise, when the file held a protected key, the fix is refused and nothing is written, in a dry run too, unless `--unencrypted-key` (`AllowUnencryptedKey`) asks for a key in the clear.
+4. Otherwise (the file held no protected key: a clear key, a certificate or request alone, a public key, a signed message) the new key is written in the clear and the report says so in one line that names `--new-passphrase-file`.
+
+An encrypted PKCS #8 key is an `ENCRYPTED PRIVATE KEY` block (RFC 5958 §3, PBES2). The files are still created owner-only.
 
 ## reissue
 
@@ -38,13 +49,18 @@ The caller is what the caller supplies; nothing read from the file counts, neith
 |---|---|---|
 | The new signer's own key | the public key of `--signer-cert` (a renewed certificate on the same key counts) | the key in `--signer-key` |
 | A certificate or key named with `--verify-cert` (repeatable) | the same public key | the signing key or a subkey of that certificate |
-| Issued by a CA named with `--verify-cert` | issued **directly** by it (basic constraints CA, key usage keyCertSign if present); the CA's signature is judged by the policy at the certificate's start date | no CA concept |
+| Issued by a CA named with `--verify-cert` | issued **directly** by it (basic constraints CA, key usage keyCertSign if present) **and for signing content** (see below); the CA's signature is judged by the policy at the certificate's start date | no CA concept |
 
+- **What a CA vouches for:** of the certificates it issued, those for signing documents or messages. The key usage, when present, has digitalSignature or nonRepudiation (RFC 5280 §4.2.1.3); the extended key usage, when present, has emailProtection, anyExtendedKeyUsage or documentSigning (RFC 5280 §4.2.1.12, RFC 9336). Server, client, device, code-signing and time-stamping certificates, and certificates with only a vendor's signing purpose, are vouched for by naming them with `--verify-cert` themselves.
+- **Binary files:** a DER file is read as DER, whatever text stands in one of its fields.
+- **Signatures that cannot be read:** an OpenPGP signature of a version this library does not read is one nobody vouches for.
+- **Countersignatures:** `--replace` removes the old signers, and a countersignature (RFC 5652 §11.4) with them, so it is refused while there is one.
 - **Chain and PKCS #12 files:** a `--verify-cert` file that holds an end-entity certificate vouches with its end-entity certificates only, so naming the old certificate as `fullchain.pem` or a PFX does not vouch for everything its CA issued. A file of CA certificates only vouches as above.
 - **A key being replaced** (the usual reason to run a fix): name the old certificate with `--verify-cert`. With no `--signer-cert` a new key is made, which signed nothing, so `--verify-cert` is then always needed.
 - **A renewed certificate:** on the same key, nothing to add beyond `--signer-cert`. On a new key, name the old certificate or its CA.
 - `--ca` only issues the new certificate; it vouches for nobody unless it is also given as `--verify-cert`.
 - Public roots and chain anchors vouch for nobody. Revocation of the old signer's certificate is not checked: do not name a CA whose revoked certificates may still be in use.
+- **PDF, forbidden additions:** a file whose certification (no changes) or field lock forbids another signature is not signed again, whatever the options (ISO 32000-2 §12.8.2.2).
 - **PDF:** every signature must pass as above (document time-stamps are not signatures on the content), and one of them must cover the document as it is now, apart from validation data and later signatures or time-stamps. A file that carries only time-stamps, or a signature that cannot be checked, is refused.
 
 **Content you give is what gets signed.** A CMS message that carries its own content is signed again with `--content` (`DetachedContent`) only when the two are the same octets. An OpenPGP cleartext or inline-signed message and a PDF are signed over what they hold, so they are refused when content is given. `--force` does not change this. In a batch (`--from`), `--content` reaches every re-sign finding: run the detached signatures on their own.
@@ -73,18 +89,33 @@ The new signer is `--signer-cert` with `--signer-key` (OpenPGP: `--signer-key`, 
 
 **What your CA certifies.** When `--ca` would issue the new signer's certificate (CMS and PDF), its names come only from the certificate of a signature that is accepted without force: the signature is good, and that end-entity certificate is one you named with `--verify-cert` (that certificate itself, not only another on the same key) or was issued directly by a CA you named. With several signers, the names are those of the first such signature, whatever order the certificates are in. A signer certificate marked as a CA (basic constraints, as `openssl req -x509` writes by default) does not count, even when you name it, because the new certificate would carry its basic constraints and usages over; the way out is to give the new signer with `--signer-cert` and `--signer-key` (and keep `--verify-cert` naming the old certificate). If there is none, the fix is refused (`InvalidOriginal`) and nothing is issued or written, a dry run included. `--force` does not change this: give the new signer with `--signer-cert` and `--signer-key`.
 
+## What stays in a file that is written again
+
+The new file is the old one with the part being replaced exchanged; what stands around it is copied byte for byte.
+
+| Input | Replaced | Kept |
+|---|---|---|
+| Armored OpenPGP message, signature or key | the armor block | everything before and after it |
+| Cleartext signed message | the `Hash` header and the signature block | the text with its line endings and empty lines, and what follows the signature |
+| Inline-signed message | the signed message (file name and date of the literal packet are carried over) | what follows an armor block |
+| PEM CMS message | the CMS block | what follows it |
+| OpenSSH private key file | the private key block | text before and after it (white space alone in front of the block is dropped: OpenSSH does not read it) |
+| `authorized_keys` line or `.pub` file | the key type and key of the first line | its options and comment, and every other line |
+
+The fix is refused, and nothing written, when keeping the rest is not possible: a second OpenPGP armor block, a second CMS block or a private key block beside the one replaced; an OpenPGP key file that holds more than one key, or packets the rewrite would lose (`rotate` adding a subkey).
+
 ## re-encrypt
 
 CMS EnvelopedData and AuthEnvelopedData (DER or PEM) and OpenPGP messages. `--key` opens the old message, each `--recipient` is a new recipient's certificate. The output is encrypted to the new recipients only.
 
 - **CMS:** ML-KEM and composite ML-KEM recipients get a KEMRecipientInfo (RFC 9629, RFC 9936); X25519/ECDH recipients a key agreement; RSA recipients key transport. At least one recipient must be post-quantum, or the new message is no safer and the fix refuses. The kind stays (EnvelopedData stays AES-CBC, AuthEnvelopedData stays AES-GCM); the encapsulated content type is carried over unchanged, so a signed-then-enveloped message stays signed inside.
-- **OpenPGP:** the recipient certificates decide the packets (PKESK v3/v6, SEIPD v1/v2, RFC 9980 for post-quantum subkeys). Only the encryption layer changes: the packets inside it (one-pass signatures, literal data, signatures, compression) are carried over as they were, so a signed-and-encrypted message stays signed and its signatures verify against the same keys.
+- **OpenPGP:** the recipient certificates decide the packets (PKESK v3/v6, SEIPD v1/v2, RFC 9980 for post-quantum subkeys). Only the encryption layer changes: the packets inside it (one-pass signatures, literal data, signatures, compression) are carried over as they were, so a signed-and-encrypted message stays signed. A signature that names intended recipients (RFC 9580 §5.2.3.36) holds only for those it names: a new recipient it does not name sees it as made for someone else. The preview says so before anything is decrypted, and the run says how many of the new recipients are not named. Verify before re-encrypting, and keep the original.
 - **Streaming:** decryption feeds encryption through a 1 MiB buffer on a second thread, so memory is flat whatever the size, and the plaintext exists nowhere else. Decryption writes to a stream and encryption reads from one, so one side must run apart from the other; a dedicated thread is used rather than a pooled one because it blocks for the whole message, and the buffer is cleared when the fix ends (a pipe from `System.IO.Pipelines` would keep the plaintext in pooled arrays that are not cleared).
 - **Fail closed:** a wrong key (`WrongKey`), a failed authentication tag or padding check (`IntegrityFailure`) or any other failure to open the original stops the fix with a typed error and **no output file**. An authenticated original (AuthEnvelopedData, SEIPD) releases no plaintext before its checks; a CBC-only original cannot be checked before its last block (RFC 5652 §6.3), which is why the output is a temporary file that is deleted on failure.
 
 ## rotate
 
-- **OpenSSH keys:** RSA, DSA and ECDSA keys move to Ed25519 (`PROTOCOL.key` format), keeping the comment; `--new-passphrase-file` protects the new file. **OpenSSH has no post-quantum host or user key type**, so this is as far as an SSH key can go, and the report says so. The session key exchange (`mlkem768x25519-sha256`) is the part that already protects against a recording. Files: `<name>.pq` and `<name>.pq.pub`.
+- **OpenSSH keys:** RSA, DSA and ECDSA keys move to Ed25519 (`PROTOCOL.key` format), keeping the comment; **OpenSSH has no post-quantum host or user key type**, so this is as far as an SSH key can go, and the report says so. The session key exchange (`mlkem768x25519-sha256`) is the part that already protects against a recording. Files: `<name>.pq` and `<name>.pq.pub`.
 - **OpenPGP keys** (secret key file; `--password-file` for a protected one):
   - `x25519-ml-kem-768` (the default; `x448-ml-kem-1024` under `--policy cnsa2`) **adds a post-quantum encryption subkey to the existing key** (RFC 9980 appendix A.2): the identity, certifications and signing key stay. Files: `<name>.pq<ext>` (the secret key with the subkey) and `<name>.pq.pub<ext>` (the certificate to publish). A key that already has one is reported and left alone.
   - `ml-dsa-65` or `ml-dsa-87` **makes a new key** (RFC 9980 profiles) with the same User IDs, certified by the old key, and writes the old key's revocation certificate **without applying it** (`<name>.pq.revocation<ext>`): revoking is yours to decide once everyone has the new key.
@@ -99,7 +130,7 @@ CMS EnvelopedData and AuthEnvelopedData (DER or PEM) and OpenPGP messages. `--ke
 
 ## Library
 
-`CertificateFix.Reissue`, `CmsFix.ReSign` (vouch with `ReSignOptions.VerifyCertificates`) and `CmsFix.ReEncrypt`, `SshFix.Rotate` take objects and return a `FixResult` (files by role, and report lines: written, kept, skipped with a reason). `Fix.Run(request, handlers)` and `Fix.ApplyList(findings, template, handlers)` work on files; `PgpFixHandler` (`.OpenPgp`) and `PdfFixHandler` (`.Pdf`) are the handlers for their packages. Nothing reads the clock: every request carries `Now`.
+`CertificateFix.Reissue`, `CmsFix.ReSign` (vouch with `ReSignOptions.VerifyCertificates`) and `CmsFix.ReEncrypt`, `SshFix.Rotate` take objects and return a `FixResult` (files by role, and report lines: written, kept, skipped with a reason). `Fix.Run(request, handlers)` (which applies the passphrase rule above; `CertificateFix.Reissue` and `IFixHandler.TryFix` called directly return PKCS #8 keys in the clear) and `Fix.ApplyList(findings, template, handlers)` work on files; `PgpFixHandler` (`.OpenPgp`) and `PdfFixHandler` (`.Pdf`) are the handlers for their packages. Nothing reads the clock: every request carries `Now`.
 
 ## Checked against
 

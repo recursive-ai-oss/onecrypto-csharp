@@ -300,7 +300,17 @@ internal static class SignatureAlgorithms
             return new(SignatureStatus.Invalid, name, "The RSA signature does not verify.", "RFC 8017 §8.2.2");
         }
 
-        using RSA rsa = key.ToRsa();
+        RSA imported;
+        try
+        {
+            imported = key.ToRsa();
+        }
+        catch (CryptographicException e)
+        {
+            throw PlatformSignatures.CannotUseRsaKey(key.KeySizeBits, e);
+        }
+
+        using RSA rsa = imported;
         bool ok = rsa.VerifyData(data, sig, scheme.Hash, padding);
         return ok
             ? new(SignatureStatus.Valid, name, string.Empty, "RFC 8017 §8.2.2")

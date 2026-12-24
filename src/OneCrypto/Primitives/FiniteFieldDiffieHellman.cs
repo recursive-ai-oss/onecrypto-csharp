@@ -10,7 +10,7 @@ namespace RecursiveAI.OneCrypto.Primitives;
 /// to be used once, for one key exchange.
 /// </summary>
 /// <remarks>
-/// <para><b>Constant time.</b> The exponentiation runs the same sequence of fixed-width Montgomery multiplications for every private
+/// <para><b>How the private exponent is handled.</b> The exponentiation runs the same sequence of fixed-width Montgomery multiplications for every private
 /// exponent of a given length, with a masked table lookup; <see cref="BigInteger"/> never sees a secret. Public values and group
 /// parameters are not secret and are handled in variable time.</para>
 /// <para><b>Peer values</b> are checked to be in [2, p-2], the partial public-key validation of NIST SP 800-56A Rev. 3 section

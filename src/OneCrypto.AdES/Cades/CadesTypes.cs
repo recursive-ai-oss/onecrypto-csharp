@@ -253,8 +253,8 @@ public sealed class CadesAugmentOptions
 
     /// <summary>
     /// The signed content of a detached signature. Needed only for an archive time-stamp whose hash differs from the signature's own digest algorithm. A message that
-    /// carries content of its own has to carry the same, or augmenting throws <see cref="CadesException"/> (<see cref="CadesError.InvalidArgument"/>). An empty value
-    /// counts as not supplied; <see cref="CadesAugmenter.AugmentDetachedAsync"/> takes an empty file.
+    /// carries content of its own has to carry the same, or augmenting throws <see cref="CadesException"/> (<see cref="CadesError.InvalidArgument"/>). The default value
+    /// means not supplied; anything else is the content, an empty array being an empty file.
     /// </summary>
     public ReadOnlyMemory<byte> DetachedContent { get; init; }
 

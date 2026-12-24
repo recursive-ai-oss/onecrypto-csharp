@@ -163,6 +163,7 @@ public static class XadesVerifier
         ArgumentNullException.ThrowIfNull(tree);
         List<XadesReport> reports = [];
         XmlDigestBudget budget = new();
+        using CallBudget.Scope call = CallBudget.Enter(null);
         foreach (XmlNode s in tree.Document.Descendants(XmlAlgorithms.Ds, "Signature"))
         {
             if (reports.Count >= tree.Limits.MaxSignatures)
@@ -183,6 +184,7 @@ public static class XadesVerifier
         ArgumentNullException.ThrowIfNull(tree);
         ArgumentNullException.ThrowIfNull(signatureElement);
         ArgumentNullException.ThrowIfNull(options);
+        using CallBudget.Scope call = CallBudget.Enter(null);
         return Verify(tree, signatureElement, options, new XmlDigestBudget());
     }
 
@@ -250,6 +252,19 @@ public static class XadesVerifier
             checks.Add(new XmlCheck("signing-time", XmlCheckStatus.Warning, "no SigningTime", "EN 319 132-1 §6.2.1"));
         }
 
+        // RFC 5280 §4.2.1.3: a certificate that states its key usage signs documents with digitalSignature or nonRepudiation.
+        if (signer is not null)
+        {
+            if (!signer.TryGetExtension(out KeyUsageExtension? usage))
+            {
+                checks.Add(new XmlCheck("key-usage", XmlCheckStatus.Failed, "the signer's keyUsage extension is malformed", "RFC 5280 §4.2.1.3"));
+            }
+            else if (usage is not null && (usage.Usages & (KeyUsages.DigitalSignature | KeyUsages.NonRepudiation)) == 0)
+            {
+                checks.Add(new XmlCheck("key-usage", XmlCheckStatus.Failed, $"the signer's keyUsage ({usage.Usages}) allows neither digitalSignature nor nonRepudiation", "RFC 5280 §4.2.1.3"));
+            }
+        }
+
         XmlSignatureReport xml = XmlSignatureVerifier.Verify(tree, sig, new XmlVerifyOptions
         {
             ReferenceTime = options.ReferenceTime,
@@ -274,19 +289,38 @@ public static class XadesVerifier
         RevocationData revocation = Merge(options.Revocation, props);
         if (props is not null && xml.Signature is not null)
         {
+            // An archive time-stamp covers the unsigned properties before it (EN 319 132-1 §5.5.2), so the archive time-stamps are checked latest first:
+            // what a trusted one covers existed at its time, and a later revocation of an earlier authority does not reach it (EN 319 102-1 §5.6.2).
+            List<XmlNode> unsigned = props.UnsignedSignatureProperties is { } u ? [.. u.ChildElements()] : [];
+            List<(int Position, DateTimeOffset Time)> proofs = [];
+            DateTimeOffset? CoveredBy(XmlNode element)
+            {
+                int at = unsigned.FindIndex(n => ReferenceEquals(n, element));
+                return proofs.Where(p => at >= 0 && p.Position > at).Select(static p => (DateTimeOffset?)p.Time).Min();
+            }
+
+            foreach (XadesTimeStampProperty t in props.ArchiveTimeStamps.Reverse())
+            {
+                C14nMethod m = MethodOf(t, sig);
+                byte[] input = XadesImprints.ArchiveTimeStampInput(tree, sig, xml.References, props, t.Element, m, t.InclusiveNamespaces);
+                List<XadesTimeStampReport> tokens = [];
+                CheckTokens(t, input, options, pool, revocation, CoveredBy(t.Element), tokens);
+                ats.InsertRange(0, tokens);
+                int position = unsigned.FindIndex(n => ReferenceEquals(n, t.Element));
+                proofs.AddRange(tokens.Where(r => position >= 0 && r.IsValid && r.Trusted && r.GenTime is not null).Select(r => (position, r.GenTime!.Value)));
+            }
+
             foreach (XadesTimeStampProperty t in props.SignatureTimeStamps)
             {
                 C14nMethod m = MethodOf(t, sig);
                 byte[] input = XadesImprints.SignatureTimeStampInput(sig, m, t.InclusiveNamespaces.Count > 0 ? t.InclusiveNamespaces : sig.CanonicalizationPrefixes);
-                CheckTokens(t, input, options, pool, revocation, null, sts);
+                CheckTokens(t, input, options, pool, revocation, CoveredBy(t.Element), sts);
             }
+        }
 
-            foreach (XadesTimeStampProperty t in props.ArchiveTimeStamps)
-            {
-                C14nMethod m = MethodOf(t, sig);
-                byte[] input = XadesImprints.ArchiveTimeStampInput(tree, sig, xml.References, props, t.Element, m, t.InclusiveNamespaces);
-                CheckTokens(t, input, options, pool, revocation, null, ats);
-            }
+        if (props is { UncheckedTimeStamps.Count: > 0 })
+        {
+            checks.Add(new XmlCheck("time-stamp-not-checked", XmlCheckStatus.Warning, "not checked: " + string.Join(", ", props.UncheckedTimeStamps) + "; only SignatureTimeStamp and ArchiveTimeStamp are read", "EN 319 132-1 §5"));
         }
 
         foreach (XadesTimeStampReport r in sts.Concat(ats))
@@ -294,7 +328,7 @@ public static class XadesVerifier
             string kind = r.Property.IsArchive ? "archive-time-stamp" : "signature-time-stamp";
             checks.Add(r.IsValid
                 ? new XmlCheck(kind, r.Trusted ? XmlCheckStatus.Passed : XmlCheckStatus.Warning, "token verified" + (r.Trusted ? string.Empty : "; its authority's path did not reach a supplied trust anchor") + ", time " + r.GenTime?.ToString("u", System.Globalization.CultureInfo.InvariantCulture), "RFC 3161 §2.4.2; EN 319 132-1 §5.3")
-                : new XmlCheck(kind, XmlCheckStatus.Failed, r.Problem ?? string.Join("; ", r.Report?.Checks.Where(c => c.Status == CmsCheckStatus.Failed).Select(c => c.Reason) ?? []), "RFC 3161 §2.4.2; EN 319 132-1 §5.3"));
+                : new XmlCheck(kind, r.Report?.IsSetAside == true ? XmlCheckStatus.Warning : XmlCheckStatus.Failed, r.Problem ?? string.Join("; ", r.Report?.Checks.Where(c => c.Status == CmsCheckStatus.Failed).Select(c => c.Reason) ?? []), "RFC 3161 §2.4.2; EN 319 132-1 §5.3"));
         }
 
         DateTimeOffset when = options.ReferenceTime;
@@ -343,7 +377,7 @@ public static class XadesVerifier
         XadesStatus status = cryptoFailed ? XadesStatus.Invalid
             : chain is null || chain.Verdict == ValidationVerdict.Indeterminate ? XadesStatus.Indeterminate
             : chain.Verdict == ValidationVerdict.Valid ? XadesStatus.Valid : XadesStatus.Invalid;
-        if (status == XadesStatus.Valid && (!xml.IsValid || sts.Concat(ats).Any(static r => !r.Trusted)))
+        if (status == XadesStatus.Valid && (!xml.IsValid || sts.Concat(ats).Any(static r => !r.Trusted && r.Report?.IsSetAside != true)))
         {
             status = XadesStatus.Indeterminate;
         }
@@ -391,7 +425,7 @@ public static class XadesVerifier
 
     // Each token is verified with the core RFC 3161 verifier over a request built from the imprint of the covered octets (the nonce is absent, so the
     // imprint is what binds the token to this data), and its authority's path is validated against the supplied anchors.
-    private static void CheckTokens(XadesTimeStampProperty t, byte[] input, XadesVerifyOptions options, List<Certificate> pool, RevocationData revocation, DateTimeOffset? revocationDataTime, List<XadesTimeStampReport> into)
+    private static void CheckTokens(XadesTimeStampProperty t, byte[] input, XadesVerifyOptions options, List<Certificate> pool, RevocationData revocation, DateTimeOffset? existedBy, List<XadesTimeStampReport> into)
     {
         for (int i = 0; i < t.Tokens.Count; i++)
         {
@@ -436,9 +470,7 @@ public static class XadesVerifier
                 Policy = options.Policy,
                 TrustAnchors = options.TrustAnchors,
                 Revocation = revocation,
-                RevocationModel = revocationDataTime is null ? RevocationModel.Current : RevocationModel.PastTime,
-                RevocationDataTime = revocationDataTime,
-            });
+            }, existedBy);
             CmsCheck? trust = report.Find("trust");
             bool trusted = options.TrustAnchors.Count > 0 && (report.Outcome is VerificationOutcome.Valid or VerificationOutcome.RevocationUnknown) && trust is { Status: CmsCheckStatus.Passed or CmsCheckStatus.Warning or CmsCheckStatus.RevocationUnknown };
             into.Add(new XadesTimeStampReport(t, i, report, trusted, null));

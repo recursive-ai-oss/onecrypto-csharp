@@ -19,7 +19,7 @@ internal sealed partial class Engine
 
     private sealed record Finding(RevocationStatus Status, string Reason, string Clause, string? Source, DateTimeOffset? Time = null, RevocationReason? RevReason = null);
 
-    private RevocationReport CheckRevocation(CertView v, IssuerInfo issuer, Certificate[] path, TrustAnchor anchor, int index)
+    private RevocationReport CheckRevocation(CertView v, IssuerInfo issuer, Certificate[] path, TrustAnchor anchor)
     {
         _revPolicy.Clear();
         RevocationData? data = _o.Revocation;
@@ -30,39 +30,110 @@ internal sealed partial class Engine
 
         var notes = _revNotes;
         notes.Clear();
+        Judgement j = Judge(v, issuer, path, anchor, data, notes);
+        // EN 319 102-1 §5.6.2.2.4 step 2: as of a past time, a target that has expired by the data time is judged with data issued while it was valid.
+        if (j is { Pick: null, Doubt: null, WeakDoubt: null, Limited: false } && _o.RevocationModel == RevocationModel.PastTime
+            && ReferenceEquals(v.Cert, path[^1]) && v.Cert.NotAfter < DataTime)
+        {
+            j = JudgeWhileValid(v, issuer, path, anchor, data) ?? j;
+        }
 
+        if (j.Pick is { } pick)
+        {
+            return new RevocationReport(pick.Status, pick.Reason, pick.Clause, pick.Time, pick.RevReason, pick.Source) { Notes = [.. notes], PolicyDecisions = [.. _revPolicy] };
+        }
+
+        string why = j.Doubt ?? (j.Limited ? "a work limit stopped the reading of the revocation data before all of it was looked at"
+            : j.WeakDoubt ?? (notes.Count == 0 ? "no applicable CRL or OCSP response" : string.Join("; ", notes.Distinct().Take(4))));
+        return new RevocationReport(RevocationStatus.Unknown, why, "RFC 5280 §6.3.3; RFC 6960 §3.2")
+        {
+            Notes = [.. notes],
+            PolicyDecisions = [.. _revPolicy],
+            Contradicted = j.Doubt is not null || j.WeakDoubt is not null,
+            OnlyUnread = j.Doubt is null,
+        };
+    }
+
+    private const int MaxEarlierDataTimes = 8;
+
+    // The data as it stood at the issue date of each list or response issued from the reference time to the certificate's expiry, newest first: the first one
+    // that shows the certificate good. All of the data has been read for revocations already.
+    private Judgement? JudgeWhileValid(CertView v, IssuerInfo issuer, Certificate[] path, TrustAnchor anchor, RevocationData data)
+    {
+        IEnumerable<DateTimeOffset> times = data.Crls.Select(static c => c.ThisUpdate).Concat(data.OcspResponses.Select(static o => o.ProducedAt))
+            .Where(t => t >= _o.ReferenceTime && t <= v.Cert.NotAfter)
+            .Distinct()
+            .OrderByDescending(static t => t)
+            .Take(MaxEarlierDataTimes);
+        foreach (DateTimeOffset time in times)
+        {
+            _earlierDataTime = time;
+            try
+            {
+                var then = new RevocationData
+                {
+                    Crls = data.Crls.Where(c => c.ThisUpdate <= time).ToArray(),
+                    OcspResponses = data.OcspResponses.Where(o => o.ProducedAt <= time).ToArray(),
+                };
+                Judgement j = Judge(v, issuer, path, anchor, then, []);
+                if (j.Pick is not null)
+                {
+                    return j;
+                }
+            }
+            finally
+            {
+                _earlierDataTime = null;
+            }
+        }
+
+        return null;
+    }
+
+    // What the supplied data says about one certificate. Doubt: the data says, or may say, that the certificate is revoked and that could not be settled.
+    // WeakDoubt: an authentic list that cannot be processed, and nothing else settles the status.
+    private readonly record struct Judgement(Finding? Pick, bool Limited, string? Doubt, string? WeakDoubt);
+
+    private Judgement Judge(CertView v, IssuerInfo issuer, Certificate[] path, TrustAnchor anchor, RevocationData data, List<string> notes)
+    {
         // A work limit met while this certificate's data is read means that something supplied was not looked at, and that may have been a revocation:
         // a "good" found beside it does not stand. A revocation that was found does.
         bool limitedBefore = _limit;
         _limit = false;
         // OCSP is read first: a response past its nextUpdate that reports a hold bears on whether the CRLs show an earlier hold lifted.
         var heldAgain = new List<HeldAt>();
+        var answeredGood = new List<DateTimeOffset>();
+        var releases = new List<(CertificateRevocationList List, bool EveryReason)>();
         var ocspNotes = new List<string>();
-        Finding? ocsp = CheckOcsp(v, issuer, path, anchor, data, ocspNotes, heldAgain);
-        Finding? crl = CheckCrls(v, issuer, path, anchor, data, notes, heldAgain);
+        Finding? ocsp = CheckOcsp(v, issuer, path, anchor, data, ocspNotes, heldAgain, answeredGood);
+        Finding? crl = CheckCrls(v, issuer, path, anchor, data, notes, heldAgain, releases);
         notes.AddRange(ocspNotes);
+        Finding? revoked = crl is { Status: RevocationStatus.Revoked } ? crl : ocsp is { Status: RevocationStatus.Revoked } ? ocsp : null;
+        string? doubt = null;
+        string? weak = null;
+        if (revoked is null)
+        {
+            revoked = Sweep(v, issuer, path, anchor, data, releases, answeredGood, out doubt, out weak);
+        }
+
         bool limited = _limit;
         _limit |= limitedBefore;
-        Finding? pick = crl is { Status: RevocationStatus.Revoked } ? crl
-            : ocsp is { Status: RevocationStatus.Revoked } ? ocsp
-            : limited ? null
+        if (revoked is not null)
+        {
+            return new Judgement(revoked, limited, null, null);
+        }
+
+        Finding? good = limited || doubt is not null ? null
             : ocsp is { Status: RevocationStatus.Good } ? ocsp
             : crl is { Status: RevocationStatus.Good } ? crl
             : null;
-        if (pick is not null)
-        {
-            return new RevocationReport(pick.Status, pick.Reason, pick.Clause, pick.Time, pick.RevReason, pick.Source) { Notes = [.. notes], PolicyDecisions = [.. _revPolicy] };
-        }
-
-        string why = limited ? "a work limit stopped the reading of the revocation data before all of it was looked at"
-            : notes.Count == 0 ? "no applicable CRL or OCSP response" : string.Join("; ", notes.Take(4));
-        return new RevocationReport(RevocationStatus.Unknown, why, "RFC 5280 §6.3.3; RFC 6960 §3.2") { Notes = [.. notes], PolicyDecisions = [.. _revPolicy] };
+        return new Judgement(good, limited, doubt, good is null ? weak : null);
     }
 
     private static readonly HashSet<string> KnownCrlExtensions = new(StringComparer.Ordinal)
     {
         KnownOids.AuthorityKeyIdentifier, KnownOids.IssuerAltName, KnownOids.CrlNumber, KnownOids.DeltaCrlIndicator,
-        KnownOids.IssuingDistributionPoint, KnownOids.FreshestCrl, KnownOids.AuthorityInfoAccess,
+        KnownOids.IssuingDistributionPoint, KnownOids.FreshestCrl, KnownOids.AuthorityInfoAccess, ExpiredCertsOnCrl,
     };
 
     private static RevocationReasons BitOf(RevocationReason? r) => r switch
@@ -83,14 +154,14 @@ internal sealed partial class Engine
     // Authentic data saying that the certificate is on hold, as of its thisUpdate: a CRL (with its scope and number) or, with no list, an OCSP response.
     private readonly record struct HeldAt(DateTimeOffset ThisUpdate, CertificateRevocationList? List);
 
-    private Finding? CheckCrls(CertView v, IssuerInfo issuer, Certificate[] path, TrustAnchor anchor, RevocationData data, List<string> notes, List<HeldAt> heldAgain)
+    private Finding? CheckCrls(CertView v, IssuerInfo issuer, Certificate[] path, TrustAnchor anchor, RevocationData data, List<string> notes, List<HeldAt> heldAgain,
+        List<(CertificateRevocationList List, bool EveryReason)> releases) // filled with the lists that show the certificate is not on hold
     {
         // Every usable list is read before "good" is answered, so the order of the lists does not matter: a revocation in any of them counts.
         RevocationReasons covered = RevocationReasons.None;
         Finding? good = null;
         // Every hold and every list that could lift one is kept: by date and number together, neither the newest hold nor the newest release stands for the others.
         var holds = new List<(Finding Finding, CertificateRevocationList List)>();
-        var releases = new List<(CertificateRevocationList List, bool EveryReason)>(); // lists that show the certificate is not on hold
         var deltas = new HashSet<CertificateRevocationList>();
         var removing = new HashSet<CertificateRevocationList>(); // the deltas among them that release the certificate
         var seen = new HashSet<CertificateRevocationList>();
@@ -174,7 +245,7 @@ internal sealed partial class Engine
                         if (d is not { Status: RevocationStatus.Revoked })
                         {
                             afterwards = d ?? afterwards;
-                            if (EndsAHold(entry) && removing.Add(delta))
+                            if (EndsAHold(entry) && KeepsExpired(v, delta) && removing.Add(delta))
                             {
                                 releases.Add((delta, everyReason));
                             }
@@ -202,10 +273,18 @@ internal sealed partial class Engine
                     continue;
                 }
 
-                // A list too old to show the certificate good at the reference time can still show that a hold was lifted before it.
-                if (f.Status == RevocationStatus.Good && everyReason && EndsAHold(FindEntry(v, crl)))
+                // An issuer may drop a certificate from its lists once it has expired, so a later list shows nothing unless it says it keeps them.
+                if (!KeepsExpired(v, crl))
                 {
-                    releases.Add((crl, true));
+                    notes.Add($"a CRL from {crl.Issuer} was issued after the certificate expired and does not say that it keeps expired certificates");
+                    continue;
+                }
+
+                // A list too old to show the certificate good at the reference time can still show that a hold was lifted before it. A list that does not
+                // speak for every reason releases a hold of its own scope only.
+                if (f.Status == RevocationStatus.Good && EndsAHold(FindEntry(v, crl)))
+                {
+                    releases.Add((crl, everyReason));
                 }
 
                 if (_o.RevocationModel == RevocationModel.PastTime && crl.ThisUpdate < _o.ReferenceTime)
@@ -281,8 +360,10 @@ internal sealed partial class Engine
     // A release follows a hold when its thisUpdate is later. Within one scope the numbers must also rise (RFC 5280 §5.2.3): where date and number
     // contradict each other nothing shows which list came last. Lists of different scopes, lists without a number and OCSP responses are ordered by
     // date alone.
+    // A delta CRL may be issued with the same thisUpdate as the list it updates (§5.2.4); its higher number then says which came last.
     private static bool Follows(CertificateRevocationList release, HeldAt hold) =>
-        release.ThisUpdate > hold.ThisUpdate
+        (release.ThisUpdate > hold.ThisUpdate
+            || (release.ThisUpdate == hold.ThisUpdate && release.IsDelta && hold.List is { } before && SameScope(release, before) && release.Number > before.Number))
         && !(hold.List is { } list && SameScope(release, list) && release.Number is { } later && list.Number is { } earlier && later <= earlier);
 
     // A hold is lifted by a list that does not name the certificate, or a delta list that removes it, that follows the list with the hold, is not dated
@@ -300,7 +381,7 @@ internal sealed partial class Engine
             foreach ((CertificateRevocationList release, bool everyReason) in releases)
             {
                 // A list that does not speak for every reason releases only a hold of its own scope.
-                if (release.ThisUpdate <= list.ThisUpdate || (!everyReason && !SameScope(release, list)))
+                if (release.ThisUpdate < list.ThisUpdate || (release.ThisUpdate == list.ThisUpdate && !release.IsDelta) || (!everyReason && !SameScope(release, list)))
                 {
                     continue;
                 }
@@ -587,14 +668,15 @@ internal sealed partial class Engine
         return x.Value is not null && string.Equals(x.Value, y.Value, StringComparison.OrdinalIgnoreCase);
     }
 
-    private bool UsableCrl(CertificateRevocationList crl, IssuerInfo issuer, Certificate[] path, TrustAnchor anchor, out PublicKeyInfo? signerKey, out string? why, out bool stale)
+    private bool UsableCrl(CertificateRevocationList crl, IssuerInfo issuer, Certificate[] path, TrustAnchor anchor, out PublicKeyInfo? signerKey, out string? why, out bool stale,
+        bool ignoreCritical = false) // only to ask whether a list that cannot be processed is authentic
     {
         signerKey = null;
         why = null;
         stale = false;
         foreach (Extension e in crl.Extensions)
         {
-            if (e.Critical && !KnownCrlExtensions.Contains(e.Oid))
+            if (!ignoreCritical && e.Critical && !KnownCrlExtensions.Contains(e.Oid))
             {
                 why = $"critical CRL extension {e.Oid} is not recognised";
                 return false;
@@ -715,13 +797,27 @@ internal sealed partial class Engine
 
             // RFC 5280 §6.3.3 (f): the signer's certificate must itself be valid, and that includes its validity period. Checking it first spares a nested
             // path search for the expired reissues of a signing key that a pool of old certificates holds.
-            if (RefSecond < c.NotBefore || RefSecond > c.NotAfter)
+            // In the past-time model the data is collected later, and its signer may have been certified after the time asked about; it is then validated
+            // at the time it signed the list.
+            DateTimeOffset at = _o.ReferenceTime;
+            if (_o.RevocationModel == RevocationModel.PastTime && RefSecond < c.NotBefore && crl.ThisUpdate >= c.NotBefore && crl.ThisUpdate <= c.NotAfter)
+            {
+                at = crl.ThisUpdate;
+            }
+            else if (RefSecond < c.NotBefore || RefSecond > c.NotAfter)
             {
                 why = "the CRL signer's certificate is not valid at the reference time";
                 continue;
             }
 
-            string? bad = ValidateSigner(c, anchor);
+            // A list dated after the certificate expired counts only if the signing key was certified again for the time the list was issued.
+            if (crl.ThisUpdate > c.NotAfter && !CertifiedAt(c, crl.ThisUpdate, candidates, anchor))
+            {
+                why = "the CRL is dated after its signer's certificate expired, and no other certificate of that name and key was valid then";
+                continue;
+            }
+
+            string? bad = ValidateSigner(c, anchor, at);
             if (bad is null)
             {
                 signerKey = c.PublicKey;
@@ -761,11 +857,11 @@ internal sealed partial class Engine
 
     // RFC 5280 §6.3.3 (f): the CRL signer's path must end at the trust anchor of the certificate's own path, so the sub-validation trusts that anchor alone.
     // Otherwise any other trusted root could certify a key for the CA's name and vouch for the CA's certificates.
-    private string? ValidateSigner(Certificate signer, TrustAnchor anchor)
+    private string? ValidateSigner(Certificate signer, TrustAnchor anchor, DateTimeOffset at)
     {
         // One answer per signer, anchor and nesting depth for the whole validation: a pool holding many certificates for the signing key would otherwise
         // be validated again from every nested level.
-        var key = (signer, anchor, _depth);
+        var key = (signer, anchor, _depth, at);
         if (_st.SignerCache.TryGetValue(key, out string? cached))
         {
             return cached;
@@ -783,7 +879,7 @@ internal sealed partial class Engine
         {
             TrustAnchors = [anchor],
             Intermediates = _o.Intermediates,
-            ReferenceTime = _o.ReferenceTime,
+            ReferenceTime = at,
             Policy = _o.Policy,
             ApplyAnchorNameConstraints = _o.ApplyAnchorNameConstraints,
             StrictAnchorStructure = _o.StrictAnchorStructure,
@@ -795,7 +891,7 @@ internal sealed partial class Engine
             RevocationRequired = _depth < 3 ? _o.RevocationRequired : RevocationScope.None,
             UnknownRevocationIsFatal = _depth < 3 && _o.UnknownRevocationIsFatal,
             RevocationModel = _o.RevocationModel,
-            RevocationDataTime = _o.RevocationDataTime,
+            RevocationDataTime = DataTime,
         };
         var engine = new Engine(sub, _depth + 1, _st);
         ValidationReport rep = engine.Run(signer);
@@ -962,7 +1058,8 @@ internal sealed partial class Engine
 
     // ---------------------------------------------------------------- OCSP (RFC 6960)
 
-    private Finding? CheckOcsp(CertView v, IssuerInfo issuer, Certificate[] path, TrustAnchor anchor, RevocationData data, List<string> notes, List<HeldAt> heldAgain)
+    private Finding? CheckOcsp(CertView v, IssuerInfo issuer, Certificate[] path, TrustAnchor anchor, RevocationData data, List<string> notes, List<HeldAt> heldAgain,
+        List<DateTimeOffset> answeredGood)
     {
         Finding? good = null;
         var seen = new HashSet<OcspBasicResponse>();
@@ -981,7 +1078,7 @@ internal sealed partial class Engine
                     continue;
                 }
 
-                PublicKeyInfo? key = AuthoriseResponder(resp, issuer, path, anchor, data, out string? why);
+                PublicKeyInfo? key = AuthoriseResponder(resp, v, issuer, path, anchor, data, out string? why);
                 if (key is null)
                 {
                     notes.Add("an OCSP response is not usable: " + why);
@@ -1041,6 +1138,17 @@ internal sealed partial class Engine
 
                         return new Finding(RevocationStatus.Revoked, $"OCSP says revoked at {when:u}" + (s.RevocationReason is { } rr ? $", reason {rr}" : string.Empty), "RFC 6960 §2.2", "OCSP", when, s.RevocationReason);
                     case OcspCertStatus.Good:
+                        if (!KeepsExpired(v, resp, s))
+                        {
+                            notes.Add("an OCSP response was issued after the certificate expired and has no archive cutoff that covers it");
+                            break;
+                        }
+
+                        if (s.ThisUpdate <= _o.ReferenceTime)
+                        {
+                            answeredGood.Add(s.ThisUpdate);
+                        }
+
                         if (_o.RevocationModel == RevocationModel.PastTime && s.ThisUpdate < _o.ReferenceTime)
                         {
                             notes.Add("an OCSP response predates the reference time");
@@ -1083,7 +1191,7 @@ internal sealed partial class Engine
             && CryptographicOperations.HashData(h, issuer.Key.KeyBits.Span).AsSpan().SequenceEqual(id.IssuerKeyHash.Span);
     }
 
-    private PublicKeyInfo? AuthoriseResponder(OcspBasicResponse resp, IssuerInfo issuer, Certificate[] path, TrustAnchor anchor, RevocationData data, out string? why)
+    private PublicKeyInfo? AuthoriseResponder(OcspBasicResponse resp, CertView subject, IssuerInfo issuer, Certificate[] path, TrustAnchor anchor, RevocationData data, out string? why)
     {
         why = null;
         OcspResponderId rid = resp.ResponderId;
@@ -1104,8 +1212,14 @@ internal sealed partial class Engine
         }
 
         // §4.2.2.2 (3): a delegated responder holds a certificate issued by the CA, with id-kp-OCSPSigning.
-        var candidates = new List<Certificate>(resp.Certificates);
-        candidates.AddRange(rid.Name is not null ? _st.PoolBySubject(rid.Name) : _st.PoolByKeyHash(rid.KeyHash.Span));
+        // While a responder's own status is asked about, only the issuer and trusted responders answer.
+        var candidates = new List<Certificate>();
+        if (!_askingAboutResponder)
+        {
+            candidates.AddRange(resp.Certificates);
+            candidates.AddRange(rid.Name is not null ? _st.PoolBySubject(rid.Name) : _st.PoolByKeyHash(rid.KeyHash.Span));
+        }
+
         foreach (Certificate c in candidates)
         {
             if (!rid.Matches(c))
@@ -1144,22 +1258,34 @@ internal sealed partial class Engine
                 continue;
             }
 
-            // RFC 6960 §4.2.2.2.1: without id-pkix-ocsp-nocheck the responder certificate's own status matters. Where the supplied CRLs speak to it, they decide;
-            // where nothing does, the RFC leaves trusting it to the client, which we do and say so in the report.
-            if (cv.Cert.Extensions.Find(KnownOids.OcspNoCheck) is null)
+            if (c.PublicKey.Equals(subject.Cert.PublicKey)
+                && (c.Subject.Matches(subject.Cert.Subject) || subject.ExtendedKeyUsage?.Purposes.Contains(KnownOids.OcspSigning) == true))
             {
-                var own = new List<string>();
-                Finding? status = CheckCrls(cv, issuer, path, anchor, data, own, []);
-                if (status is { Status: RevocationStatus.Revoked })
-                {
-                    why = "the responder certificate is revoked: " + status.Reason;
-                    continue;
-                }
+                why = "a delegated responder cannot answer about its own certificate";
+                continue;
+            }
 
-                if (status is null)
-                {
-                    _revNotes.Add("the delegated OCSP responder certificate has no id-pkix-ocsp-nocheck and no supplied CRL gives its status; it is trusted as RFC 6960 §4.2.2.2.1 leaves to the client");
-                }
+            // RFC 6960 §4.2.2.2.1: without id-pkix-ocsp-nocheck the responder certificate's own status matters. Where the supplied data speaks to it, it
+            // decides, with or without nocheck; where nothing does, the RFC leaves trusting it to the client, which we do and say so in the report.
+            var own = new List<string>();
+            _askingAboutResponder = true;
+            Judgement status = Judge(cv, issuer, path, anchor, data, own);
+            _askingAboutResponder = false;
+            if (status.Pick is { Status: RevocationStatus.Revoked } r)
+            {
+                why = "the responder certificate is revoked: " + r.Reason;
+                continue;
+            }
+
+            if (status.Doubt is { } doubt)
+            {
+                why = "the responder certificate's status is not settled: " + doubt;
+                continue;
+            }
+
+            if (status.Pick is null && cv.Cert.Extensions.Find(KnownOids.OcspNoCheck) is null)
+            {
+                _revNotes.Add("the delegated OCSP responder certificate has no id-pkix-ocsp-nocheck and no supplied data gives its status; it is trusted as RFC 6960 §4.2.2.2.1 leaves to the client");
             }
 
             return c.PublicKey;

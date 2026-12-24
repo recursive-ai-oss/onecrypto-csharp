@@ -4,6 +4,8 @@
 
 Normative references: EN 319 122-1 §4 (attributes), §5 (levels, archive time-stamps), §6 (validation data); RFC 5035 (ESS signing-certificate-v2); RFC 5652 §5; RFC 3161.
 
+An unsigned attribute that is not read, the older archive time-stamps (RFC 5126 §6.4) among them, and a time-stamp on a countersignature are each named in a `not-checked` warning; the verdict does not depend on them.
+
 ## Levels
 
 | `CadesLevel` | Name | What the signature carries |

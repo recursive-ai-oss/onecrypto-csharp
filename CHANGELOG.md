@@ -4,13 +4,127 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-25
+
+Closes weaknesses in checking certificates, time-stamps, signatures and containers, and in re-signing and replacing keys. **Update if you verify signatures, certificates or containers from other people, use OpenPGP keys from other people, rely on revocation or EU qualified status, check passwords with Argon2 or scrypt, or use `fix`.** No public member was removed or changed, but some answers and defaults are different and some input is now refused.
+
+### What you may notice
+
+- **A signature with a time-stamp, but no stored revocation data, whose signer certificate has expired** can now be undecided (`Indeterminate`; ETSI: `INDETERMINATE/TRY_LATER`) where it passed. A list or OCSP answer issued after the certificate expired no longer shows it good, because the issuer may have dropped it by then.
+  - What you can do: supply a list or answer issued while the certificate was valid, if you kept one. For new signatures, store revocation data with them (B-LT) before the certificate expires. A CA that keeps expired certificates on its lists (`expiredCertsOnCRL`, or an OCSP archive cutoff) does not have this problem. The ETSI verdict for PDF files reads only the data in the file.
+- **Certificates, mail and code checked against a list or answer issued after the certificate expired** now report the revocation status as unknown, not good, even when you ask about a time at which the certificate was valid. Where revocation is required, the result is undecided.
+  - What you can do: use data issued before the expiry; for a signature, validate in the past-time model with the time it is proven to have existed.
+- **OpenPGP signatures that name their recipients** are `Rejected` (`NotIntendedRecipient` is set) unless you read them by decrypting with a key of a named recipient. This affects messages that were forwarded or decrypted and passed on, re-encrypted (to a new key too), opened with a password or a session key, or read by a hidden recipient the sender did not name.
+  - What you can do: verify before you re-encrypt and keep the original; ask senders to name their recipients; or set `PgpReadOptions.AcceptUnintendedRecipient`, which reports such a signature as valid and keeps the flag. The tool has no option for this.
+- **OpenPGP keys given more than once** are judged as one key: the copies in a file, and those in any list of one call. A revocation in any copy counts, and the newest self-signature decides expiry and key flags, so an old copy no longer keeps a key usable.
+- **OpenPGP key files** are read to the end. Every armored block counts, and a block that is damaged or holds something else, such as a signature, makes `Parse` and `ParseAll` throw; blocks after the first were ignored before. What you can do: keep keys in a file of their own.
+- **Signing with a revoked OpenPGP key**, or with a subkey of a revoked key, throws `PgpException` before anything is written. Nothing stopped you before.
+- **`scan` with a password** has one limit for the work over the whole scan, enough for about 70 of our default PKCS #12 files. Items past it are listed as not opened. What you can do: scan in parts, or open a file with `Crypto.Load`.
+- **E-seal and website certificates issued or judged before 1 July 2016** are no longer reported as qualified (TS 119 615). Nothing to do: the standard says so.
+- **`fix` asks for a passphrase more often.** A new key that replaces a protected one takes the old passphrase. If the old passphrase was not opened and you give no new one, nothing is written: pass `--password-file` or `--new-passphrase-file`, or `--unencrypted-key` to have the key in the clear. Tools that read the new key may need the passphrase.
+- **A time-stamp authority revoked later with no reason code** no longer keeps its earlier time-stamps good (RFC 3161 §4). A signature that relied on one is judged without it, and fails if its certificate has since expired. Another good time-stamp that covers it, dated before the revocation, still helps. The reasons `unspecified`, `affiliationChanged`, `superseded` and `cessationOfOperation` keep earlier time-stamps good.
+- **Revocation data that says revoked but cannot be used** (a refused algorithm, an invalid signer, an unknown critical extension) makes the result `Indeterminate`, also when revocation is not required. The same holds for an old hold that nothing later shows lifted. Supply current data.
+
+### Security
+
+1.1.0 and 1.1.1 are affected. 1.0.0 and 1.0.1 were not tested; treat them as affected too. The 0.x previews were not checked. Some of these were found by tests, others only by reading the code. SSH certificates and security-key signatures arrived in 1.1.0.
+
+- **Revoked certificates could be accepted** in several situations: more than one path or trusted root, a certificate you trust directly, lists that were expired, deltas, unusable or issued after the certificate expired, holds, a list signer certified later, and OCSP responders or list signers that should not have been believed.
+- **Time-stamps from a revoked authority could be trusted**, when the key was compromised or the revocation was published after the time-stamp.
+- **ASiC containers** could be reported as valid although other programs unpack other or fewer files from them.
+- **Certificates whose key may not sign** were accepted as document signers.
+- **ASiC containers** could be raised to a higher level, or given an archive time-stamp, although a file had changed, and a XAdES signature could count a file as signed when it had signed something derived from it.
+- **EU qualification** could answer qualified, or secure device, where the Trusted Lists and TS 119 615 do not support it.
+- **Revoked OpenPGP keys could be used again** when a copy without the revocation came with them: messages were encrypted to a revoked subkey, and signatures by one were accepted. Keys taken from strangers, key servers or mail are affected.
+- **PDF signatures:** revocation data inside the signature that said revoked was not always read, so the signature could be reported as valid.
+- **Memory and time:** checking passwords with Argon2 or scrypt could use many times the memory needed, enough to stop a server. A crafted OpenPGP key, certificate chain or set of password-protected files could keep a program busy for minutes. All now have limits or give their memory back.
+- **OpenPGP:** a signed message passed on to someone else still looked as if it was meant for them; only the first signature block of a detached signature file was checked; certifications marked as local were published.
+- **CMS:** `SignedData.Verify(Stream)` accepted a message that carried other, unsigned content; a message with many signers could take about a minute to verify.
+- **Policies:** under `Cnsa2`, classical OpenPGP keys were still generated; under FIPS mode, RSA PKCS #1 v1.5 key transport was still read.
+- **`fix`** could write a new private key, or save a PKCS #12 key, without protection; replace the signature of a signer you had not vouched for; treat a server certificate under your CA as a signer you vouch for; and lose text in the file it rewrote.
+- **SSH:** options in an `authorized_keys` line could be read wrongly, and with them the key. `source-address` entries that `ssh-keygen` refuses, and a security-key signature flag it refuses, were accepted.
+
+Checks of what was changed after signing are stricter. `RecursiveAI.OneCrypto.Pdf` now requires OnePDF 1.29.0 or later. A signed PDF that was changed after signing can now be reported as not valid if:
+
+- the file is damaged and can only be read by repairing it, for example because a stream's length is wrong;
+- a field was added with the name of a field that was there at signing, or a value was written only into a form field's widget and not into the field;
+- the change added an object that nothing in the file refers to;
+- the document was certified for form filling and comments, and a link was added whose details are in an object of their own.
+
+A certification or field lock in a PDF is respected when writing. If it forbids the addition, nothing is written: signing throws `PdfSigningException`, raising the level throws `PadesException`, and `fix` refuses, `--force` included.
+
+### Added
+
+- `PgpReadOptions.AcceptUnintendedRecipient`, `PgpSignatureResult.NotIntendedRecipient` and `PgpReadResult.IgnoredPublicKeyBlocks`.
+- `FixRequest.AllowUnencryptedKey`, and `onecrypto fix --unencrypted-key`.
+- Private keys that write out the parameters of P-256, P-384 or P-521, as some `ssh-keygen -m PEM` builds do, can be read.
+- `scan` lists the algorithms of CMS countersigners.
+
+### Changed (what may affect you)
+
+**Certificates and time-stamps**
+
+- With several possible paths, a revocation found on one holds on all. A very large pool of certificates, very many lists and answers supplied for a time-stamp, or many RSA keys far above 4096 bits can now reach a work limit and be `Indeterminate`; `docs/validation.md` has the numbers.
+- The certificates of a time-stamp authority are judged with your validation policy, its FIPS mode and, in ETSI validation, your path limits.
+- A signer whose certificate states a key usage needs `digitalSignature` or `nonRepudiation`. `ValidationPolicy.RequireSigningKeyUsage` can waive this in ETSI validation; `XadesVerifier` has no switch.
+- Better answers: a long-term signature with an expired signer can pass with a list issued after its time-stamp and before the expiry (a revocation or hold in any data you supply still counts); a certificate you trust directly no longer needs an authority key identifier; some lifted holds are now seen as lifted.
+
+**Containers, lists and inventory**
+
+- An ASiC container with only time-stamps lists every data file in `UncoveredDataObjects`, unless `AllowTimeStampOnly` is set.
+- ASiC containers are read much more strictly: a file with anything outside its ZIP structure, with headers that disagree, with names that could replace one another (case included), or that is also another kind of archive is refused, so other programs are less likely to unpack something else than was verified. Pack the files again with an ordinary ZIP tool.
+- A XAdES signature in a container covers a file only if it signs the stored file, or canonical XML for a file named as XML.
+- Upgrading or protecting a container whose files changed throws; so do a second signature on an ASiC-S and two entries with one name.
+- Trusted Lists beyond `MaxLists`, and over-long lines in a key server index, are now reported. `QscdBasis` is never empty.
+- `RecursiveAI.OneCrypto.AdES` and the `onecrypto` tool now require OneArchive 1.3.1 or later (1.2.0 before).
+
+**`fix`**
+
+- Re-signing on the word of a CA (`--verify-cert`) accepts only certificates it issued for signing documents or messages. Name server, code-signing and similar certificates themselves.
+- Text around a replaced block is kept. A file that cannot be rewritten without loss (several blocks or keys) is refused: use one per file.
+- `--replace` is refused over a countersignature. An option without its value is a usage error.
+
+**OpenPGP and CMS**
+
+- Judging one OpenPGP key has a work limit (`docs/openpgp.md`). Past it the key is not valid, with that reason, and encrypting to it fails with `LimitExceeded`.
+- `PgpCertificate.Parse` returns the first key merged with later copies of the same key in the data.
+- A designated revoker's revocation that cannot be checked is always reported.
+- A detached signature file has all its signature blocks read and reported. A damaged later block, or a block of another kind, is an error; public key blocks after the signatures are ignored and counted.
+- `ExportPublic`, `sop extract-cert`, `revoke-key` and `certify-userid` leave out other keys' local certifications. `Export` and the certificate directory keep them.
+- Under `Cnsa2`, key generation makes only the RFC 9980 high profile, classical targets are refused (by `fix rotate` too), and ML-KEM recipients in CMS use HKDF-SHA-384.
+- Under FIPS mode, reading RSA PKCS #1 v1.5 key transport throws `PolicyViolationException`, unless you set `AllowPkcs1V15KeyTransport`.
+- `SignedData.Verify(Stream)` fails a message that carries its own content: use `Verify()`. An empty array given to `AuthenticatedData.Verify`, `DigestedData.Verify` or as `DetachedContent` is now an empty file, not "nothing": pass `default`.
+
+**Argon2 and scrypt**
+
+- Working memory is wiped, kept up to about a second for the next call, and then freed. The managed heap and the derivations running at the same time count against the memory limit of the process, container or machine; a derivation that does not fit throws `InsufficientMemoryException` (`docs/kdf.md`).
+
+**SSH**
+
+- Refused: a signature with an empty namespace, unterminated or partly quoted option values, and `source-address` entries that are not an address or CIDR block.
+
+### Fixed
+
+- OpenPGP messages with the signature before the data are verified; they listed no signatures.
+- Merging OpenPGP keys no longer duplicates signatures when a subkey or User ID is repeated.
+- An OpenPGP key packet for which no fingerprint can be computed no longer causes an unexpected exception: such a subkey is left out, and such a primary key is a parse error.
+- A signed PDF older than PDF 2.0 stays valid when it is raised to B-LT or B-LTA. The extension entry that raising adds to the catalog was reported as a forbidden change. Files raised with earlier versions are accepted too.
+- A PDF certified with no changes allowed accepts validation data and a document time-stamp.
+- Checking a PDF with very large compressed objects needs less memory.
+- Ed448 signatures in PDF files and detached CAdES no longer throw `CryptographicException`.
+- Time-stamps and attributes that are carried but not checked are named in a warning.
+- Adding a PDF signature time-stamp no longer skips a signature because another one in the file has a bad byte range.
+- A public key that the platform cannot use (16384-bit RSA on macOS, a DSA key with bad parameters) is reported as unsupported. It no longer raises an unexpected exception from SSH key conversion, OpenPGP verification or the OpenPGP trust network.
+- `\"` in SSH option values is read as a quote, and key ids that are not UTF-8 can be read.
+- A time-stamp token file in an ASiC container is also judged with revocation data current at the validation time.
+
 ## [1.1.1] - 2026-12-24
 
 Fixes five faults in checking and re-signing signatures. **Update if you verify CAdES signatures, ASiC containers or detached signatures from other people, or re-sign files.** 1.0.0, 1.0.1 and 1.1.0 are affected; the 0.x previews were not checked. After updating, check again the containers and signatures you accepted from other people and still rely on. No public member was removed or changed, but some input is now refused: see "Changed".
 
 ### Security
 
-- **ASiC containers: only a signature makes a file count as signed.** `AsicVerifier` could report a container as `Valid` when a file in it was covered by a time-stamp but by no signature, when a signature covered none of the container's files, or when there was no signature at all. Such files are now listed in `UncoveredDataObjects`, and the container is not `Valid` by default.
+- **ASiC containers: only a signature makes a file count as signed.** `AsicVerifier` could report a container as `Valid` when a file in it was covered by a time-stamp but by no signature, when a signature covered none of the container's files, or when there was no signature at all. Such a container is no longer `Valid` by default. Where it has a signature file, the files no signature covers are listed in `UncoveredDataObjects`; where it has only time-stamps, the list holds only the files no time-stamp covers, so it can be empty.
   - Until you update: treat a file as signed only if a signature with a `Valid` verdict, not a time-stamp, lists it in `CoveredDataObjects`.
 - **The content you supply is now what is checked.** When a signature carried content of its own, these calls checked that and ignored yours, so they could accept a file the signer never signed: `CadesVerifier.VerifyDetachedAsync`, `CadesVerifier.Verify` with `DetachedContent`, `AsicVerifier`, ETSI validation of PDF signatures, `AuthenticatedData.Verify` and `DigestedData.Verify`. If both are present, they must now be identical. `SignedData.Verify` and `Cms.VerifyDetached` were not affected.
   - Until you update: refuse a signature whose `SignedData.HasEncapsulatedContent` is true when you expect a detached one. In an ASiC container, check every `.p7s` file this way.
@@ -442,7 +556,8 @@ First preview of `RecursiveAI.OneCrypto`, the core package. The API is not stabl
 - Platform gaps in AES-GCM, AES-CCM, named curves (for example Brainpool on macOS) and ML-KEM/ML-DSA keys now surface as `AlgorithmNotSupportedException` naming the algorithm and platform, never the platform's own `PlatformNotSupportedException`; the availability table lists AES-GCM and AES-CCM (macOS has no AES-CCM; AuthEnvelopedData defaults to AES-256-GCM and writes CCM only when asked).
 - Package metadata, package validation, NativeAOT and browser-wasm smoke apps, fuzz targets for every parser, and benchmarks against the managed libraries this one replaces.
 
-[Unreleased]: https://github.com/recursive-ai-oss/onecrypto-csharp/compare/v1.1.1...HEAD
+[Unreleased]: https://github.com/recursive-ai-oss/onecrypto-csharp/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/recursive-ai-oss/onecrypto-csharp/compare/v1.1.1...v1.2.0
 [1.1.1]: https://github.com/recursive-ai-oss/onecrypto-csharp/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/recursive-ai-oss/onecrypto-csharp/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/recursive-ai-oss/onecrypto-csharp/compare/v1.0.0...v1.0.1

@@ -30,4 +30,22 @@ public class SuppliedContentTests
         Assert.False(message.Verify(key, "something else"u8).IsValid);
         Assert.Equal(!detached, message.Verify(key).IsValid);
     }
+
+    // An empty array is an empty file; the default span is no content supplied.
+    [Fact]
+    public void AnEmptyFileIsContentOfItsOwn()
+    {
+        byte[] kek = RandomNumberGenerator.GetBytes(32);
+        using var key = CmsDecryptionKey.FromKeyEncryptionKey(kek, [1]);
+        CmsRecipient recipient = CmsRecipient.KeyEncryptionKey(kek, new byte[] { 1 });
+        foreach (bool detached in new[] { false, true })
+        {
+            Assert.False(DigestedData.Create(s_content, detached: detached).Verify(Array.Empty<byte>()).IsValid);
+            Assert.False(AuthenticatedData.Create(s_content, [recipient], new AuthenticatedDataOptions { Detached = detached }).Verify(key, Array.Empty<byte>()).IsValid);
+            Assert.True(DigestedData.Create([], detached: detached).Verify(Array.Empty<byte>()).IsValid);
+            Assert.True(AuthenticatedData.Create([], [recipient], new AuthenticatedDataOptions { Detached = detached }).Verify(key, Array.Empty<byte>()).IsValid);
+        }
+
+        Assert.True(DigestedData.Create(s_content).Verify(default).IsValid);
+    }
 }

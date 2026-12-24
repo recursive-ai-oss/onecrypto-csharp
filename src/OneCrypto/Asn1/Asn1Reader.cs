@@ -429,7 +429,7 @@ public ref struct Asn1Reader
     /// <summary>Reads a non-negative INTEGER as its magnitude. Throws <see cref="Asn1ParseException"/>.</summary>
     public ReadOnlySpan<byte> ReadUnsignedIntegerBytes(Asn1Tag? expectedTag = null) => TryReadUnsignedIntegerBytes(out ReadOnlySpan<byte> v, expectedTag) ? v : throw _failure.ToException();
 
-    /// <summary>Reads an INTEGER of any size. For public values only (versions, serial numbers, moduli): <see cref="BigInteger"/> is not constant-time.</summary>
+    /// <summary>Reads an INTEGER of any size. For public values only (versions, serial numbers, moduli): <see cref="BigInteger"/> takes time that depends on the value.</summary>
     public bool TryReadInteger(out BigInteger value, Asn1Tag? expectedTag = null)
     {
         value = default;

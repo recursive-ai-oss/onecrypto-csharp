@@ -355,7 +355,16 @@ public sealed class ArmorReadStream : Stream
         _started = true;
         // RFC 9580 §6.2: header line, headers, a blank line. Text before the header line is not armor.
         string? line;
-        while (true)
+        if (SignatureFile)
+        {
+            _label = FindPgpHeader() ?? throw Fail(OpenPgpError.InvalidArmorHeader, "no armor header line");
+            if (_label.EndsWith(')'))
+            {
+                throw Fail(OpenPgpError.InvalidArmorHeader, "an armor header line follows a carriage return");
+            }
+        }
+
+        while (!SignatureFile)
         {
             line = ReadLine();
             if (line is null)
@@ -387,6 +396,12 @@ public sealed class ArmorReadStream : Stream
             throw Fail(OpenPgpError.InvalidArmorHeader, "unknown armor header line");
         }
 
+        ReadHeaders();
+    }
+
+    private void ReadHeaders()
+    {
+        string line;
         while (true)
         {
             line = ReadLine(allowUtf8: true) ?? throw Fail(OpenPgpError.MissingArmorTail, "end of input in the armor headers");
@@ -576,6 +591,138 @@ public sealed class ArmorReadStream : Stream
                 {
                     throw Fail(OpenPgpError.TrailingData, "data after the armor tail line");
                 }
+            }
+        }
+    }
+
+    // Set for a detached signature file, whose header lines are found as FindPgpHeader says.
+    internal bool SignatureFile { get; set; }
+
+    // Reads what is left of this block, then opens the next block of the file if there is one and it holds signatures or public keys, so that Read gives its data.
+    // Returns the label of the next PGP header line, or null at the end of the input. The limit on decoded octets covers all blocks together.
+    internal string? NextBlock()
+    {
+        CopyTo(Null);
+        string? label = FindPgpHeader();
+        if (label is "PGP SIGNATURE" or "PGP PUBLIC KEY BLOCK")
+        {
+            _label = label;
+            _headers.Clear();
+            _quadCount = 0;
+            _padded = false;
+            _outPos = 0;
+            _outLen = 0;
+            _finished = false;
+            _crc = Armor.Crc24Init;
+            _expectedCrc = null;
+            ReadHeaders();
+        }
+
+        return label;
+    }
+
+    // Reads to the next PGP armor header line and returns its label, or null at the end of the input. Anything else is passed over, whatever its length; only the
+    // start of each line is held. A header line stands at the start of a line and ends there, trailing white space of any length aside; a NUL ends what counts of
+    // a line. A header other than a signature's that follows a bare carriage return is reported too, marked so that it matches no block that is read: no such
+    // block passes unnoticed.
+    private string? FindPgpHeader()
+    {
+        var line = new HeaderCandidate();
+        var segment = new HeaderCandidate();
+        bool ended = false;
+        string? stray = null;
+        while (true)
+        {
+            _lineStart = _source.Position;
+            int b;
+            while ((b = _source.ReadByte()) >= 0 && b != '\n')
+            {
+                ended |= b == 0;
+                if (ended)
+                {
+                    continue;
+                }
+
+                line.Add((char)b);
+                if (b != '\r')
+                {
+                    segment.Add((char)b);
+                    continue;
+                }
+
+                if (segment.Label is { } other && other != "PGP SIGNATURE")
+                {
+                    stray ??= other;
+                }
+
+                segment.Clear();
+            }
+
+            if (segment.Label is { } last && last != "PGP SIGNATURE")
+            {
+                stray ??= last;
+            }
+
+            // The line as a whole is a header line when nothing but carriage returns and white space follows the header; anything else found in it is a stray.
+            string? label = line.Label;
+            if (stray is not null && stray != label)
+            {
+                return stray + " (after a carriage return)";
+            }
+
+            if (label is not null)
+            {
+                return label;
+            }
+
+            if (b < 0)
+            {
+                return null;
+            }
+
+            line.Clear();
+            segment.Clear();
+            ended = false;
+        }
+    }
+
+    private struct HeaderCandidate
+    {
+        private const int Held = 80;
+        private StringBuilder? _start;
+        private bool _cut;
+
+        internal void Add(char c)
+        {
+            _start ??= new StringBuilder(Held);
+            if (_start.Length < Held)
+            {
+                _start.Append(c);
+            }
+            else
+            {
+                _cut |= c is not (' ' or '\t' or '\r');
+            }
+        }
+
+        internal void Clear()
+        {
+            _start?.Clear();
+            _cut = false;
+        }
+
+        internal readonly string? Label
+        {
+            get
+            {
+                const string start = "-----BEGIN PGP ";
+                if (_start is null || _cut)
+                {
+                    return null;
+                }
+
+                string t = _start.ToString().TrimEnd(' ', '\t', '\r');
+                return t.StartsWith(start, StringComparison.Ordinal) && t.EndsWith("-----", StringComparison.Ordinal) && t.Length >= start.Length + 5 ? t[11..^5] : null;
             }
         }
     }

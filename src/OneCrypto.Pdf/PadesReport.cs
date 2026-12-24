@@ -1,4 +1,5 @@
 using OnePdf;
+using RecursiveAI.OneCrypto.AdES.Pades;
 using RecursiveAI.OneCrypto.Policy;
 using RecursiveAI.OneCrypto.Tsp;
 using RecursiveAI.OneCrypto.Validation;
@@ -31,6 +32,16 @@ public sealed class PadesTimestamp
         HoleStart = holeStart;
         IsTrusted = trusted;
     }
+
+    // A signature time-stamp after the first: listed, with no part in the signature's verdict.
+    private bool IsFurther { get; init; }
+
+    // Rejected for revocation of its authority reported after its time: the signature is judged without it.
+    internal bool IsSetAside => Report is { } report && PadesTimeStamps.IsSetAside(report);
+
+    internal bool CountsForSignature => !IsFurther && !IsSetAside;
+
+    internal PadesTimestamp AsFurther() => new(IsDocument, FieldName, Report, Checks, CoveredEnd, HoleStart, IsTrusted) { IsFurther = true };
 
     /// <summary>True for a document time-stamp, false for the signature time-stamp inside a signature.</summary>
     public bool IsDocument { get; }
@@ -171,7 +182,7 @@ public sealed class PadesSignatureReport
         get
         {
             VerificationOutcome o = VerificationOutcomes.FromChecks(Checks);
-            foreach (PadesTimestamp t in Timestamps)
+            foreach (PadesTimestamp t in Timestamps.Where(t => t.CountsForSignature || (t.IsSetAside && Kind == PadesSignatureKind.DocumentTimestamp)))
             {
                 o = VerificationOutcomes.Worst(o, VerificationOutcomes.FromChecks(t.Checks));
             }

@@ -131,6 +131,10 @@ internal sealed class CoreFixHandler : IFixHandler
         return false;
     }
 
+    private static BlockLayout CmsBlock(string path, byte[] file) =>
+        (BlockLayout.Find(file, "-----BEGIN ", indented: true) ?? throw new FixException(FixFailure.UnsupportedInput, $"'{path}' holds no whole PEM block."))
+            .Require(path, static other => other is "CMS" or "PKCS7" || other.Contains("PRIVATE KEY", StringComparison.Ordinal));
+
     private static FixResult? ReSign(FixRequest r)
     {
         if (!TryCmsBytes(r.Path, out byte[] der, out string? label) || !SignedData.TryParse(der, out SignedData? old, null) || old is null)
@@ -149,6 +153,10 @@ internal sealed class CoreFixHandler : IFixHandler
         {
             throw new FixException(FixFailure.MissingInput, "The signature is detached; give the signed content with --content.");
         }
+
+        // A PEM file is written back with its one CMS block replaced and everything else as it was.
+        byte[] file = label is null ? [] : ReadSmall(r.Path);
+        BlockLayout? layout = label is null ? null : CmsBlock(r.Path, file);
 
         IReadOnlyList<Certificate> vouchers = SignerVouching.Load(r);
         Certificate? prior;
@@ -188,7 +196,7 @@ internal sealed class CoreFixHandler : IFixHandler
         identity.AddTo(res);
         if (label is not null)
         {
-            res.ReplaceFile("message", Encoding.ASCII.GetBytes(PemCodec.Write(label, res.Files["message"])));
+            res.ReplaceFile("message", layout!.Value.Replace(file, Encoding.ASCII.GetBytes(PemCodec.Write(label, res.Files["message"]))));
         }
 
         return res;
@@ -223,6 +231,8 @@ internal sealed class CoreFixHandler : IFixHandler
         using CmsDecryptionKey key = CmsDecryptionKey.FromKey(ik, decCert);
         var options = new ReEncryptOptions { Policy = r.Policy, ReferenceTime = r.Now };
         string outPath = FixWriter.PathFor(r, "message", NameStyle.Default);
+        byte[] file = label is null ? [] : ReadSmall(r.Path);
+        BlockLayout? layout = label is null ? null : CmsBlock(r.Path, file);
         if (!r.Apply)
         {
             // Dry run: nothing is decrypted. The recipients and the message kind are checked and the plan reported.
@@ -254,7 +264,7 @@ internal sealed class CoreFixHandler : IFixHandler
                 using var input = new MemoryStream(der);
                 using var output = new MemoryStream();
                 res = CmsFix.ReEncrypt(input, output, key, recipients, options);
-                File.WriteAllBytes(tmp, Encoding.ASCII.GetBytes(PemCodec.Write(label, output.ToArray())));
+                File.WriteAllBytes(tmp, layout!.Value.Replace(file, Encoding.ASCII.GetBytes(PemCodec.Write(label, output.ToArray()))));
             }
 
             File.Move(tmp, outPath);
@@ -303,19 +313,30 @@ internal sealed class CoreFixHandler : IFixHandler
     private static FixResult? RotateSsh(FixRequest r)
     {
         byte[] bytes = ReadSmall(r.Path);
+        if (SignerVouching.IsBinaryAsn1(bytes))
+        {
+            return null;
+        }
+
+        const string KeyBegin = "-----BEGIN OPENSSH PRIVATE KEY-----";
         string text = Encoding.UTF8.GetString(bytes);
         SshPublicKey? old = null;
         string? comment = null;
-        if (text.Contains("-----BEGIN OPENSSH PRIVATE KEY-----", StringComparison.Ordinal))
+        bool privateFile = text.Contains(KeyBegin, StringComparison.Ordinal);
+        (bool Protected, string? Passphrase) oldKey = default;
+        if (privateFile)
         {
             try
             {
                 SshPrivateKey file = SshPrivateKey.FromPem(text);
                 old = file.PublicKey;
+                oldKey.Protected = file.IsEncrypted;
 
                 // The comment lives in the private section: readable when the key is unprotected or the passphrase is known.
-                if (file.TryOpen(r.Password?.Invoke(r.Path) ?? string.Empty, out SshPrivateKeyContents? contents, null) == PkcsStatus.Ok && contents is not null)
+                string passphrase = r.Password?.Invoke(r.Path) ?? string.Empty;
+                if (file.TryOpen(passphrase, out SshPrivateKeyContents? contents, null) == PkcsStatus.Ok && contents is not null)
                 {
+                    oldKey.Passphrase = file.IsEncrypted ? passphrase : null;
                     using (contents)
                     {
                         comment = contents.Comment;
@@ -332,9 +353,90 @@ internal sealed class CoreFixHandler : IFixHandler
             return null;
         }
 
-        FixResult res = SshFix.Rotate(old!, r.Target is { Kind: not FixTargetKind.Same } t ? t : FixTarget.Ed25519, r.NewPassphrase ?? string.Empty, comment);
+        FixTarget target = r.Target is { Kind: not FixTargetKind.Same } t ? t : FixTarget.Ed25519;
+        // A key is written only when this is a move to Ed25519; only then is there anything to protect.
+        bool writes = old!.Type != SshKeyType.Ed25519 && target.Kind == FixTargetKind.Ed25519;
+        string? newPassphrase = writes ? FixKeyProtection.Choose(r, oldKey) : null;
+        FixResult res = SshFix.Rotate(old, target, newPassphrase ?? string.Empty, comment);
         res.Style = NameStyle.Ssh;
+        if (res.Files.Count == 0)
+        {
+            return res;
+        }
+
+        if (newPassphrase is null && !oldKey.Protected)
+        {
+            FixKeyProtection.NoteClear(res);
+        }
+
+        // What the file holds beside the key being replaced is carried into the new file byte for byte.
+        bool other;
+        if (privateFile)
+        {
+            BlockLayout block = BlockLayout.Find(bytes, KeyBegin, indented: true)
+                ?? throw new FixException(FixFailure.UnsupportedInput, $"'{r.Path}' holds no whole private key block.");
+            other = bytes.AsSpan(0, (int)block.Start).ContainsAnyExcept(" \t\r\n"u8) || bytes.AsSpan((int)block.End).ContainsAnyExcept(" \t\r\n"u8);
+            // OpenSSH does not read a key file that starts with blank lines, so white space alone is not carried over in front of the new key.
+            if (other || block.Start == 0)
+            {
+                res.ReplaceFile("private-key", block.Replace(bytes, res.Files["private-key"]));
+            }
+        }
+        else
+        {
+            res.ReplaceFile("public-key", ReplaceKeyInLine(r.Path, bytes, old!, res.Files["public-key"]));
+            int end = bytes.AsSpan().IndexOf((byte)'\n');
+            other = end >= 0 && bytes.AsSpan(end).ContainsAnyExcept(" \t\r\n"u8);
+        }
+
+        if (other)
+        {
+            res.Add(FixAction.Kept, "other-text", "Everything else in the file is carried into the new one unchanged; only the one key is replaced.");
+        }
+
         return res;
+    }
+
+    // The key is the type name and the base64 blob after it on the first line; the options before them and the comment after them stay as they are.
+    private static byte[] ReplaceKeyInLine(string path, byte[] file, SshPublicKey old, byte[] replacement)
+    {
+        ReadOnlySpan<byte> data = file;
+        int end = data.IndexOf((byte)'\n');
+        ReadOnlySpan<byte> line = end < 0 ? data : data[..end];
+        string[] fresh = Encoding.ASCII.GetString(replacement).TrimEnd('\n').Split(' ', 3);
+        byte[] type = Encoding.ASCII.GetBytes(old.TypeName);
+        // Read again one character to a byte, so that options holding bytes that are not UTF-8 are found as they stand and kept.
+        int bom = line.StartsWith(Encoding.UTF8.Preamble) ? Encoding.UTF8.Preamble.Length : 0;
+        byte[] options = SshPublicKey.TryParseAuthorizedKey(Encoding.Latin1.GetString(line[bom..]).Trim(' ', '\t', '\r'), out SshPublicKey? asWritten)
+            ? Encoding.Latin1.GetBytes(asWritten!.Options ?? string.Empty)
+            : Encoding.UTF8.GetBytes(old.Options ?? string.Empty);
+        for (int at = options.Length == 0 ? 0 : Math.Max(0, line.IndexOf(options)) + options.Length; at < line.Length; at++)
+        {
+            if (!line[at..].StartsWith(type))
+            {
+                continue;
+            }
+
+            int from = at + type.Length;
+            while (from < line.Length && line[from] is (byte)' ' or (byte)'\t')
+            {
+                from++;
+            }
+
+            int to = from;
+            while (to < line.Length && line[to] is not ((byte)' ' or (byte)'\t' or (byte)'\r'))
+            {
+                to++;
+            }
+
+            var blob = new byte[to - from];
+            if (from > at + type.Length && Convert.TryFromBase64String(Encoding.ASCII.GetString(line[from..to]), blob, out int n) && blob.AsSpan(0, n).SequenceEqual(old.Blob.Span))
+            {
+                return [.. data[..at], .. Encoding.ASCII.GetBytes(fresh[0] + " " + fresh[1]), .. data[to..]];
+            }
+        }
+
+        throw new FixException(FixFailure.UnsupportedInput, $"'{path}': the key cannot be replaced where it stands without changing the rest of the line.");
     }
 
     private static byte[] ReadSmall(string path)

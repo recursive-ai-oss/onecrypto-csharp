@@ -25,6 +25,7 @@ public static class SignatureValidator
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(policy);
+        using CallBudget.Scope call = CallBudget.Enter(policy.Limits);
         return Run(input, policy, validationTime, process, 0);
     }
 

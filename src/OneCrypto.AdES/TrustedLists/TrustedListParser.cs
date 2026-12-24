@@ -247,6 +247,7 @@ public static class TrustedListParser
                             {
                                 Qualifiers = [.. Descendants(Child(q, "Qualifiers"), "Qualifier").Select(static u => (string?)u.Attribute("uri") ?? string.Empty)],
                                 Criteria = ReadCriteria(Child(q, "CriteriaList"), limits, 0),
+                                IsCritical = string.Equals(((string?)ext.Attribute("Critical"))?.Trim(), "true", StringComparison.OrdinalIgnoreCase),
                             });
                         }
 
@@ -333,6 +334,25 @@ public static class TrustedListParser
                     else
                     {
                         policySets.Add(new QualificationCriteria { PolicySets = set });
+                    }
+
+                    break;
+                case "otherCriteriaList" when x.HasElements:
+                    foreach (XElement other in x.Elements())
+                    {
+                        ImmutableArray<string> ids = [.. Descendants(other, "Identifier").Select(static id => id.Value.Trim()).Select(static v => v.StartsWith("urn:oid:", StringComparison.OrdinalIgnoreCase) ? v[8..] : v)];
+                        if (other.Name.LocalName == "ExtendedKeyUsage" && !ids.IsEmpty)
+                        {
+                            nested.Add(new QualificationCriteria { KeyPurposes = ids });
+                        }
+                        else if (other.Name.LocalName == "CertSubjectDNAttribute" && !ids.IsEmpty)
+                        {
+                            nested.Add(new QualificationCriteria { SubjectAttributes = ids });
+                        }
+                        else
+                        {
+                            unsupported = true;
+                        }
                     }
 
                     break;

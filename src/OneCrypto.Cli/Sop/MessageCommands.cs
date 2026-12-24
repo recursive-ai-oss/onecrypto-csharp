@@ -214,14 +214,27 @@ internal static class MessageCommands
         }
     }
 
-    private static List<PgpSecretKey> UnlockSigners(List<PgpCertificate> keys, List<byte[]> keyPasswords, DateTimeOffset now)
+    private static List<PgpSecretKey> UnlockSigners(List<PgpCertificate> keys, List<byte[]> keyPasswords, DateTimeOffset now,
+        IReadOnlyList<PgpCertificate>? others = null)
     {
+        var given = new PgpCertificateSet(keys, others ?? []);
         var signers = new List<PgpSecretKey>();
         try
         {
             foreach (PgpCertificate c in keys)
             {
-                PgpKey? k = c.FindSigningKey(now) ?? throw new SopException(SopExit.KeyCannotSign, "a key cannot sign: " + Convert.ToHexString(c.Fingerprint));
+                PgpKey? k = c.FindSigningKey(now, given);
+                if (k is null)
+                {
+                    // The same key given twice: the other copy signs, unless a revocation in either stops both.
+                    if (keys.Any(other => !ReferenceEquals(other, c) && other.Fingerprint.AsSpan().SequenceEqual(c.Fingerprint) && other.FindSigningKey(now, given) is not null))
+                    {
+                        continue;
+                    }
+
+                    throw new SopException(SopExit.KeyCannotSign, "a key cannot sign: " + Convert.ToHexString(c.Fingerprint));
+                }
+
                 try
                 {
                     signers.Add(PgpSecretKey.Unlock(k, keyPasswords));
@@ -363,6 +376,11 @@ internal static class MessageCommands
             throw new SopException(SopExit.BadData, e.Message);
         }
 
+        if (r.IgnoredPublicKeyBlocks > 0)
+        {
+            io.Stderr.WriteLine("onecrypto sop: the public key block(s) in the signatures file were ignored");
+        }
+
         return Finish(r, io.Stdout, before, after, origins);
     }
 
@@ -495,7 +513,7 @@ internal static class MessageCommands
 
         DateTimeOffset now = Now();
         List<PgpCertificate> recipients = LoadCerts(o, io, o.Positionals, secret: false);
-        List<PgpSecretKey> signers = UnlockSigners(LoadCerts(o, io, signWith, secret: true), keyPw, now);
+        List<PgpSecretKey> signers = UnlockSigners(LoadCerts(o, io, signWith, secret: true), keyPw, now, recipients);
         Stream? keyOut = sessionOut is null ? null : SopIo.OpenOutput(sessionOut, secret: true);
         try
         {

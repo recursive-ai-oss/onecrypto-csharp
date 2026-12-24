@@ -81,11 +81,12 @@ public static class AsicSigner
     /// <param name="signer">The certificate and key.</param>
     /// <param name="options">The CAdES level and attributes.</param>
     /// <param name="cancellationToken">Cancels the calls to the time-stamp function and the sources.</param>
-    /// <exception cref="ArgumentException">A name is not a data file of the container.</exception>
+    /// <exception cref="ArgumentException">A name is not a data file of the container, or the container is ASiC-S and already has its signature or time-stamp file.</exception>
     public static async ValueTask<AsicContainer> AddSignatureAsync(AsicContainer container, IReadOnlyList<string>? dataObjects, CmsSignerSpec signer, CadesSignOptions options, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(container);
         ArgumentNullException.ThrowIfNull(options);
+        CheckTakesMore(container);
         (string manifestName, string signatureName) = NextNames(container, "signature", ".p7s");
         AsicContainer withManifest = WithManifest(container, dataObjects, manifestName, signatureName, "application/x-pkcs7-signature");
         AsicEntry manifest = withManifest.Find(manifestName)!;
@@ -102,6 +103,7 @@ public static class AsicSigner
     public static async ValueTask<AsicContainer> TimestampExtendedAsync(AsicContainer container, IReadOnlyList<string>? dataObjects, CadesTimestampFunction timestamp, HashAlgorithmName hash = default, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(container);
+        CheckTakesMore(container);
         (string manifestName, string tokenName) = NextNames(container, "timestamp", ".tst");
         AsicContainer withManifest = WithManifest(container, dataObjects, manifestName, tokenName, "application/vnd.etsi.timestamp-token");
         SignedData token = await Stamp(withManifest.Find(manifestName)!.Content, timestamp, hash, cancellationToken).ConfigureAwait(false);
@@ -115,11 +117,17 @@ public static class AsicSigner
     /// <param name="container">The container.</param>
     /// <param name="options">The level, the time-stamp function and what to collect.</param>
     /// <param name="cancellationToken">Cancels the calls to the time-stamp function and the sources.</param>
-    /// <exception cref="CadesException">A signature cannot be raised, or the data it signs is not in the container.</exception>
+    /// <exception cref="CadesException">A signature cannot be raised, the data it signs is not in the container, or (<see cref="CadesError.InvalidArgument"/>) a file
+    /// is no longer what its manifest or signature digested.</exception>
     public static async ValueTask<AsicContainer> AugmentAsync(AsicContainer container, CadesAugmentOptions options, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(container);
         ArgumentNullException.ThrowIfNull(options);
+        if (AsicUnchanged.Problem(container, AsicEvidenceKind.CadesSignature) is { } changed)
+        {
+            throw new CadesException(CadesError.InvalidArgument, changed);
+        }
+
         AsicContainer result = container;
         foreach ((AsicEntry file, AsicEvidenceKind kind) in container.EvidenceFiles.ToList())
         {
@@ -149,6 +157,15 @@ public static class AsicSigner
         }
 
         return result;
+    }
+
+    // EN 319 162-1 §4.3.3.2 point 4: ASiC-S holds one signature or time-stamp file. A manifest beside it would leave that file named by nothing.
+    private static void CheckTakesMore(AsicContainer container)
+    {
+        if (container.Kind == AsicKind.Simple && container.EvidenceFiles.Any())
+        {
+            throw new ArgumentException("An ASiC-S container holds one signature or time-stamp file; make an ASiC-E container for more.", nameof(container));
+        }
     }
 
     private static void CheckRootName(string fileName)

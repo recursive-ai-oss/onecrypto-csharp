@@ -134,4 +134,31 @@ public sealed class DesignatedRevokerTests
         PgpCertificate alice = Generate("alice", PgpKeyProfile.Rfc9580), revoker = Generate("revoker", PgpKeyProfile.Rfc9580), stranger = Generate("stranger", PgpKeyProfile.Rfc9580);
         Assert.Equal(PgpSignatureStatus.Valid, Verify(alice, Victim(alice, revoker, Namer.HashedSubpacket, stranger), revoker));
     }
+
+    [Fact]
+    public void ARevocationByARevokerWithARefusedKeyIsReportedAsUnchecked()
+    {
+        DateTimeOffset t0 = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        PgpCertificate key = PgpKeyGenerator.Generate(new PgpKeyGenerationOptions { Now = t0, Profile = PgpKeyProfile.Rfc4880Curve25519, UserIds = ["a"] });
+        using PgpSecretKey primary = PgpSecretKey.Unlock(key.Primary, []);
+
+        // An RSA revoker over 16,384 bits: no platform verifies with it.
+        byte[] modulus = new byte[2051];
+        Array.Fill(modulus, (byte)0xC5);
+        byte[] body = [4, 0, 0, 0, 1, 1, 0x40, 0x18, .. modulus, 0, 17, 1, 0, 1];
+        PgpCertificate revoker = PgpCertificate.Parse(Packet.Create((byte)PacketTag.PublicKey, body).ToArray());
+        byte[] fingerprint = revoker.Fingerprint;
+
+        SignaturePacket designation = KeySignatures.Make(primary, SignatureType.DirectKey,
+            [SignatureSubpacket.Create((byte)SubpacketType.RevocationKey, false, new byte[] { 0x80, 1 }.Concat(fingerprint).ToArray())],
+            t0, CryptoPolicy.Standard, SignatureEngine.KeyInput(key.Primary.Packet));
+        byte[] revocation = [4, 0x20, 1, 8, 0, 29, 5, 2, 0x69, 0x55, 0xB9, 0, 22, 33, 4, .. fingerprint, 0, 0, 0, 0, 0, 8, 0xFF];
+        List<Packet> packets = [.. key.ToPublicCertificate().Transferable.Packets];
+        packets.InsertRange(1, [designation, Packet.Create((byte)PacketTag.Signature, revocation)]);
+        PgpCertificate cert = PgpCertificate.FromTransferable(TransferableKey.Parse(packets));
+
+        PgpKeyState state = cert.Primary.StateAt(t0.AddDays(1), [revoker]);
+        Assert.True(state.IsValid);
+        Assert.Contains("could not be checked", state.Reason, StringComparison.Ordinal);
+    }
 }

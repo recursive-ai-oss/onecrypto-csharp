@@ -67,6 +67,12 @@ public sealed class TimeStampReport
         PolicyFindings = policy;
     }
 
+    // The path holds as of genTime and only revocation reported later refuses it, so a signature is judged without this time-stamp (EN 319 102-1 §5.5.4).
+    internal bool AuthorityRevokedSince { get; init; }
+
+    // Everything but that holds: the token is rejected for its authority alone.
+    internal bool IsSetAside => AuthorityRevokedSince && Checks.All(static c => c.Rule == "trust" || c.Status is not (CmsCheckStatus.Failed or CmsCheckStatus.Unsupported));
+
     /// <summary>The response, or null when the input was a bare token or unreadable.</summary>
     public TimeStampResponse? Response { get; }
 
@@ -131,8 +137,13 @@ public static class TimeStampVerifier
     /// <param name="response">The response octets: a <c>TimeStampResp</c>, or a bare token (a ContentInfo), as some servers return.</param>
     /// <param name="options">Choices, or null for the defaults.</param>
     /// <returns>A report; bad input is reported, never thrown.</returns>
-    public static TimeStampReport Verify(TimeStampRequest request, ReadOnlyMemory<byte> response, TimeStampVerifyOptions? options = null)
+    public static TimeStampReport Verify(TimeStampRequest request, ReadOnlyMemory<byte> response, TimeStampVerifyOptions? options = null) =>
+        Verify(request, response, options, existedBy: null);
+
+    // existedBy: a time a later time-stamp that covers the token proves it existed at (see TimeStampRevocation).
+    internal static TimeStampReport Verify(TimeStampRequest request, ReadOnlyMemory<byte> response, TimeStampVerifyOptions? options, DateTimeOffset? existedBy)
     {
+        using CallBudget.Scope call = CallBudget.Enter(null);
         ArgumentNullException.ThrowIfNull(request);
         options ??= new TimeStampVerifyOptions();
         var checks = new List<CmsCheck>();
@@ -241,21 +252,30 @@ public static class TimeStampVerifier
         }
 
         // RFC 3161 §2.4.2 / RFC 5280 §6: the authority's certificate must chain to a caller-supplied anchor, as of the time the token states.
-        checks.Add(CheckTrust(token, info, signer, options));
-        return new TimeStampReport(resp, token, info, signer, sig, checks, findings);
+        (CmsCheck trust, PathReport? path) = CheckTrust(token, info, signer, options);
+        bool revokedSince = false;
+        if (trust.Status is CmsCheckStatus.Passed or CmsCheckStatus.RevocationUnknown
+            && TimeStampRevocation.Find(path, [.. token.Certificates, .. options.ExtraCertificates], options.TrustAnchors, info.GenTime, options.Revocation, existedBy, options.Policy, null) is { } revoked)
+        {
+            trust = new CmsCheck("trust", CmsCheckStatus.Failed, revoked.Reason, Rfc3161 + " §4");
+            revokedSince = true;
+        }
+
+        checks.Add(trust);
+        return new TimeStampReport(resp, token, info, signer, sig, checks, findings) { AuthorityRevokedSince = revokedSince };
     }
 
-    private static CmsCheck CheckTrust(SignedData token, TstInfo info, Certificate? signer, TimeStampVerifyOptions options)
+    private static (CmsCheck Check, PathReport? Path) CheckTrust(SignedData token, TstInfo info, Certificate? signer, TimeStampVerifyOptions options)
     {
         const string clause = "RFC 5280 §6";
         if (options.TrustAnchors.Count == 0)
         {
-            return new CmsCheck("trust", CmsCheckStatus.NotApplicable, "No trust anchors were supplied, so whether the authority's certificate chains to one was not evaluated.", clause);
+            return (new CmsCheck("trust", CmsCheckStatus.NotApplicable, "No trust anchors were supplied, so whether the authority's certificate chains to one was not evaluated.", clause), null);
         }
 
         if (signer is null)
         {
-            return new CmsCheck("trust", CmsCheckStatus.Unsupported, "There is no authority certificate to validate.", clause);
+            return (new CmsCheck("trust", CmsCheckStatus.Unsupported, "There is no authority certificate to validate.", clause), null);
         }
 
         ValidationReport v = PathValidator.Validate(signer, new ValidationOptions
@@ -264,21 +284,30 @@ public static class TimeStampVerifier
             Intermediates = [.. token.Certificates, .. options.ExtraCertificates],
             ReferenceTime = info.GenTime,
             RequiredExtendedKeyUsage = KnownOids.TimeStamping,
-            Revocation = options.Revocation,
+            // The path is judged with what existed at the data time. What was issued later is read, each list and response as of its own issue, by
+            // TimeStampRevocation, which knows which reasons reach back to a token (RFC 3161 §4).
+            Revocation = IssuedBy(options.Revocation, options.RevocationDataTime ?? info.GenTime),
             RevocationRequired = options.RevocationRequired,
             RevocationModel = options.RevocationModel,
             RevocationDataTime = options.RevocationDataTime,
+            Policy = options.Policy,
         });
         switch (v.Outcome)
         {
             case VerificationOutcome.Valid:
-                return new CmsCheck("trust", CmsCheckStatus.Passed, string.Empty, clause);
+                return (new CmsCheck("trust", CmsCheckStatus.Passed, string.Empty, clause), v.SelectedPath);
             case VerificationOutcome.RevocationUnknown:
-                return new CmsCheck("trust", CmsCheckStatus.RevocationUnknown, "The authority's certificate chains to a supplied anchor at genTime; revocation status: " + v.RevocationSummary + ".", clause);
+                return (new CmsCheck("trust", CmsCheckStatus.RevocationUnknown, "The authority's certificate chains to a supplied anchor at genTime; revocation status: " + v.RevocationSummary + ".", clause), v.SelectedPath);
         }
 
-        return new CmsCheck("trust", CmsCheckStatus.Failed, v.DecidingRule?.ToString() ?? v.Verdict.ToString(), clause);
+        return (new CmsCheck("trust", CmsCheckStatus.Failed, v.DecidingRule?.ToString() ?? v.Verdict.ToString(), clause), v.SelectedPath);
     }
+
+    private static RevocationData? IssuedBy(RevocationData? data, DateTimeOffset time) => data is null ? null : new RevocationData
+    {
+        Crls = data.Crls.Where(c => c.ThisUpdate <= time).ToArray(),
+        OcspResponses = data.OcspResponses.Where(o => o.ProducedAt <= time).ToArray(),
+    };
 
     private static bool LooksLikeBareToken(ReadOnlySpan<byte> data)
     {

@@ -10,7 +10,7 @@ internal sealed partial class Engine
     /// Checks a certificate for what RFC 5280 requires of its form (§4.1, §4.2). Malformed values and duplicated extensions always fail;
     /// the rest ("MUST" rules for CAs, such as critical flags and key identifiers) fail only under <see cref="ValidationOptions.StrictStructure"/>.
     /// </summary>
-    private void StructureChecks(CertView v, CertResults r, bool last, bool isAnchor)
+    private void StructureChecks(CertView v, CertResults r, bool last, bool isAnchor, bool pinned = false)
     {
         Certificate c = v.Cert;
         if (v.Malformed.Count > 0)
@@ -38,7 +38,7 @@ internal sealed partial class Engine
             return;
         }
 
-        string? bad = StrictProblem(v, last, isAnchor);
+        string? bad = StrictProblem(v, last, isAnchor, pinned);
         if (bad is null)
         {
             r.Pass(ValidationRule.Structure, "structure accepted", "RFC 5280 §4.1, §4.2");
@@ -49,7 +49,7 @@ internal sealed partial class Engine
         }
     }
 
-    private string? StrictProblem(CertView v, bool last, bool isAnchor)
+    private string? StrictProblem(CertView v, bool last, bool isAnchor, bool pinned)
     {
         Certificate c = v.Cert;
         bool webpki = _o.WebPki?.EnforceBaselineRequirements == true;
@@ -133,7 +133,7 @@ internal sealed partial class Engine
         }
 
         // §4.2.1.1: every certificate not self-signed names its issuer's key. A trust anchor is exempt: it is trusted for its name and key.
-        if (!isAnchor && !v.SelfIssued && (v.AuthorityKeyIdentifier is null || v.AuthorityKeyIdentifier.KeyIdentifier.IsEmpty))
+        if (!isAnchor && !pinned && !v.SelfIssued && (v.AuthorityKeyIdentifier is null || v.AuthorityKeyIdentifier.KeyIdentifier.IsEmpty))
         {
             return "authorityKeyIdentifier with a keyIdentifier is missing (§4.2.1.1)";
         }

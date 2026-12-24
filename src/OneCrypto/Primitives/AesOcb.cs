@@ -146,7 +146,7 @@ public sealed class AesOcb : IDisposable
         CheckArguments(nonce, ciphertext, plaintext, tag.Length);
         Span<byte> fullTag = stackalloc byte[BlockSize]; // fixed 16-byte buffer
         Process(encrypt: false, nonce, ciphertext, plaintext, fullTag, associatedData);
-        // RFC 7253 §4.3: the comparison covers the whole message and runs in constant time; only then is the result released.
+        // RFC 7253 §4.3: the comparison covers the whole message, with CryptographicOperations.FixedTimeEquals; only then is the result released.
         bool valid = CryptographicOperations.FixedTimeEquals(fullTag[.._tagSize], tag);
         CryptographicOperations.ZeroMemory(fullTag);
         if (!valid)

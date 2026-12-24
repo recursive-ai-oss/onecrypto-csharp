@@ -16,7 +16,7 @@ public sealed class CliFromScanTests
     {
         var o = new StringWriter();
         var e = new StringWriter();
-        int code = FixCommand.Run(args, o, e);
+        int code = FixCommand.Run([.. args, "--unencrypted-key"], o, e);
         return (code, o.ToString(), e.ToString());
     }
 

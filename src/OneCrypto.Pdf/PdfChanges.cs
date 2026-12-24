@@ -17,6 +17,14 @@ internal static class PdfChanges
         _ => PadesChangeStatus.NotChecked,
     };
 
+    /// <summary>What forbids an update, from OnePDF's refusal, without its closing advice on an option that the calls of this package do not all have.</summary>
+    internal static string WhatForbids(PdfSigningException refusal)
+    {
+        // The last one: the text before it can quote a field name from the file.
+        int advice = refusal.Message.LastIndexOf("; set ", StringComparison.Ordinal);
+        return (advice < 0 ? refusal.Message : refusal.Message[..advice]).TrimEnd('.');
+    }
+
     internal static PadesChange Check(PdfSignatureVerification one)
     {
         PadesChangeStatus status = Judge(one.Coverage, one.Changes, one.HasOnlyUncheckedVisibleContent);

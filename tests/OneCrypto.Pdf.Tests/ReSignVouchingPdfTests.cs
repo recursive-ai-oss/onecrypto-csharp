@@ -30,7 +30,7 @@ public sealed class ReSignVouchingPdfTests : IDisposable
     private FixOutcome ReSign(byte[] pdf, string? vouched = null, string? force = null) => Fix.Run(
         new FixRequest
         {
-            Verb = FixVerb.ReSign,
+            AllowUnencryptedKey = true, Verb = FixVerb.ReSign,
             Path = Write("doc.pdf", pdf),
             Now = Kit.Now,
             VerifyCertificates = vouched is null ? [] : [vouched],
@@ -169,7 +169,7 @@ public sealed class ReSignVouchingPdfTests : IDisposable
         return Fix.Run(
             new FixRequest
             {
-                Verb = FixVerb.ReSign,
+                AllowUnencryptedKey = true, Verb = FixVerb.ReSign,
                 Path = Write("doc.pdf", pdf),
                 Now = Kit.Now,
                 Apply = apply,

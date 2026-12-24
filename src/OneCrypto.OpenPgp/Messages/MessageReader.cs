@@ -49,7 +49,12 @@ public static partial class PgpMessageReader
     /// <param name="data">The signed data, read once.</param>
     /// <param name="signatures">One or more signature packets, binary or armored.</param>
     /// <param name="options">Certificates, reference time and policy.</param>
-    /// <exception cref="PgpException">The signature input holds no signature packet.</exception>
+    /// <exception cref="PgpException">
+    /// The signature input holds no signature packet, holds other packets, or holds beside its signature blocks an armored block of another PGP kind
+    /// (RFC 9580 §10.4) other than public keys. Every <c>PGP SIGNATURE</c> block is read; text and blank lines before, between and after the blocks are
+    /// ignored. A <c>PGP PUBLIC KEY BLOCK</c> after a signature block is passed over and counted in <see cref="PgpReadResult.IgnoredPublicKeyBlocks"/>:
+    /// its keys are not imported, used or trusted. It is refused when it holds packets that are no part of a public key.
+    /// </exception>
     public static PgpReadResult VerifyDetached(Stream data, Stream signatures, PgpReadOptions options)
     {
         try
@@ -70,24 +75,60 @@ public static partial class PgpMessageReader
         ArgumentNullException.ThrowIfNull(options);
         CryptoPolicy policy = options.Policy ?? CryptoPolicy.Standard;
         using Stream binary = PgpInput.OpenBinary(signatures, out _);
-        var sigs = new List<SignaturePacket>();
-        using (var reader = new PacketReader(binary, options.Limits, leaveOpen: true))
+        var armor = binary as ArmorReadStream;
+        if (armor is not null)
         {
-            Packet? pk;
-            while ((pk = reader.ReadPacket()) is not null)
+            armor.SignatureFile = true;
+        }
+
+        var sigs = new List<SignaturePacket>();
+        ArmorKind? first = null;
+        int packets = 0;
+        int keyBlocks = 0;
+        string? next;
+        do
+        {
+            using (var reader = new PacketReader(binary, options.Limits, leaveOpen: true))
             {
-                UnrecognizedPacket.RejectCritical(pk);
-                if (pk is SignaturePacket sp)
+                Packet? pk;
+                while ((pk = reader.ReadPacket()) is not null)
                 {
-                    SignatureChecker.RequireCount(sigs.Count + 1);
-                    sigs.Add(sp);
-                }
-                else if (pk is not (MarkerPacket or PaddingPacket or UnrecognizedPacket))
-                {
-                    throw new PgpException(PgpFailure.MalformedMessage, "A detached signature holds only signature packets.");
+                    UnrecognizedPacket.RejectCritical(pk);
+                    if (pk.TagId == (byte)PacketTag.Signature)
+                    {
+                        packets++;
+                    }
+
+                    if (pk is SignaturePacket sp)
+                    {
+                        SignatureChecker.RequireCount(sigs.Count + 1);
+                        sigs.Add(sp);
+                    }
+                    else if (pk is not (MarkerPacket or PaddingPacket or UnrecognizedPacket))
+                    {
+                        throw new PgpException(PgpFailure.MalformedMessage, "A detached signature holds only signature packets.");
+                    }
                 }
             }
+
+            // RFC 9580 §6.2 and §10.4: nothing but signatures. Another kind of block in the same file, a cleartext message say, would be read as if it had been verified.
+            first ??= armor?.Kind;
+            next = armor?.NextBlock();
+
+            // Public keys sent along with a signature are passed over: nothing in them is imported, used or trusted.
+            while (next == "PGP PUBLIC KEY BLOCK" && first == ArmorKind.Signature)
+            {
+                RequirePublicKeyPackets(armor!, options.Limits);
+                keyBlocks++;
+                next = armor!.NextBlock();
+            }
+
+            if (next is not null && (next != "PGP SIGNATURE" || first != ArmorKind.Signature))
+            {
+                throw new PgpException(PgpFailure.MalformedMessage, $"A detached signature file holds a {next} block beside another (RFC 9580 §10.4).");
+            }
         }
+        while (next is not null);
 
         if (sigs.Count == 0)
         {
@@ -112,16 +153,35 @@ public static partial class PgpMessageReader
 
         Scratch.Return(buf);
 
-        var result = new PgpReadResult();
+        var result = new PgpReadResult { SignaturePackets = packets, IgnoredPublicKeyBlocks = keyBlocks };
+        PgpCertificateSet given = MessageProcessor.Given(options);
         for (int i = 0; i < sigs.Count; i++)
         {
             // draft-koch-librepgp §5.2.4: a detached version 5 signature covers six zero octets in place of a literal packet's fields.
             byte[]? digest = hashers[i]?.FinishOrNull(sigs[i].Version, sigs[i].SignedHeader.Span, new byte[6]);
             hashers[i]?.Dispose();
-            result.SignatureList.Add(SignatureChecker.Check(sigs[i], digest, options.Certificates, policy, options.Now));
+            result.SignatureList.Add(SignatureChecker.Check(sigs[i], digest, options.Certificates, policy, options.Now, acceptUnintended: options.AcceptUnintendedRecipient, given: given));
         }
 
         return result;
+    }
+
+    // Other tools read a block by its packets whatever its label says, and would show a message relabelled as keys. So a block that is passed over as keys
+    // holds nothing but what a public key is made of (RFC 9580 §10.1); packets are told apart by their type only.
+    private static void RequirePublicKeyPackets(Stream block, OpenPgpLimits? limits)
+    {
+        using var reader = new PacketReader(block, limits, leaveOpen: true);
+        PacketFrame? f;
+        while ((f = reader.ReadFrame()) is not null)
+        {
+            if (f.Tag is not (PacketTag.PublicKey or PacketTag.PublicSubkey or PacketTag.UserId or PacketTag.UserAttribute or PacketTag.Signature or PacketTag.Trust
+                or PacketTag.Marker or PacketTag.Padding) && (byte)f.Tag < 40)
+            {
+                throw new PgpException(PgpFailure.MalformedMessage, "A PGP PUBLIC KEY BLOCK in a detached signature file holds something other than public keys.");
+            }
+
+            f.Body.CopyTo(Stream.Null);
+        }
     }
 
     private static PgpHashAlgorithm HashOrNull(SignaturePacket s) => s.Hash;
@@ -464,8 +524,8 @@ internal sealed class MessageProcessor : IDisposable
         var pkesks = new List<PublicKeyEncryptedSessionKeyPacket>();
         var skesks = new List<SymmetricKeyEncryptedSessionKeyPacket>();
         var ops = new List<OpsEntry>();
-        var prefix = new List<PrefixEntry>();
-        var prefixPending = new List<SignaturePacket>();
+        // Signatures that stand before what they sign (RFC 9580 §10.3, "Signature Packet, OpenPGP Message") hash the literal data of this layer or of one below it.
+        int prefixStart = _prefix.Count;
         bool layerLiteral = false;
         bool terminal = false;
         PacketFrame? f;
@@ -533,7 +593,11 @@ internal sealed class MessageProcessor : IDisposable
                             break;
                         }
 
+                        // Signatures inside this layer are read in the context of the keys that opened it (RFC 9580 §5.2.3.36).
+                        IReadOnlyList<byte[]>? outer = _openedFor;
+                        _openedFor = _justOpenedFor;
                         ProcessLayer(plain, depth + 1);
+                        _openedFor = outer;
                         pkesks.Clear();
                         skesks.Clear();
                         terminal = true;
@@ -562,24 +626,25 @@ internal sealed class MessageProcessor : IDisposable
 
                 case PacketTag.Signature:
                     {
+                        _r.SignaturePackets++;
                         if (f.ReadPacket() is not SignaturePacket sig)
                         {
                             break;
                         }
 
-                        if (!layerLiteral && ops.Count == 0)
+                        if (!layerLiteral && !terminal)
                         {
                             SignatureChecker.RequireCount(++_hashedSignatures);
-                            prefixPending.Add(sig);
+                            _prefix.Add(new PrefixEntry { Sig = sig, Hasher = new SigHasher(sig.Hash, sig.Salt.Span, sig.Type == SignatureType.Text) });
                         }
                         else
                         {
-                            if (ops.Count == 0 && prefix.Count == 0)
+                            if (ops.Count == 0)
                             {
-                                throw new PgpException(PgpFailure.MalformedMessage, "A signature follows the literal data without a one-pass header (RFC 9580 §10.3).");
+                                throw new PgpException(PgpFailure.MalformedMessage, "A signature follows the signed data without a one-pass header (RFC 9580 §10.3).");
                             }
 
-                            Finish(sig, ops, prefix);
+                            Finish(sig, ops);
                         }
 
                         break;
@@ -599,13 +664,7 @@ internal sealed class MessageProcessor : IDisposable
 
                         layerLiteral = true;
                         _sawLiteral = true;
-                        foreach (SignaturePacket ps in prefixPending)
-                        {
-                            prefix.Add(new PrefixEntry { Sig = ps, Hasher = new SigHasher(ps.Hash, ps.Salt.Span, ps.Type == SignatureType.Text) });
-                        }
-
-                        prefixPending.Clear();
-                        CopyLiteral(f, ops, prefix);
+                        CopyLiteral(f, ops);
                         break;
                     }
 
@@ -639,10 +698,14 @@ internal sealed class MessageProcessor : IDisposable
             throw new PgpException(PgpFailure.MalformedMessage, "Session key packets are not followed by encrypted data (RFC 9580 §10.3).");
         }
 
-        foreach (PrefixEntry pe in prefix)
+        for (int i = prefixStart; i < _prefix.Count; i++)
         {
-            pe.Hasher.Dispose();
+            using SigHasher hasher = _prefix[i].Hasher;
+            SignaturePacket sig = _prefix[i].Sig;
+            Report(sig, _sawLiteral ? hasher.FinishOrNull(sig.Version, sig.SignedHeader.Span, SignatureEngine.LiteralMeta(_r.LiteralFormat, _r.LiteralFileName, _r.LiteralDate)) : null);
         }
+
+        _prefix.RemoveRange(prefixStart, _prefix.Count - prefixStart);
     }
 
     // Each session-key packet can cost a private-key operation or a key derivation, so the count is bounded before any is tried (RFC 9580 §13).
@@ -654,7 +717,7 @@ internal sealed class MessageProcessor : IDisposable
         }
     }
 
-    private void Finish(SignaturePacket sig, List<OpsEntry> ops, List<PrefixEntry> prefix)
+    private void Finish(SignaturePacket sig, List<OpsEntry> ops)
     {
         byte[]? digest = null;
         foreach (OpsEntry e in ops)
@@ -673,19 +736,16 @@ internal sealed class MessageProcessor : IDisposable
             break;
         }
 
-        if (digest is null)
-        {
-            foreach (PrefixEntry p in prefix)
-            {
-                if (ReferenceEquals(p.Sig, sig))
-                {
-                    digest = p.Hasher.FinishOrNull(sig.Version, sig.SignedHeader.Span, SignatureEngine.LiteralMeta(_r.LiteralFormat, _r.LiteralFileName, _r.LiteralDate));
-                }
-            }
-        }
-
-        _r.SignatureList.Add(SignatureChecker.Check(sig, digest, CertificatePool(), _policy, _o.Now));
+        Report(sig, digest);
     }
+
+    private void Report(SignaturePacket sig, byte[]? digest) =>
+        _r.SignatureList.Add(SignatureChecker.Check(sig, digest, CertificatePool(), _policy, _o.Now, _openedFor, _o.AcceptUnintendedRecipient, _given ??= Given(_o)));
+
+    private PgpCertificateSet? _given;
+
+    // Every certificate the call was given: a revocation in any of them counts.
+    internal static PgpCertificateSet Given(PgpReadOptions o) => new(o.Certificates, o.SecretKeys, o.ExternalKeys.Select(static k => k.Key.Certificate));
 
     private IReadOnlyList<PgpCertificate> CertificatePool() =>
         _o.SecretKeys.Count == 0 ? _o.Certificates : [.. _o.Certificates, .. _o.SecretKeys];
@@ -705,7 +765,7 @@ internal sealed class MessageProcessor : IDisposable
         return sig.IssuerKeyId is not { } id || id.Span.SequenceEqual(op.KeyId.Span);
     }
 
-    private void CopyLiteral(PacketFrame f, List<OpsEntry> ops, List<PrefixEntry> prefix)
+    private void CopyLiteral(PacketFrame f, List<OpsEntry> ops)
     {
         Stream body = f.Body;
         LiteralDataHeader h = LiteralDataHeader.Read(body);
@@ -721,7 +781,7 @@ internal sealed class MessageProcessor : IDisposable
                 e.Hasher.Append(buf.AsSpan(0, n));
             }
 
-            foreach (PrefixEntry p in prefix)
+            foreach (PrefixEntry p in _prefix)
             {
                 p.Hasher.Append(buf.AsSpan(0, n));
             }
@@ -734,7 +794,7 @@ internal sealed class MessageProcessor : IDisposable
 
     // ---- compression ----
 
-    private static Stream OpenCompressed(PacketFrame f)
+    internal static Stream OpenCompressed(PacketFrame f)
     {
         Stream body = f.Body;
         int algo = body.ReadByte();
@@ -768,7 +828,18 @@ internal sealed class MessageProcessor : IDisposable
     /// not be unwrapped (bad padding, bad checksum, failed key unwrap): it is replaced by a secret substitute of the right size, the same every time
     /// for the same packet and private key, and sent through the same check as every recovered key, so a failed recovery and a wrong recovered key end in the same failure after the same steps (RFC 9580 §13.5).
     /// </summary>
-    private readonly record struct Candidate(SymmetricAlgorithm? Cipher, byte[] Key, bool Decoy = false, byte[]? Substitute = null);
+    private readonly record struct Candidate(SymmetricAlgorithm? Cipher, byte[] Key, bool Decoy = false, byte[]? Substitute = null, byte[]? Recipient = null);
+
+    // The signature-first signatures waiting for their data, over all layers that are open.
+    private readonly List<PrefixEntry> _prefix = [];
+
+    // The primary fingerprints of the caller's keys that opened the encryption layer around what is being read: null outside encryption, empty when a
+    // password or a supplied session key opened it. _justOpenedFor carries the answer for the layer OpenEncrypted has just opened.
+    private IReadOnlyList<byte[]>? _openedFor;
+    private IReadOnlyList<byte[]> _justOpenedFor = [];
+
+    private void OpenedWith(List<Candidate> candidates, byte[] key) =>
+        _justOpenedFor = [.. candidates.Where(c => c.Recipient is not null && CryptographicOperations.FixedTimeEquals(c.Key, key)).Select(c => c.Recipient!)];
 
     // Signatures that hash the content, over all layers of the message.
     private int _hashedSignatures;
@@ -947,7 +1018,7 @@ internal sealed class MessageProcessor : IDisposable
                     if (rec is { } r)
                     {
                         recovered = true;
-                        list.Add(new Candidate(r.Cipher, r.Key, Substitute: SubstituteKey(tried, p)));
+                        list.Add(new Candidate(r.Cipher, r.Key, Substitute: SubstituteKey(tried, p), Recipient: cert.Primary.Fingerprint));
                     }
                 }
             }
@@ -969,7 +1040,7 @@ internal sealed class MessageProcessor : IDisposable
                 if (rec is { } r)
                 {
                     recovered = true;
-                    list.Add(new Candidate(r.Cipher, r.Key, Substitute: SubstituteKey(tried, p)));
+                    list.Add(new Candidate(r.Cipher, r.Key, Substitute: SubstituteKey(tried, p), Recipient: external.Key.Certificate.Primary.Fingerprint));
                 }
             }
 
@@ -1274,6 +1345,7 @@ internal sealed class MessageProcessor : IDisposable
                 continue;
             }
 
+            OpenedWith(candidates, c.Key);
             _r.SessionKey = (byte[])c.Key.Clone();
             _r.SessionKeyCipher = cipher;
             return new AeadChunkReader(new PrefixStream(window, body), framing);
@@ -1286,7 +1358,8 @@ internal sealed class MessageProcessor : IDisposable
     private SedDecryptStream OpenSed(Stream body, List<Candidate> candidates)
     {
         byte[] head = ReadUpTo(body, 18);
-        foreach (Candidate c in Resolve(candidates, null))
+        candidates = Resolve(candidates, null);
+        foreach (Candidate c in candidates)
         {
             if (c.Cipher is not { } cipher || !Supported(cipher) || c.Key.Length != PgpAlgorithms.KeySize(cipher))
             {
@@ -1296,6 +1369,7 @@ internal sealed class MessageProcessor : IDisposable
             SedDecryptStream? s = SedDecryptStream.TryOpen(head, body, cipher, c.Key);
             if (s is not null)
             {
+                OpenedWith(candidates, c.Key);
                 _r.SessionKey = (byte[])c.Key.Clone();
                 _r.SessionKeyCipher = cipher;
                 return s;
@@ -1320,7 +1394,8 @@ internal sealed class MessageProcessor : IDisposable
         var trials = new List<Seipd1Trial>();
         try
         {
-            foreach (Candidate c in Resolve(candidates, null))
+            candidates = Resolve(candidates, null);
+            foreach (Candidate c in candidates)
             {
                 if (c.Cipher is not { } cipher || !Supported(cipher) || c.Key.Length != PgpAlgorithms.KeySize(cipher) || head.Length < PgpAlgorithms.BlockSize(cipher) + 2)
                 {
@@ -1380,6 +1455,7 @@ internal sealed class MessageProcessor : IDisposable
                     continue;
                 }
 
+                OpenedWith(candidates, trial.Key);
                 _r.SessionKey = (byte[])trial.Key.Clone();
                 _r.SessionKeyCipher = trial.Cipher;
                 _r.CheckedBeforeRelease = true;

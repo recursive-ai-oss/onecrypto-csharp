@@ -17,7 +17,7 @@ namespace RecursiveAI.OneCrypto.Primitives;
 /// low-order components do not cancel (only the cofactored equation [8][S]B = [8]R + [8][k]A would pass them) are rejected.
 /// This is the behaviour of the widely deployed reference implementations, except that non-canonical A is also rejected as the
 /// RFC requires. Verification is not batchable and does not accept everything ZIP-215 does.</para>
-/// <para><b>Constant time.</b> Signing and key derivation never branch on, index by or stop early on secret data (see the
+/// <para><b>How secrets are handled.</b> Signing and key derivation never branch on, index by or stop early on secret data (see the
 /// remarks on <see cref="Ed25519PrivateKey"/>); verification works on public data only and is variable time.</para>
 /// </remarks>
 public static class Ed25519
@@ -323,7 +323,7 @@ public sealed class Ed25519PublicKey
 /// runtime cannot promise that no other copy of a secret exists; this narrows the window, it does not close it.
 /// </summary>
 /// <remarks>
-/// <b>Constant time.</b> The secret scalar and the nonce only ever meet fixed-width limb arithmetic with masks. [scalar]B
+/// <b>How secrets are handled.</b> The secret scalar and the nonce only ever meet fixed-width limb arithmetic with masks. [scalar]B
 /// recodes the scalar into signed 4-bit digits and, for each digit, reads every entry of the table row and keeps one with a
 /// mask, so neither the memory addresses nor the sequence of group operations depend on the scalar. The group law is
 /// complete, so no case is special. Hashing uses the platform's SHA-512.

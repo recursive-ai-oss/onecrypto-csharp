@@ -120,7 +120,10 @@ public class OpenSslInteropTests
     {
         OpenSslTool.RequireOrSkip();
         string dir = Dir("ocsp-a");
-        IssuanceKit.Write(dir, "index.txt", IndexLine(W.Good, false) + IndexLine(W.Revoked, true));
+        // The responder answers by the real clock, and the answer must speak for a certificate that has not expired by then.
+        Certificate current = W.Intermediate.Issue(PublicKeyInfo.FromAsymmetricAlgorithm(W.LeafKey), DistinguishedName.Create((KnownOids.CommonName, "good.test")),
+            new CertificateIssueOptions { Profile = CertificateProfile.TlsClient, NotBefore = World.T0.AddDays(-1), Validity = TimeSpan.FromDays(398) });
+        IssuanceKit.Write(dir, "index.txt", IndexLine(current, false) + IndexLine(W.Revoked, true));
         string ca = IssuanceKit.Write(dir, "ca.pem", W.Intermediate.Certificate.ToPem());
         string key = IssuanceKit.Write(dir, "ca.key", W.InterKey.ExportPkcs8PrivateKeyPem());
         int port = FreePort();
@@ -132,7 +135,7 @@ public class OpenSslInteropTests
         var uri = new Uri($"http://127.0.0.1:{port}/");
         OcspQueryOptions Opts() => new() { ResponderUri = uri, Method = method, UseNonce = nonce, RequireNonce = nonce };
 
-        OcspQueryResult good = await client.QueryAsync(W.Good, W.Intermediate.Certificate, Opts());
+        OcspQueryResult good = await client.QueryAsync(current, W.Intermediate.Certificate, Opts());
         Assert.True(good.Outcome == OcspOutcome.Answered, good.Reason + " " + responder.Log);
         Assert.Equal(OcspCertStatus.Good, good.Answer!.Status);
         Assert.Equal(nonce ? OcspNonceStatus.Matched : OcspNonceStatus.NotSent, good.Nonce);
@@ -145,7 +148,7 @@ public class OpenSslInteropTests
         Assert.Equal(OcspCertStatus.Unknown, unknown.Answer!.Status);
 
         // What came back is also acceptable to our validator: signed by the issuing CA, current now.
-        ValidationReport report = Validate(W.Good, good.Basic!);
+        ValidationReport report = Validate(current, good.Basic!);
         Assert.True(report.IsValid, report.ToString() + " " + string.Join("; ", report.SelectedPath?.Certificates.Select(c => c.Revocation.Reason) ?? []));
         Assert.Equal(RevocationStatus.Good, report.SelectedPath!.Certificates[^1].Revocation.Status);
         Assert.Equal(ValidationVerdict.Invalid, Validate(W.Revoked, revoked.Basic!).Verdict);

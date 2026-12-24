@@ -7,7 +7,7 @@ namespace RecursiveAI.OneCrypto.Primitives;
 /// X448 Diffie-Hellman on Curve448 (RFC 7748 sections 5 and 6.2). The scalar is clamped as the RFC says.
 /// </summary>
 /// <remarks>
-/// <b>Constant time.</b> The Montgomery ladder performs the same 448 steps for every scalar and swaps its two working points
+/// <b>How secrets are handled.</b> The Montgomery ladder performs the same 448 steps for every scalar and swaps its two working points
 /// with a mask taken from the scalar bit, never a branch or an index. The field arithmetic is straight-line code on fixed-width
 /// limbs, and the final inversion is a fixed exponentiation chain.
 /// </remarks>
@@ -80,7 +80,7 @@ public static class X448
     {
         Ed448.CheckLength(privateKey, KeySize, nameof(privateKey));
         Ed448.CheckLength(publicKey, KeySize, nameof(publicKey));
-        // Same result as ScalarMult with u = 5, but through the constant-time fixed-base table of Ed448. RFC 7748 section 4.2
+        // Same result as ScalarMult with u = 5, but through the fixed-base table, scanned whole of Ed448. RFC 7748 section 4.2
         // gives the 4-isogeny from edwards448 to Curve448, (x, y) to u = y^2 / x^2; it maps the Ed448 base point to the Curve448
         // base point (up to sign, which u ignores), and being a group homomorphism it maps [k]B to [k]P. B has order L, so the
         // scalar can be reduced modulo L first, which also keeps it inside the table's recoding range.

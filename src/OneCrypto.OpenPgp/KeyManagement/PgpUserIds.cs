@@ -21,7 +21,17 @@ public static class PgpUserIds
         ArgumentNullException.ThrowIfNull(cert);
         ArgumentNullException.ThrowIfNull(userId);
         ArgumentNullException.ThrowIfNull(authorities);
-        if (!cert.Primary.StateAt(at).IsValid)
+        return IsCertified(cert, userId, authorities, at, addrSpecOnly, []);
+    }
+
+    // given: the certificates of the call that may include other copies of cert, whose revocations count.
+    internal static bool IsCertified(PgpCertificate cert, string userId, IReadOnlyList<PgpCertificate> authorities, DateTimeOffset at, bool addrSpecOnly,
+        IReadOnlyList<PgpCertificate> given)
+    {
+        // Every certificate of the call, the authorities among them: a revocation in any of them counts.
+        var set = new PgpCertificateSet([cert], given, authorities);
+        cert = set.Judged(cert);
+        if (!cert.Primary.Evaluate(at, out _, set).IsValid)
         {
             return false;
         }
@@ -31,7 +41,11 @@ public static class PgpUserIds
         // the framing of the covered key follows each signature's version (RFC 9580 §5.2.4)
         byte[] PkFor(SignaturePacket s) => s.Version == target.Version ? pk : SignatureEngine.KeyInput(target, s.Version);
         long now = at.ToUnixTimeSeconds();
-        foreach (UserComponent u in cert.Transferable.Users)
+
+        // The checks here are limited like those of a judgement; one left unmade never certifies, and counts as a revocation.
+        var judgement = new PgpJudgement(cert.CheckLimit);
+        bool Charge(PgpKey signer) => judgement.TryCharge(signer.CheckCost);
+        foreach (UserComponent u in cert.Users)
         {
             if (u.Identity is not UserIdPacket id || !Matches(id.Text, userId, addrSpecOnly))
             {
@@ -40,7 +54,7 @@ public static class PgpUserIds
 
             byte[] uid = SignatureEngine.UserIdInput(u.Identity);
             bool selfRevoked = u.Signatures.Any(s => s.Type == SignatureType.CertificationRevocation && (s.CreationTime ?? 0) <= now
-                && PgpKeyEditor.IssuedBy(s, target) && PgpKeyEditor.Verifies(s, target, pk, uid));
+                && PgpKeyEditor.IssuedBy(s, target) && (!Charge(cert.Primary) || PgpKeyEditor.Verifies(s, target, pk, uid)));
             if (selfRevoked)
             {
                 continue;
@@ -53,19 +67,19 @@ public static class PgpUserIds
                 {
                     bool isCert = s.Type is SignatureType.GenericCertification or SignatureType.PersonaCertification or SignatureType.CasualCertification or SignatureType.PositiveCertification;
                     long t = s.CreationTime ?? 0;
-                    if (!isCert || t > now || (s.ExpirationSeconds is { } e and > 0 && t + e <= now) || !PgpKeyEditor.IssuedBy(s, ak) || !PgpKeyEditor.Verifies(s, ak, PkFor(s), uid))
+                    if (!isCert || t > now || (s.ExpirationSeconds is { } e and > 0 && t + e <= now) || !PgpKeyEditor.IssuedBy(s, ak) || !Charge(authority.Primary) || !PgpKeyEditor.Verifies(s, ak, PkFor(s), uid))
                     {
                         continue;
                     }
 
-                    PgpKeyState state = authority.Primary.StateAt(at);
+                    PgpKeyState state = set.Judged(authority).Primary.Evaluate(at, out _, set);
                     if (!state.IsValid || (state.Usage & PgpKeyUsage.Certify) == 0)
                     {
                         continue;
                     }
 
                     bool revoked = u.Signatures.Any(r => r.Type == SignatureType.CertificationRevocation && (r.CreationTime ?? 0) >= t && (r.CreationTime ?? 0) <= now
-                        && PgpKeyEditor.IssuedBy(r, ak) && PgpKeyEditor.Verifies(r, ak, PkFor(r), uid));
+                        && PgpKeyEditor.IssuedBy(r, ak) && (!Charge(authority.Primary) || PgpKeyEditor.Verifies(r, ak, PkFor(r), uid)));
                     if (!revoked)
                     {
                         return true;

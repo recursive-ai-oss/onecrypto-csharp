@@ -35,6 +35,16 @@ Reports one `CmsCheck` per rule (rule name, status, reason, RFC section), and ne
 | `policy` | `CryptoPolicy` (default `Standard`) on the imprint hash and the token signature at genTime, or at `ReferenceTime` when the caller passes one |
 | `trust` | `NotApplicable` without `TrustAnchors`. With anchors, the authority's certificate goes through `PathValidator` as of the token's genTime (time-stamping EKU required, the token's and `ExtraCertificates` as the pool, `Revocation` data if supplied): `Failed` when no path validates, `Warning` when it does but revocation of the certificate is not known good (offline is never reported as plain `Passed`), `Passed` when the revocation data says good |
 
+**Trusted certificates in the authority's path.** An authority that is itself a trust anchor, and an anchor that another certificate issued, are read like every other certificate of the path: supplied data that shows one revoked counts, under the same reasons, and so does data that names it as revoked when no certificate at hand is shown to have issued it ([validation.md](validation.md)). A self-signed root is not looked up. Otherwise a list or response is read only when a key at hand, of the issuer's name, of a list issuer the certificate names, or of a responder the issuer certified, signed it. The policy, its FIPS mode and, in AdES validation, the path limits are the caller's. The signature checks that find out who signed the supplied data share one budget per time-stamp (`MaxSignatureChecks`, 1,024 by default), each made once and the key named by the authorityKeyIdentifier first; when it, or a limit of a path validation made here, is reached, `trust` is not `Passed` and the reason says so.
+
+**Revocation reported after the token.** The path is validated as of genTime, which reads the data that existed then: what was issued after the data time (`RevocationDataTime`, else genTime) is left out of this step. Every supplied CRL and OCSP response that names a certificate of that path is also read as of its own issue, and `trust` is `Failed` when one of them revokes it in a way that reaches back to the token, or names it as revoked and cannot be used (RFC 3161 §4; EN 319 102-1 §5.4):
+
+* for the authority's certificate, every revocation except one whose entry states `unspecified`, `affiliationChanged`, `superseded` or `cessationOfOperation` and is dated after genTime. An entry without a reason code invalidates the authority's tokens;
+* for a CA above it, a revocation dated at or before genTime, or for compromise or no stated reason;
+* a hold, unless later data shows it lifted (RFC 5280 §5.3.1).
+
+In XAdES, CAdES and PAdES, a later time-stamp that is itself good and covers the token proves it existed at that time, and a revocation dated after that time does not reach it.
+
 `IsValid` means no rule failed or went undecided; it means the authority is trusted only when anchors were supplied and `trust` passed or warned. A token made without certReq has no
 certificate in it, and the report says `tsa-certificate` is undecided until the caller passes it in `ExtraCertificates`. A bare token
 (a ContentInfo) is accepted as an answer, with a warning.

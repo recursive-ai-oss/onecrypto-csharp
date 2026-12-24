@@ -1,5 +1,7 @@
 using System.Security.Cryptography;
+using RecursiveAI.OneCrypto.Asn1;
 using RecursiveAI.OneCrypto.OpenPgp.Packets;
+using RecursiveAI.OneCrypto.Validation;
 
 namespace RecursiveAI.OneCrypto.OpenPgp;
 
@@ -33,19 +35,42 @@ public enum PgpKeyUsage
 /// <param name="ExpiresAt">When the key expires, or null if it does not.</param>
 public sealed record PgpKeyState(bool IsValid, string? Reason, PgpKeyUsage Usage, DateTimeOffset? ExpiresAt);
 
+// What one judgement of a certificate has spent.
+internal sealed class PgpJudgement(int limit)
+{
+    internal int Limit { get; } = limit;
+    internal int Spent { get; private set; }
+    internal int OthersCost { get; set; }
+    internal bool PrimaryCharged { get; set; }
+    internal bool PrimaryOthers { get; set; }
+    internal bool Exhausted { get; set; }
+
+    // What designated revocations of a joined certificate have spent of their own allowance.
+    internal int AllowanceCost { get; set; }
+
+    // Some key was not judged because of the limit.
+    internal bool Refused { get; set; }
+
+    internal bool TryCharge(int cost)
+    {
+        if (cost > Limit - Spent)
+        {
+            return false;
+        }
+
+        Spent += cost;
+        return true;
+    }
+}
+
 /// <summary>One key packet of a certificate, the primary key or a subkey, with the signatures that bind it.</summary>
 public sealed class PgpKey
 {
     private readonly object _gate = new();
-    private IReadOnlyList<SignaturePacket>? _bindings;
-    private IReadOnlyList<SignaturePacket>? _revocations;
-    private IReadOnlyList<(SignaturePacket Signature, string Why)>? _unchecked;
-    private IReadOnlyList<SignaturePacket>? _designated;
-    private List<(byte Algorithm, byte[] Fingerprint)>? _revokers;
+    private Checked? _own;
+    private Checked? _others;
+    private int _rsaCost;
     private readonly Dictionary<(SignaturePacket, KeyPacket), (bool? Made, string? Why)> _checked = [];
-    private readonly Dictionary<SignaturePacket, List<SignaturePacket>> _uidRevocations = [];
-    private readonly Dictionary<SignaturePacket, SignaturePacket> _backSignatures = [];
-    private readonly HashSet<SignaturePacket> _fromUserId = [];
 
     internal PgpKey(PgpCertificate certificate, KeyPacket packet, bool isPrimary, IReadOnlyList<SignaturePacket> signatures)
     {
@@ -90,183 +115,362 @@ public sealed class PgpKey
     {
         try
         {
-            return (SignatureEngine.VerifyDigest(signer, s, SignatureEngine.Digest(s, parts)), null);
+            bool made = SignatureEngine.VerifyDigest(signer, s, SignatureEngine.Digest(s, parts));
+
+            // A key that is refused verifies nothing, which says nothing about the signature.
+            return !made && Refused(signer) is { } why ? (null, why) : (made, null);
         }
-        catch (PgpException e)
+        catch (Exception e) when (e is PgpException or CryptographicException or ArgumentException or AlgorithmNotSupportedException)
         {
             return (null, e.Message);
         }
     }
 
-    /// <summary>RFC 9580 §10.1: the signatures that bind this key and carry its flags and expiry, already verified by the primary key.</summary>
-    private IReadOnlyList<SignaturePacket> Bindings()
+    // What the signature checks over this key found, and what they cost.
+    internal sealed class Checked(int limit)
     {
-        lock (_gate)
-        {
-            if (_bindings is not null)
-            {
-                return _bindings;
-            }
+        internal readonly int Limit = limit;
+        internal readonly List<SignaturePacket> Bindings = [];
+        internal readonly List<SignaturePacket> Revocations = [];
+        internal readonly List<(SignaturePacket Signature, string Why)> Unchecked = [];
+        internal readonly Dictionary<UserComponent, List<SignaturePacket>> UserIdRevocations = [];
+        internal readonly Dictionary<SignaturePacket, UserComponent> FromUserId = [];
+        internal readonly Dictionary<SignaturePacket, SignaturePacket> BackSignatures = [];
+        // Keys named by a self-signature that could not be checked: not revokers, but a revocation by one of them is reported.
+        internal readonly List<byte[]> UncheckedRevokers = [];
 
-            KeyPacket primary = Certificate.Primary.Packet;
-            byte[] pk = SignatureEngine.KeyInput(primary);
-            var good = new List<SignaturePacket>();
-            if (IsPrimary)
-            {
-                foreach (SignaturePacket s in Certificate.Transferable.DirectSignatures)
-                {
-                    if (s.Type == SignatureType.DirectKey && Usable(s) && Verifies(s, primary, pk))
-                    {
-                        good.Add(s);
-                    }
-                }
+        // The signatures come from several certificates, so those that do not check have an allowance of their own wherever they stand.
+        internal bool Joined;
+        internal int Cost;
+        internal int Failed;
+        internal int JunkChecks;
+        internal int JunkCost;
 
-                foreach (UserComponent u in Certificate.Transferable.Users)
-                {
-                    byte[] uid = SignatureEngine.UserIdInput(u.Identity);
-                    var revs = new List<SignaturePacket>();
-                    var certs = new List<SignaturePacket>();
-                    foreach (SignaturePacket s in u.Signatures)
-                    {
-                        if (s.Type is SignatureType.GenericCertification or SignatureType.PersonaCertification or SignatureType.CasualCertification or SignatureType.PositiveCertification
-                            && Usable(s) && Verifies(s, primary, pk, uid))
-                        {
-                            certs.Add(s);
-                        }
-                        else if (s.Type == SignatureType.CertificationRevocation && Usable(s) && Verifies(s, primary, pk, uid))
-                        {
-                            revs.Add(s);
-                        }
-                    }
-
-                    foreach (SignaturePacket c in certs)
-                    {
-                        good.Add(c);
-                        _fromUserId.Add(c);
-                        _uidRevocations[c] = revs;
-                    }
-                }
-            }
-            else
-            {
-                byte[] sk = SignatureEngine.KeyInput(Packet);
-                foreach (SignaturePacket s in Signatures)
-                {
-                    if (s.Type != SignatureType.SubkeyBinding || !Usable(s) || WeakForPostQuantum(s) || !Verifies(s, primary, pk, sk))
-                    {
-                        continue;
-                    }
-
-                    // RFC 9580 §5.2.1.8 / §10.1: a signing-capable subkey proves it consents with an embedded primary key binding signature made by the subkey.
-                    bool signs = s.KeyFlags is { Length: > 0 } f && (f.Span[0] & 2) != 0;
-                    if (signs)
-                    {
-                        SignaturePacket? back = s.EmbeddedSignatures.FirstOrDefault(e => e.Type == SignatureType.PrimaryKeyBinding && Usable(e) && Verifies(e, Packet, pk, sk));
-                        if (back is null)
-                        {
-                            continue;
-                        }
-
-                        _backSignatures[s] = back;
-                    }
-
-                    good.Add(s);
-                }
-            }
-
-            _bindings = good;
-            return good;
-        }
+        // A check did not fit, or too many failed: what was left unread may revoke or restrict the key.
+        internal bool Limited;
     }
 
-    private IReadOnlyList<SignaturePacket> Revocations()
+    // Signatures over one key that may fail before the rest are left unread.
+    private const int MaxFailedChecks = 256;
+
+    // Signatures of one list that name only other keys and are tried all the same.
+    private const int MaxOtherIssuerChecks = 32;
+
+    internal const string RevokedReason = "The key is revoked.";
+    internal const string LimitReason = "The signature check limit of the certificate was reached, so the key is not judged.";
+
+    // What one check with this key costs (see SignatureBudget); a signature longer than an RSA modulus is refused without arithmetic.
+    private int CostOf(SignaturePacket? s)
     {
-        lock (_gate)
+        if (Packet.Algorithm is not (PublicKeyAlgorithm.Rsa or PublicKeyAlgorithm.RsaSignOnly) || !Packet.Material.IsKnown || Packet.Material.Values.Count < 2)
         {
-            if (_revocations is not null)
+            return 1;
+        }
+
+        ReadOnlySpan<byte> n = Packet.Material.Values[0].Span.TrimStart((byte)0);
+        if (s is not null && s.Material.IsKnown && s.Material.Values.Count > 0 && s.Material.Values[0].Length > n.Length)
+        {
+            return 1;
+        }
+
+        if (_rsaCost == 0)
+        {
+            byte[] key = DerWriter.Sequence(DerWriter.UnsignedInteger(n), DerWriter.UnsignedInteger(Packet.Material.Values[1].Span));
+            byte[] spki = DerWriter.Sequence(DerWriter.Sequence(DerWriter.Oid(KnownOids.RsaEncryption), DerWriter.Null()), DerWriter.Tlv(0x03, [0, .. key]));
+            _rsaCost = PublicKeyInfo.TryParse(spki, out PublicKeyInfo? info) ? SignatureBudget.Units(info!, n.Length, 0) : 1;
+        }
+
+        return _rsaCost;
+    }
+
+    internal int CheckCost => CostOf(null);
+
+    // One check charged to the tally; false when it failed or was not made. named is false for a signature that names only other keys: running out
+    // on one of those leaves the key as its own signatures say.
+    private static bool Check(Checked tally, bool named, bool onUserId, SignaturePacket s, PgpKey signer, ReadOnlyMemory<byte>[] parts, out string? notMade)
+    {
+        notMade = null;
+        if (tally.Limited)
+        {
+            return false;
+        }
+
+        int cost = signer.CostOf(s);
+        if (tally.Failed >= MaxFailedChecks || cost > tally.Limit - tally.Cost)
+        {
+            tally.Limited = true;
+            return false;
+        }
+
+        tally.Cost += cost;
+        (bool? made, notMade) = TryVerify(s, signer.Packet, parts);
+        if (named && (made == false || (made is null && tally.Joined)))
+        {
+            // Anyone can append User IDs with signatures that do not check, or anything at all to a copy of a certificate: up to an allowance of
+            // their own they cost the certificate nothing.
+            if ((onUserId || tally.Joined) && tally.JunkChecks < tally.Limit && cost <= (2L * tally.Limit) - tally.JunkCost)
             {
-                return _revocations;
+                tally.Cost -= cost;
+                tally.JunkCost += cost;
+                tally.JunkChecks++;
+            }
+            else if (made == false)
+            {
+                tally.Failed++;
+            }
+        }
+
+        return made == true;
+    }
+
+    // RFC 9580 §5.2.3.35: true when an issuer subpacket names the primary key, or there is none.
+    private bool NamesPrimaryOrNobody(SignaturePacket s)
+    {
+        KeyPacket primary = Certificate.Primary.Packet;
+        byte[] fingerprint = primary.GetFingerprint();
+        byte[] keyId = primary.GetKeyId();
+        bool silent = true;
+        foreach (SubpacketArea area in new[] { s.HashedSubpackets, s.UnhashedSubpackets })
+        {
+            foreach (SignatureSubpacket p in area.FindAll(SubpacketType.IssuerFingerprint))
+            {
+                silent = false;
+                if (p.Data.Length > 1 && p.Data.Span[1..].SequenceEqual(fingerprint))
+                {
+                    return true;
+                }
             }
 
-            KeyPacket primary = Certificate.Primary.Packet;
-            byte[] pk = SignatureEngine.KeyInput(primary);
-            var good = new List<SignaturePacket>();
-            var unchecked_ = new List<(SignaturePacket, string)>();
-            SignatureType type = IsPrimary ? SignatureType.KeyRevocation : SignatureType.SubkeyRevocation;
-            ReadOnlyMemory<byte>[] parts = IsPrimary ? [pk] : [pk, SignatureEngine.KeyInput(Packet)];
-            foreach (SignaturePacket s in IsPrimary ? Certificate.Transferable.DirectSignatures : Signatures)
+            foreach (SignatureSubpacket p in area.FindAll(SubpacketType.IssuerKeyId))
             {
-                if (s.Type != type || !Usable(s))
+                silent = false;
+                if (p.Data.Span.SequenceEqual(keyId))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return silent;
+    }
+
+    // The signatures of the certificate's own that bear on this key: those naming the primary key or nobody (named), or those naming only other keys.
+    private Checked Walk(int limit, bool named)
+    {
+        var tally = new Checked(limit) { Joined = Certificate.IsJoined };
+        PgpKey primary = Certificate.Primary;
+        byte[] pk = SignatureEngine.KeyInput(primary.Packet);
+        ReadOnlyMemory<byte>[] parts = IsPrimary ? [pk] : [pk, SignatureEngine.KeyInput(Packet)];
+        IReadOnlyList<SignaturePacket> list = IsPrimary ? Certificate.Transferable.DirectSignatures : Signatures;
+
+        IEnumerable<SignaturePacket> Candidates(IReadOnlyList<SignaturePacket> from, Func<SignaturePacket, bool> wanted)
+        {
+            IEnumerable<SignaturePacket> found = from.Where(s => wanted(s) && Usable(s) && NamesPrimaryOrNobody(s) == named);
+            return named ? found : found.Take(MaxOtherIssuerChecks);
+        }
+
+        // Revocations are read first, so that nothing else takes their share of the limit.
+        SignatureType type = IsPrimary ? SignatureType.KeyRevocation : SignatureType.SubkeyRevocation;
+        foreach (SignaturePacket s in Candidates(list, x => x.Type == type))
+        {
+            if (Check(tally, named, false, s, primary, parts, out string? why))
+            {
+                tally.Revocations.Add(s);
+            }
+            else if (why is not null && named)
+            {
+                tally.Unchecked.Add((s, why));
+            }
+        }
+
+        if (IsPrimary)
+        {
+            foreach (SignaturePacket s in Candidates(list, static x => x.Type == SignatureType.DirectKey))
+            {
+                if (Check(tally, named, false, s, primary, parts, out string? why))
+                {
+                    tally.Bindings.Add(s);
+                }
+                else if (why is not null && named)
+                {
+                    tally.UncheckedRevokers.AddRange(RevocationKeys(s).Select(static r => r.Fingerprint));
+                }
+            }
+
+            if (named)
+            {
+                foreach (SignaturePacket s in list.Concat(Certificate.Users.SelectMany(static u => u.Signatures)).Where(s => !Usable(s) && NamesPrimaryOrNobody(s)))
+                {
+                    tally.UncheckedRevokers.AddRange(RevocationKeys(s).Select(static r => r.Fingerprint));
+                }
+            }
+
+            foreach (UserComponent u in Certificate.Users)
+            {
+                byte[] uid = SignatureEngine.UserIdInput(u.Identity);
+                List<SignaturePacket> revocations = tally.UserIdRevocations[u] = [];
+                foreach (SignaturePacket s in Candidates(u.Signatures, static x => x.Type == SignatureType.CertificationRevocation))
+                {
+                    if (Check(tally, named, true, s, primary, [pk, uid], out _))
+                    {
+                        revocations.Add(s);
+                    }
+                }
+
+                // A certification that names only other keys is a stranger's: it says nothing about this key and is not checked.
+                if (!named)
                 {
                     continue;
                 }
 
-                (bool? made, string? why) = TryVerify(s, primary, parts);
-                if (made == true)
+                foreach (SignaturePacket s in Candidates(u.Signatures, static x => x.Type is SignatureType.GenericCertification or SignatureType.PersonaCertification
+                    or SignatureType.CasualCertification or SignatureType.PositiveCertification))
                 {
-                    good.Add(s);
-                }
-                else if (made is null && MayBeFrom(s, Certificate.Primary.Fingerprint))
-                {
-                    unchecked_.Add((s, why!));
+                    if (Check(tally, named, true, s, primary, [pk, uid], out string? why))
+                    {
+                        tally.Bindings.Add(s);
+                        tally.FromUserId[s] = u;
+                    }
+                    else if (why is not null)
+                    {
+                        tally.UncheckedRevokers.AddRange(RevocationKeys(s).Select(static r => r.Fingerprint));
+                    }
                 }
             }
+        }
+        else
+        {
+            foreach (SignaturePacket s in Candidates(list, static x => x.Type == SignatureType.SubkeyBinding))
+            {
+                if (WeakForPostQuantum(s) || !Check(tally, named, false, s, primary, parts, out _))
+                {
+                    continue;
+                }
 
-            _unchecked = unchecked_;
-            _revocations = good;
-            return good;
+                // RFC 9580 §5.2.1.8 / §10.1: a signing-capable subkey proves it consents with an embedded primary key binding signature made by the subkey.
+                if (s.KeyFlags is { Length: > 0 } f && (f.Span[0] & 2) != 0)
+                {
+                    SignaturePacket? back = s.EmbeddedSignatures.FirstOrDefault(e => e.Type == SignatureType.PrimaryKeyBinding && Usable(e) && Check(tally, named, false, e, this, parts, out _));
+                    if (back is null)
+                    {
+                        continue;
+                    }
+
+                    tally.BackSignatures[s] = back;
+                }
+
+                tally.Bindings.Add(s);
+            }
+        }
+
+        return tally;
+    }
+
+    // Both depend only on the certificate and its limit, never on what was asked before, so they are computed once.
+    private Checked Own()
+    {
+        int limit = Certificate.CheckLimit - (IsPrimary ? 0 : Certificate.Primary.Own().Cost);
+        lock (_gate)
+        {
+            return _own ??= Walk(limit, named: true);
         }
     }
 
+    private Checked Others()
+    {
+        int limit = Certificate.CheckLimit - Own().Cost - (IsPrimary ? 0 : Certificate.Primary.Own().Cost);
+        lock (_gate)
+        {
+            return _others ??= Walk(limit, named: false);
+        }
+    }
+
+    private static string? Refused(KeyPacket key)
+    {
+        if (!key.Material.IsKnown)
+        {
+            return "The key's material is not understood.";
+        }
+
+        if (key.Algorithm is not (PublicKeyAlgorithm.Rsa or PublicKeyAlgorithm.RsaSignOnly) || key.Material.Values.Count < 2)
+        {
+            return null;
+        }
+
+        // The platforms take moduli to 16,384 bits, and above 3,072 bits exponents to 64 bits.
+        int modulus = PgpAlgorithms.BitLength(key.Material.Values[0].Span);
+        return modulus > 16384 || (modulus > 3072 && PgpAlgorithms.BitLength(key.Material.Values[1].Span) > 64)
+            ? "The RSA key is of a size that is not supported."
+            : null;
+    }
+
+    /// <summary>RFC 9580 §10.1: the signatures that bind this key and carry its flags and expiry, already verified by the primary key.</summary>
+    private IReadOnlyList<SignaturePacket> Bindings() => [.. Own().Bindings, .. Others().Bindings];
+
     // RFC 9580 §5.2.3.23: the keys the owner allows to revoke this certificate, named in the hashed area of a self-signature the primary key
     // verifies. The naming stays in force whatever happens to that self-signature later, so expiry and user ID revocation are not applied.
-    private IEnumerable<(byte Algorithm, byte[] Fingerprint)> Revokers()
+    private IEnumerable<(byte Algorithm, byte[] Fingerprint)> Revokers() =>
+        Certificate.Primary.Bindings().SelectMany(RevocationKeys).DistinctBy(static r => (r.Algorithm, Convert.ToHexString(r.Fingerprint)));
+
+    private static IEnumerable<(byte Algorithm, byte[] Fingerprint)> RevocationKeys(SignaturePacket s)
     {
-        foreach (SignaturePacket s in Certificate.Primary.Bindings())
+        foreach (SignatureSubpacket p in s.HashedSubpackets.FindAll(SubpacketType.RevocationKey))
         {
-            foreach (SignatureSubpacket p in s.HashedSubpackets.FindAll(SubpacketType.RevocationKey))
+            ReadOnlySpan<byte> d = p.Data.Span;
+            if (d.Length is 22 or 34 && (d[0] & 0x80) != 0)
             {
-                ReadOnlySpan<byte> d = p.Data.Span;
-                if (d.Length is 22 or 34 && (d[0] & 0x80) != 0)
-                {
-                    yield return (d[1], d[2..].ToArray());
-                }
+                yield return (d[1], d[2..].ToArray());
             }
         }
     }
 
     // Revocations of this key that claim to come from a designated revoker. The issuer subpackets are only hints: nothing here is verified yet.
-    private IReadOnlyList<SignaturePacket> DesignatedRevocations()
+    private SignaturePacket[] DesignatedRevocations(IReadOnlyList<SignaturePacket> own, List<(byte Algorithm, byte[] Fingerprint)> revokers)
     {
-        IReadOnlyList<SignaturePacket> own = Revocations();
-        lock (_gate)
+        if (revokers.Count == 0)
         {
-            if (_designated is not null)
-            {
-                return _designated;
-            }
-
-            _revokers = Revokers().ToList();
-            SignatureType type = IsPrimary ? SignatureType.KeyRevocation : SignatureType.SubkeyRevocation;
-            _designated = _revokers.Count == 0
-                ? []
-                : (IsPrimary ? Certificate.Transferable.DirectSignatures : Signatures)
-                    .Where(s => s.Type == type && Usable(s) && !own.Contains(s) && _revokers.Any(r => Claims(s, r.Algorithm, r.Fingerprint)))
-                    .ToArray();
-            return _designated;
+            return [];
         }
+
+        SignatureType type = IsPrimary ? SignatureType.KeyRevocation : SignatureType.SubkeyRevocation;
+        var made = new HashSet<SignaturePacket>(own);
+        return (IsPrimary ? Certificate.Transferable.DirectSignatures : Signatures)
+            .Where(s => s.Type == type && Usable(s) && !made.Contains(s) && revokers.Any(r => Claims(s, r.Algorithm, r.Fingerprint)))
+            .ToArray();
+    }
+
+    // A key that only an uncheckable self-signature names as revoker, and that a revocation of this key in force claims to come from.
+    private byte[]? UncheckedRevoker(List<byte[]> doubtful, List<(byte Algorithm, byte[] Fingerprint)> named, Func<SignaturePacket, bool> inForce)
+    {
+        var issuers = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        foreach (byte[] fingerprint in doubtful.Where(f => !named.Any(r => r.Fingerprint.AsSpan().SequenceEqual(f))))
+        {
+            issuers[Convert.ToHexString(fingerprint)] = fingerprint;
+            issuers[Convert.ToHexString(fingerprint.Length == 20 ? fingerprint.AsSpan(12) : fingerprint.AsSpan(0, 8))] = fingerprint;
+        }
+
+        SignatureType type = IsPrimary ? SignatureType.KeyRevocation : SignatureType.SubkeyRevocation;
+        foreach (SignaturePacket s in (IsPrimary ? Certificate.Transferable.DirectSignatures : Signatures).Where(s => s.Type == type && inForce(s)))
+        {
+            foreach (SubpacketArea area in new[] { s.HashedSubpackets, s.UnhashedSubpackets })
+            {
+                foreach (SignatureSubpacket p in area.FindAll(SubpacketType.IssuerFingerprint).Concat(area.FindAll(SubpacketType.IssuerKeyId)))
+                {
+                    ReadOnlySpan<byte> id = p.TypeId == (byte)SubpacketType.IssuerFingerprint && p.Data.Length > 1 ? p.Data.Span[1..] : p.Data.Span;
+                    if (issuers.TryGetValue(Convert.ToHexString(id), out byte[]? fingerprint))
+                    {
+                        return fingerprint;
+                    }
+                }
+            }
+        }
+
+        return null;
     }
 
     private static bool Claims(SignaturePacket s, byte algorithm, byte[] fingerprint)
     {
         return (byte)s.Algorithm == algorithm && NamesIssuer(s, fingerprint);
-    }
-
-    // True when the signature names this key as its issuer, or names no issuer at all. A revocation that names only other keys is not this key's.
-    private static bool MayBeFrom(SignaturePacket s, ReadOnlyMemory<byte> fingerprint)
-    {
-        bool silent = new[] { s.HashedSubpackets, s.UnhashedSubpackets }.All(static a => !a.FindAll(SubpacketType.IssuerFingerprint).Any() && !a.FindAll(SubpacketType.IssuerKeyId).Any());
-        return silent || NamesIssuer(s, fingerprint.ToArray());
     }
 
     private static bool NamesIssuer(SignaturePacket s, byte[] fingerprint)
@@ -288,27 +492,34 @@ public sealed class PgpKey
 
     // (true, ..): a named revoker made it. (false, ..): every revoker it claims is at hand and none made it. (null, fingerprint, null): it claims a named
     // revoker whose certificate was not supplied. (null, fingerprint, why): the revoker's certificate is at hand but the check could not be carried out.
-    private (bool? Made, byte[]? Revoker, string? Why) CheckDesignated(SignaturePacket s, IReadOnlyList<PgpCertificate>? certificates)
+    private (bool? Made, byte[]? Revoker, string? Why) CheckDesignated(SignaturePacket s, List<(byte Algorithm, byte[] Fingerprint)> revokers, IReadOnlyList<PgpCertificate>? certificates, Func<int, bool> charge)
     {
         byte[]? missing = null;
         byte[]? failed = null;
         string? failure = null;
         byte[] pk = SignatureEngine.KeyInput(Certificate.Primary.Packet);
         ReadOnlyMemory<byte>[] parts = IsPrimary ? [pk] : [pk, SignatureEngine.KeyInput(Packet)];
-        foreach ((byte algorithm, byte[] fingerprint) in _revokers!)
+        foreach ((byte algorithm, byte[] fingerprint) in revokers)
         {
             if (!Claims(s, algorithm, fingerprint))
             {
                 continue;
             }
 
-            PgpKey? revoker = certificates?.Select(c => c.FindKey(fingerprint)).FirstOrDefault(static k => k is not null);
+            PgpKey? revoker = certificates is PgpCertificateSet set
+                ? set.FindKey(fingerprint)
+                : certificates?.Select(c => c.FindKey(fingerprint)).FirstOrDefault(static k => k is not null);
             if (revoker is null)
             {
                 missing = fingerprint;
             }
             else
             {
+                if (!charge(revoker.CostOf(s)))
+                {
+                    return (null, fingerprint, LimitReason);
+                }
+
                 (bool? made, string? why) = CheckedBy(s, revoker.Packet, parts);
                 if (made == true)
                 {
@@ -360,6 +571,11 @@ public sealed class PgpKey
     /// have: such a revocation leaves <see cref="PgpKeyState.IsValid"/> as it would otherwise be, and <see cref="PgpKeyState.Reason"/> says that it
     /// is there and names the revoker's key. Use <see cref="StateAt(DateTimeOffset, IReadOnlyList{PgpCertificate})"/> to have it checked.
     /// </para>
+    /// <para>
+    /// The signature checks of one call are limited: the primary key and this key together may cost 8,192 units, where one check costs one unit and more
+    /// for an RSA key over 4096 bits or with a long exponent, and 256 checks may fail over one key. Past that the key is not valid and
+    /// <see cref="PgpKeyState.Reason"/> says that the limit was reached; a revocation that was checked first is still reported.
+    /// </para>
     /// </summary>
     public PgpKeyState StateAt(DateTimeOffset at)
     {
@@ -380,24 +596,77 @@ public sealed class PgpKey
     }
 
     // noBinding is true when no binding signature is in force at the time, as opposed to a key that is bound but expired or revoked.
-    internal PgpKeyState Evaluate(DateTimeOffset at, out bool noBinding, IReadOnlyList<PgpCertificate>? certificates = null)
+    // With revocationOnly the key is read for its own revocations: the state of the primary key and the lack of a binding do not end the reading early,
+    // and only a RevokedReason or an exhausted judgement in the result means anything.
+    internal PgpKeyState Evaluate(DateTimeOffset at, out bool noBinding, IReadOnlyList<PgpCertificate>? certificates = null, PgpJudgement? judgement = null,
+        bool revocationOnly = false)
     {
+        judgement ??= new PgpJudgement(Certificate.CheckLimit);
         noBinding = false;
         DateTimeOffset created = DateTimeOffset.FromUnixTimeSeconds(Packet.CreationTime);
-        if (at < created)
+        if (at < created && !revocationOnly)
         {
             return new PgpKeyState(false, "The key did not exist yet at the reference time.", PgpKeyUsage.None, null);
         }
 
-        PgpKeyState? primaryState = IsPrimary ? null : Certificate.Primary.Evaluate(at, out _, certificates);
+        PgpKeyState? primaryState = IsPrimary || revocationOnly ? null : Certificate.Primary.Evaluate(at, out _, certificates, judgement);
         if (primaryState is { IsValid: false })
         {
-            return new PgpKeyState(false, "The primary key is not valid at the reference time.", PgpKeyUsage.None, null);
+            string why = primaryState.Reason == LimitReason ? LimitReason : "The primary key is not valid at the reference time.";
+            return new PgpKeyState(false, why, PgpKeyUsage.None, null);
         }
+
+        // One judgement counts the primary key once and then each key asked about, whether or not the checks were made before.
+        bool charged = IsPrimary && judgement.PrimaryCharged;
+        if (!IsPrimary && judgement.Exhausted)
+        {
+            judgement.Refused = true;
+            return new PgpKeyState(false, LimitReason, PgpKeyUsage.None, null);
+        }
+
+        Checked own = Own();
+        bool limited = own.Limited;
+        if (!charged)
+        {
+            limited |= !judgement.TryCharge(own.Cost);
+        }
+
+        // Signatures that name only other keys count while they fit; they never make a key unusable by not fitting.
+        Checked? others = null;
+        if (!limited && (charged ? judgement.PrimaryOthers : judgement.OthersCost < judgement.Limit))
+        {
+            Checked found = Others();
+            if (charged || found.Cost <= judgement.Limit - judgement.OthersCost)
+            {
+                others = found;
+                if (!charged)
+                {
+                    judgement.OthersCost += found.Cost;
+                    judgement.PrimaryOthers |= IsPrimary;
+                }
+            }
+        }
+
+        judgement.PrimaryCharged |= IsPrimary;
+        List<SignaturePacket> revocations = others is null ? own.Revocations : [.. own.Revocations, .. others.Revocations];
 
         long now = at.ToUnixTimeSeconds();
         var eligible = new List<SignaturePacket>();
-        foreach (SignaturePacket s in Bindings())
+        var revokedUntil = new Dictionary<UserComponent, long>();
+        long RevokedUntil(UserComponent user)
+        {
+            if (!revokedUntil.TryGetValue(user, out long newest))
+            {
+                newest = own.UserIdRevocations[user].Concat(others?.UserIdRevocations.GetValueOrDefault(user) ?? [])
+                    .Where(r => (r.CreationTime ?? 0) <= now && !ExpiredAt(r, now))
+                    .Aggregate(-1L, static (max, r) => Math.Max(max, r.CreationTime ?? 0));
+                revokedUntil[user] = newest;
+            }
+
+            return newest;
+        }
+
+        foreach (SignaturePacket s in others is null ? own.Bindings : own.Bindings.Concat(others.Bindings))
         {
             long t = s.CreationTime ?? 0;
             if (t > now || ExpiredAt(s, now))
@@ -405,12 +674,12 @@ public sealed class PgpKey
                 continue;
             }
 
-            if (_uidRevocations.TryGetValue(s, out List<SignaturePacket>? revs) && revs.Any(r => (r.CreationTime ?? 0) >= t && (r.CreationTime ?? 0) <= now && !ExpiredAt(r, now)))
+            if (own.FromUserId.TryGetValue(s, out UserComponent? user) && RevokedUntil(user) >= t)
             {
                 continue;
             }
 
-            if (_backSignatures.TryGetValue(s, out SignaturePacket? back) && ExpiredAt(back, now))
+            if ((own.BackSignatures.TryGetValue(s, out SignaturePacket? back) || others?.BackSignatures.TryGetValue(s, out back) == true) && ExpiredAt(back!, now))
             {
                 continue;
             }
@@ -418,21 +687,30 @@ public sealed class PgpKey
             eligible.Add(s);
         }
 
-        if (eligible.Count == 0)
+        // A revocation found before the limit still revokes; anything else is unknown.
+        if (limited)
+        {
+            judgement.Refused = true;
+            judgement.Exhausted = true;
+            bool revoked = revocations.Any(r => (r.CreationTime ?? 0) <= now ? !ExpiredAt(r, now) : IsHardRevocation(r));
+            return new PgpKeyState(false, revoked ? RevokedReason : LimitReason, PgpKeyUsage.None, null);
+        }
+
+        if (eligible.Count == 0 && !revocationOnly)
         {
             noBinding = true;
             return new PgpKeyState(false, IsPrimary ? "No valid self-signature binds the primary key." : "No valid binding signature binds the subkey.", PgpKeyUsage.None, null);
         }
 
         // RFC 9580 §5.2.3.19: when a user ID is marked primary, the other user IDs do not decide the key's flags or expiry.
-        bool primaryUidMarked = eligible.Any(x => _fromUserId.Contains(x) && x.IsPrimaryUserId);
+        bool primaryUidMarked = eligible.Any(x => own.FromUserId.ContainsKey(x) && x.IsPrimaryUserId);
         PgpKeyUsage? usage = null;
         uint? expiry = null;
         long newestFlagTime = -1;
         long newestExpiryTime = -1;
         foreach (SignaturePacket s in eligible)
         {
-            if (primaryUidMarked && _fromUserId.Contains(s) && !s.IsPrimaryUserId)
+            if (primaryUidMarked && own.FromUserId.ContainsKey(s) && !s.IsPrimaryUserId)
             {
                 continue;
             }
@@ -452,7 +730,7 @@ public sealed class PgpKey
             }
         }
 
-        foreach (SignaturePacket r in Revocations())
+        foreach (SignaturePacket r in revocations)
         {
             long rt = r.CreationTime ?? 0;
             if (rt <= now && ExpiredAt(r, now))
@@ -462,7 +740,7 @@ public sealed class PgpKey
 
             if (rt <= now || IsHardRevocation(r))
             {
-                return new PgpKeyState(false, "The key is revoked.", PgpKeyUsage.None, null);
+                return new PgpKeyState(false, RevokedReason, PgpKeyUsage.None, null);
             }
         }
 
@@ -475,8 +753,9 @@ public sealed class PgpKey
 
         bool InForce(SignaturePacket r) => (r.CreationTime ?? 0) <= now ? !ExpiredAt(r, now) : IsHardRevocation(r);
 
-        IReadOnlyList<SignaturePacket> designated = DesignatedRevocations();
-        foreach ((SignaturePacket r, string why) in _unchecked!)
+        List<(byte Algorithm, byte[] Fingerprint)> named = Revokers().ToList();
+        SignaturePacket[] designated = DesignatedRevocations(revocations, named);
+        foreach ((SignaturePacket r, string why) in own.Unchecked)
         {
             if (InForce(r))
             {
@@ -491,10 +770,32 @@ public sealed class PgpKey
                 continue;
             }
 
-            (bool? made, byte[]? revoker, string? why) = CheckDesignated(r, certificates);
+            bool fits = true;
+            (bool? made, byte[]? revoker, string? why) = CheckDesignated(r, named, certificates, cost =>
+            {
+                if (charged)
+                {
+                    return true;
+                }
+
+                if (Certificate.IsJoined && cost <= judgement.Limit - judgement.AllowanceCost)
+                {
+                    judgement.AllowanceCost += cost;
+                    return true;
+                }
+
+                return fits = judgement.TryCharge(cost);
+            });
+            if (!fits)
+            {
+                judgement.Refused = true;
+                judgement.Exhausted = true;
+                return new PgpKeyState(false, LimitReason, PgpKeyUsage.None, null);
+            }
+
             if (made == true)
             {
-                return new PgpKeyState(false, "The key is revoked.", PgpKeyUsage.None, null);
+                return new PgpKeyState(false, RevokedReason, PgpKeyUsage.None, null);
             }
 
             if (made is null)
@@ -504,6 +805,11 @@ public sealed class PgpKey
                     ? $"A revocation by the designated revoker {name} is present and could not be checked without that key's certificate (RFC 9580 §5.2.3.23)."
                     : $"A revocation by the designated revoker {name} is present and could not be checked: {why}");
             }
+        }
+
+        if (Certificate.Primary.Own().UncheckedRevokers is { Count: > 0 } doubtful && UncheckedRevoker(doubtful, named, InForce) is { } other)
+        {
+            notes.Add($"A revocation by the key {Convert.ToHexString(other)} is present and could not be checked: the self-signature that names it as designated revoker could not be checked (RFC 9580 §5.2.3.23).");
         }
 
         string? note = notes.Count == 0 ? null : string.Join(' ', notes.Distinct());
@@ -611,12 +917,125 @@ public sealed class PgpCertificate
         var all = new List<PgpKey>();
         Primary = new PgpKey(this, key.Primary, true, key.DirectSignatures);
         all.Add(Primary);
-        foreach (SubkeyComponent s in key.Subkeys)
+
+        // Copies of a subkey (the same fingerprint, so the same key material and creation time) are one key: judged alone, a copy without
+        // the revocation that follows another would pass.
+        foreach (List<SubkeyComponent> copies in Copies(key.Subkeys, static s => Convert.ToHexString(s.Key.GetFingerprint())))
         {
-            all.Add(new PgpKey(this, s.Key, false, s.Signatures));
+            all.Add(new PgpKey(this, SecretCopy(copies), false, Union(copies, static s => s.Signatures)));
         }
 
         Keys = all;
+
+        var users = new List<UserComponent>();
+        foreach (List<UserComponent> copies in Copies(key.Users, static u => u.Identity.TagId + ":" + Convert.ToBase64String(u.Identity.Body.Span)))
+        {
+            UserComponent user = copies[0];
+            if (copies.Count > 1)
+            {
+                user = new UserComponent(user.Identity);
+                user.SignatureList.AddRange(Union(copies, static u => u.Signatures));
+            }
+
+            users.Add(user);
+        }
+
+        Users = users;
+    }
+
+    // The User IDs as they are judged: one for all copies of the same packet, with the signatures of all of them.
+    internal IReadOnlyList<UserComponent> Users { get; }
+
+    // The components that share an identity, in the order each first appears.
+    private static List<List<T>> Copies<T>(IReadOnlyList<T> components, Func<T, string> identity)
+    {
+        var found = new Dictionary<string, List<T>>(StringComparer.Ordinal);
+        var order = new List<List<T>>();
+        foreach (T component in components)
+        {
+            string id = identity(component);
+            if (!found.TryGetValue(id, out List<T>? copies))
+            {
+                found[id] = copies = [];
+                order.Add(copies);
+            }
+
+            copies.Add(component);
+        }
+
+        return order;
+    }
+
+    // The signatures of the first copy, then those of each later copy that no earlier one has.
+    private static IReadOnlyList<SignaturePacket> Union<T>(List<T> copies, Func<T, IReadOnlyList<SignaturePacket>> signatures)
+    {
+        if (copies.Count == 1)
+        {
+            return signatures(copies[0]);
+        }
+
+        var all = new List<SignaturePacket>(signatures(copies[0]));
+        var seen = new HashSet<string>(all.Select(static s => Convert.ToBase64String(s.Body.Span)), StringComparer.Ordinal);
+        foreach (T copy in copies.Skip(1))
+        {
+            all.AddRange(signatures(copy).Where(s => seen.Add(Convert.ToBase64String(s.Body.Span))));
+        }
+
+        return all;
+    }
+
+    // The packet that stands for the copies: one that holds the secret key, if any does.
+    private static KeyPacket SecretCopy(List<SubkeyComponent> copies) =>
+        (copies.FirstOrDefault(static c => c.Key is SecretKeyPacket s && s.Protection.S2k is not { TypeId: (byte)S2kType.GnuExtension })
+            ?? copies.FirstOrDefault(static c => c.Key is SecretKeyPacket) ?? copies[0]).Key;
+
+    // True for the certificate that stands for several with one primary key in one call.
+    internal bool IsJoined { get; private init; }
+
+    // One certificate with the public packets of all of them. Repeated subkeys and User IDs are judged together as in any certificate.
+    internal static PgpCertificate Join(IReadOnlyList<PgpCertificate> copies)
+    {
+        KeyPacket primary = copies[0].Transferable.Primary;
+        var packets = new List<Packet> { primary is SecretKeyPacket secret ? secret.ToPublic() : primary };
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        packets.AddRange(copies.SelectMany(static c => c.Transferable.DirectSignatures).Where(s => seen.Add(Convert.ToBase64String(s.Body.Span))));
+        foreach (List<UserComponent> same in Copies([.. copies.SelectMany(static c => c.Transferable.Users)], static u => u.Identity.TagId + ":" + Convert.ToBase64String(u.Identity.Body.Span)))
+        {
+            packets.Add(same[0].Identity);
+            packets.AddRange(Union(same, static u => u.Signatures));
+        }
+
+        foreach (List<SubkeyComponent> same in Copies([.. copies.SelectMany(static c => c.Transferable.Subkeys)], static k => Convert.ToHexString(k.Key.GetFingerprint())))
+        {
+            packets.Add(same[0].Key is SecretKeyPacket s ? s.ToPublic() : same[0].Key);
+            packets.AddRange(Union(same, static k => k.Signatures));
+        }
+
+        return new PgpCertificate(TransferableKey.Parse(packets)) { IsJoined = true, CheckLimit = copies[0].CheckLimit };
+    }
+
+    // The newest key of this certificate that may sign, judged with every certificate of the call. A secret certificate offers only its secret keys.
+    internal PgpKey? FindSigningKey(DateTimeOffset at, PgpCertificateSet given)
+    {
+        PgpCertificate judged = given.Judged(this);
+        PgpKey? best = judged.FindSigningKey(at, given, new PgpJudgement(judged.CheckLimit), k =>
+            FindKey(k.Fingerprint) is { } own && (!HasSecretKeyMaterial || own.Packet is SecretKeyPacket));
+        return best is null ? null : FindKey(best.Fingerprint);
+    }
+
+    // One copy of a key packet by itself, for work on that packet alone.
+    internal PgpKey Copy(KeyPacket packet) => new(this, packet, false, []);
+
+    // The cost of the signature checks one judgement of a certificate may take, in units of an ordinary check. Set lower by tests, before first use.
+    internal int CheckLimit { get; set; } = 8192;
+
+    // The keys in order, judged together: the primary key and all subkeys share one limit, as choosing among them needs.
+    internal IEnumerable<(PgpKey Key, PgpKeyState State)> JudgeKeys(DateTimeOffset at, IReadOnlyList<PgpCertificate> revokers, PgpJudgement judgement)
+    {
+        foreach (PgpKey k in Keys)
+        {
+            yield return (k, k.Evaluate(at, out _, revokers, judgement));
+        }
     }
 
     /// <summary>The underlying packets.</summary>
@@ -631,7 +1050,11 @@ public sealed class PgpCertificate
     /// <summary>The primary key.</summary>
     public PgpKey Primary { get; }
 
-    /// <summary>The primary key then the subkeys, in file order.</summary>
+    /// <summary>
+    /// The primary key then the subkeys, in file order. A subkey that appears more than once (the same fingerprint) is one key here, at the place of its
+    /// first copy, judged with the signatures of all copies, revocations included; it has the secret part if any copy does. User IDs that repeat are
+    /// judged the same way. <see cref="Transferable"/> keeps every packet as read.
+    /// </summary>
     public IReadOnlyList<PgpKey> Keys { get; }
 
     /// <summary>
@@ -657,12 +1080,20 @@ public sealed class PgpCertificate
         return new PgpCertificate(key);
     }
 
-    /// <summary>Parses the first certificate in binary or ASCII-armored data.</summary>
-    /// <exception cref="OpenPgpParseException">The data is not a well-formed key.</exception>
+    /// <summary>
+    /// Parses the first certificate in binary or ASCII-armored data. Every certificate and armored block of the data is read. Where later ones have the
+    /// first one's primary key, the result is all of them merged as <see cref="PgpKeyEditor.Merge"/> does, so that none of their revocations or newer
+    /// self-signatures is passed over; a single certificate keeps exactly its packets. Certificates with other primary keys are not returned; use
+    /// <see cref="ParseAll"/> to have them.
+    /// </summary>
+    /// <exception cref="OpenPgpParseException">The data is not a well-formed key ring.</exception>
     public static PgpCertificate Parse(ReadOnlyMemory<byte> data)
     {
         IReadOnlyList<PgpCertificate> all = ParseAll(data);
-        return all.Count > 0 ? all[0] : throw new OpenPgpParseException(OpenPgpError.Truncated, 0, "no key");
+        PgpCertificate first = all.Count > 0 ? all[0] : throw new OpenPgpParseException(OpenPgpError.Truncated, 0, "no key");
+        byte[] fingerprint = first.Fingerprint;
+        List<PgpCertificate> copies = [.. all.Skip(1).Where(c => c.Fingerprint.AsSpan().SequenceEqual(fingerprint))];
+        return copies.Count == 0 ? first : PgpKeyEditor.Merge(first, Join(copies));
     }
 
     /// <summary>Parses every certificate in binary or ASCII-armored data (armor blocks may be concatenated).</summary>
@@ -702,18 +1133,19 @@ public sealed class PgpCertificate
     /// The newest key that is valid at <paramref name="at"/> and may sign, or null, with revocations by designated revokers checked as
     /// <see cref="PgpKey.StateAt(DateTimeOffset, IReadOnlyList{PgpCertificate})"/> does.
     /// </summary>
-    public PgpKey? FindSigningKey(DateTimeOffset at, IReadOnlyList<PgpCertificate> revokers)
+    public PgpKey? FindSigningKey(DateTimeOffset at, IReadOnlyList<PgpCertificate> revokers) => FindSigningKey(at, revokers, new PgpJudgement(CheckLimit));
+
+    internal PgpKey? FindSigningKey(DateTimeOffset at, IReadOnlyList<PgpCertificate> revokers, PgpJudgement judgement, Func<PgpKey, bool>? held = null)
     {
         ArgumentNullException.ThrowIfNull(revokers);
         PgpKey? best = null;
-        foreach (PgpKey k in Keys)
+        foreach ((PgpKey k, PgpKeyState st) in JudgeKeys(at, revokers, judgement))
         {
-            PgpKeyState st = k.StateAt(at, revokers);
             bool algOk = k.Algorithm is PublicKeyAlgorithm.Rsa or PublicKeyAlgorithm.RsaSignOnly or PublicKeyAlgorithm.Ecdsa or PublicKeyAlgorithm.EdDsaLegacy or PublicKeyAlgorithm.Ed25519 or PublicKeyAlgorithm.Ed448
                 or PublicKeyAlgorithm.MlDsa65Ed25519 or PublicKeyAlgorithm.MlDsa87Ed448
                 or PublicKeyAlgorithm.SlhDsaShake128s or PublicKeyAlgorithm.SlhDsaShake128f or PublicKeyAlgorithm.SlhDsaShake256s;
             // A stripped secret key keeps some components as public packets: only a component with secret material can sign (RFC 9580 §10.2).
-            bool canUse = !HasSecretKeyMaterial || k.Packet is SecretKeyPacket;
+            bool canUse = held?.Invoke(k) ?? (!HasSecretKeyMaterial || k.Packet is SecretKeyPacket);
             if (st.IsValid && algOk && canUse && (st.Usage & PgpKeyUsage.Sign) != 0 && (best is null || k.Packet.CreationTime > best.Packet.CreationTime))
             {
                 best = k;
@@ -723,11 +1155,17 @@ public sealed class PgpCertificate
         return best;
     }
 
-    /// <summary>The public form of this certificate, written as binary packets.</summary>
+    /// <summary>
+    /// The public form of this certificate, written as binary packets, for handing to others: certifications that other keys made as not exportable
+    /// (RFC 9580 §5.2.3.19) are left out, and so is a User ID that had no other signature. <see cref="Export(bool)"/> keeps everything.
+    /// </summary>
     public byte[] ExportPublic() => ExportPublic(false);
 
-    /// <summary>The public form of this certificate, as binary packets or as an ASCII-armored <c>PGP PUBLIC KEY BLOCK</c> (RFC 9580 §6.2).</summary>
-    public byte[] ExportPublic(bool armor) => Write(Transferable.ToPublic(), armor, "PGP PUBLIC KEY BLOCK");
+    /// <summary>
+    /// The public form of this certificate, as binary packets or as an ASCII-armored <c>PGP PUBLIC KEY BLOCK</c> (RFC 9580 §6.2). Local certifications are left
+    /// out as in <see cref="ExportPublic()"/>.
+    /// </summary>
+    public byte[] ExportPublic(bool armor) => Write(Transferable.ToPublic().WithoutLocalCertifications(), armor, "PGP PUBLIC KEY BLOCK");
 
     /// <summary>
     /// The certificate as it is held: with its secret key packets when it has them (an ASCII-armored <c>PGP PRIVATE KEY BLOCK</c>), otherwise the public form.
@@ -769,7 +1207,38 @@ internal static class PgpFormat
             yield break;
         }
 
-        yield return Armor.Decode(data.Span, ArmorReadOptions.Lenient).Data;
+        // Every block is read, each up to where the next begins; one that does not decode is an error.
+        List<int> starts = BlockStarts(data.Span);
+        if (starts.Count < 2)
+        {
+            yield return Armor.Decode(data.Span, ArmorReadOptions.Lenient).Data;
+            yield break;
+        }
+
+        for (int i = 0; i < starts.Count; i++)
+        {
+            int from = i == 0 ? 0 : starts[i];
+            int to = i + 1 < starts.Count ? starts[i + 1] : data.Length;
+            yield return Armor.Decode(data.Span[from..to], ArmorReadOptions.Lenient).Data;
+        }
+    }
+
+    // Where armor header lines begin: at the start of a line, or directly after the closing dashes of the block before.
+    private static List<int> BlockStarts(ReadOnlySpan<byte> data)
+    {
+        var starts = new List<int>();
+        ReadOnlySpan<byte> begin = "-----BEGIN PGP "u8;
+        for (int at = 0, found; (found = data[at..].IndexOf(begin)) >= 0; at += found + begin.Length)
+        {
+            int start = at + found;
+            ReadOnlySpan<byte> before = data[..start].TrimEnd(" \t\r"u8);
+            if (before.IsEmpty || before[^1] == (byte)'\n' || before.EndsWith("-----"u8))
+            {
+                starts.Add(start);
+            }
+        }
+
+        return starts;
     }
 }
 

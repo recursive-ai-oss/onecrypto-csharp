@@ -42,7 +42,7 @@ public sealed class CertificateQualification
     public bool IsQscd { get; internal set; }
 
     /// <summary>How the QSCD answer was reached.</summary>
-    public string QscdBasis { get; internal set; } = string.Empty;
+    public string QscdBasis { get; internal set; } = "a QSCD cannot be confirmed: the certificate is not qualified for electronic signatures or electronic seals";
 
     /// <summary>The issuing service the certificate matched, if any.</summary>
     public TrustService? Service { get; internal set; }
@@ -252,18 +252,22 @@ public static class Qualifier
         }
 
         q.ForESignature = Table(matches.Select(static m => m.State).ToList(), TrustedListUris.ForESignatures, TrustedListUris.QcForESig, 1, compliance, types, certificate, eidas, notes);
-        q.ForESeal = Table(matches.Select(static m => m.State).ToList(), TrustedListUris.ForESeals, TrustedListUris.QcForESeal, 2, compliance, types, certificate, eidas, notes);
-        q.ForWebSiteAuthentication = Table(matches.Select(static m => m.State).ToList(), TrustedListUris.ForWebSiteAuthentication, TrustedListUris.QcForWsa, 3, compliance, types, certificate, eidas, notes);
+        // PRO-4.4.4-33 a and b: before 2016-07-01, or for a certificate issued before it, there is no qualified seal or website certificate.
+        q.ForESeal = !eidas ? QualificationStatus.NotQualified : Table(matches.Select(static m => m.State).ToList(), TrustedListUris.ForESeals, TrustedListUris.QcForESeal, 2, compliance, types, certificate, eidas, notes);
+        q.ForWebSiteAuthentication = !eidas ? QualificationStatus.NotQualified : Table(matches.Select(static m => m.State).ToList(), TrustedListUris.ForWebSiteAuthentication, TrustedListUris.QcForWsa, 3, compliance, types, certificate, eidas, notes);
 
         // §4.5 QSCD determination.
         if (q.ForESignature == QualificationStatus.Qualified || q.ForESeal == QualificationStatus.Qualified)
         {
-            (q.IsQscd, q.QscdBasis) = Qscd(matches.Select(static m => m.State).ToList(), qc, certificate, at < EidasStart, notes);
+            // PRO-4.5.4-04: the qualifiers of the services for the purposes confirmed. Under the Directive rules (PRO-4.4.4-33 g) every service entry counts.
+            List<TrustServiceState> states = [.. matches.Select(static m => m.State).Where(s => !eidas
+                || (q.ForESignature == QualificationStatus.Qualified && Serves(s, TrustedListUris.ForESignatures))
+                || (q.ForESeal == QualificationStatus.Qualified && Serves(s, TrustedListUris.ForESeals)))];
+            (q.IsQscd, q.QscdBasis) = Qscd(states, qc, certificate, at < EidasStart, notes);
         }
         else if (q.IsQualified)
         {
             // TS 119 615 PRO-4.5.4-05: without a qualified status for signatures or seals the QSCD answer is indeterminate.
-            q.QscdBasis = "a QSCD cannot be confirmed: the certificate is not qualified for electronic signatures or electronic seals";
             notes.Add("The certificate is not qualified for electronic signatures or electronic seals, so the list cannot confirm a QSCD.");
         }
 
@@ -274,10 +278,18 @@ public static class Qualifier
     private static bool NameMatches(string org, TrustServiceProvider p) =>
         string.Equals(org.Trim(), p.Name.Trim(), StringComparison.OrdinalIgnoreCase) || p.TradeNames.Any(t => string.Equals(org.Trim(), t.Trim(), StringComparison.OrdinalIgnoreCase));
 
+    // A service that names no purpose is one for electronic signatures (TS 119 612 §5.5.9.4).
+    private static bool Serves(TrustServiceState s, string asi) =>
+        s.AdditionalServiceInformation.Contains(asi) || (s.AdditionalServiceInformation.Length == 0 && asi == TrustedListUris.ForESignatures);
+
+    private static bool IsKnown(string qualifier) => qualifier is QcForLegalPerson or QcWithSscd or QcNoSscd or QcSscdStatusAsInCert or TrustedListUris.QcWithQscd or TrustedListUris.QcNoQscd
+        or TrustedListUris.QcQscdStatusAsInCert or TrustedListUris.QcQscdManagedOnBehalf or TrustedListUris.QcForESig or TrustedListUris.QcForESeal or TrustedListUris.QcForWsa
+        or TrustedListUris.NotQualified or TrustedListUris.QcStatement;
+
     // Tables 1 to 3 of TS 119 615 §4.4.4: row from QcCompliance and QcType, column from the qualifiers that apply to the certificate.
     private static QualificationStatus Table(List<TrustServiceState> states, string asi, string ownQualifier, int ownType, bool compliance, HashSet<int> types, Certificate cert, bool eidas, List<string> notes)
     {
-        List<TrustServiceState> forPurpose = [.. states.Where(s => s.AdditionalServiceInformation.Contains(asi) || (s.AdditionalServiceInformation.Length == 0 && asi == TrustedListUris.ForESignatures))];
+        List<TrustServiceState> forPurpose = [.. states.Where(s => Serves(s, asi))];
         if (forPurpose.Count == 0 || forPurpose.Any(static s => s.Status == TrustedListUris.Withdrawn) || forPurpose.All(static s => !s.IsGranted))
         {
             return QualificationStatus.NotQualified;
@@ -306,6 +318,11 @@ public static class Qualifier
             {
                 case true:
                     applying.UnionWith(e.Qualifiers);
+                    if (!e.Qualifiers.All(IsKnown))
+                    {
+                        notes.Add("WARNING_Unknown_qualifiers: a qualifier this library does not know was ignored.");
+                    }
+
                     break;
                 case null:
                     notes.Add("A qualification element has criteria this library does not evaluate and was not applied.");
@@ -413,6 +430,19 @@ public static class Qualifier
             results.Add(c.PolicySets.All(p => asserted.Any(a => a.PolicyId == p)));
         }
 
+        if (c.SubjectAttributes.Length > 0)
+        {
+            // TS 119 612 §5.5.9.2.2.3 2): every identifier names an attribute the subject name has.
+            HashSet<string> have = [.. cert.Subject.Rdns.SelectMany(static r => r.Attributes).Select(static a => a.Type)];
+            results.Add(c.SubjectAttributes.All(have.Contains));
+        }
+
+        if (c.KeyPurposes.Length > 0)
+        {
+            // TS 119 612 §5.5.9.2.2.3 1): the extension is present and holds every purpose listed.
+            results.Add(cert.Extensions.TryGet(out ExtendedKeyUsage? eku) && eku is not null && c.KeyPurposes.All(p => eku.Purposes.Contains(p)));
+        }
+
         foreach (QualificationCriteria n in c.Nested)
         {
             results.Add(Matches(n, cert));
@@ -453,6 +483,7 @@ public static class Qualifier
     {
         var applying = new HashSet<string>(StringComparer.Ordinal);
         bool noQscdUndecided = false;
+        bool unknownCritical = false;
         string no = beforeEidas ? QcNoSscd : TrustedListUris.QcNoQscd;
         foreach (QualificationElement e in states.SelectMany(static s => s.Qualifications))
         {
@@ -460,11 +491,23 @@ public static class Qualifier
             {
                 case true:
                     applying.UnionWith(e.Qualifiers);
+                    // PRO-4.5.4-04 b: an unknown qualifier is a warning, or a failure when its extension is critical.
+                    if (!e.Qualifiers.All(IsKnown))
+                    {
+                        unknownCritical |= e.IsCritical;
+                        notes.Add(e.IsCritical ? "ERROR_Unknown_critical_qualifiers_for_QSCD_status" : "WARNING_Unknown_qualifiers_for_QSCD_status");
+                    }
+
                     break;
                 case null:
                     noQscdUndecided |= e.Qualifiers.Contains(no);
                     break;
             }
+        }
+
+        if (unknownCritical)
+        {
+            return (false, "a QSCD cannot be confirmed: a critical qualification extension has a qualifier this library does not know");
         }
 
         bool withQscd = applying.Contains(beforeEidas ? QcWithSscd : TrustedListUris.QcWithQscd);

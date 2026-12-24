@@ -658,10 +658,12 @@ public static class AutocryptRecommender
         ArgumentNullException.ThrowIfNull(keyData);
         try
         {
-            PgpCertificate cert = PgpCertificate.Parse(keyData);
-            foreach (PgpKey k in cert.Keys)
+            IReadOnlyList<PgpCertificate> all = PgpCertificate.ParseAll(keyData);
+            PgpCertificate cert = all.Count > 0 ? all[0] : PgpCertificate.Parse(keyData);
+            var given = new PgpCertificateSet(all);
+            PgpCertificate judged = given.Judged(cert);
+            foreach ((_, PgpKeyState st) in judged.JudgeKeys(at, given, new PgpJudgement(judged.CheckLimit)))
             {
-                PgpKeyState st = k.StateAt(at);
                 if (st.IsValid && (st.Usage & (PgpKeyUsage.EncryptCommunications | PgpKeyUsage.EncryptStorage)) != 0)
                 {
                     return true;

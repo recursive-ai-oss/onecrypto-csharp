@@ -191,9 +191,15 @@ internal static class Cleartext
 
         ArmorBlock block = Armor.Decode(sigBytes.ToArray(), ArmorReadOptions.Lenient);
         var sigs = new List<SignaturePacket>();
+        int packets = 0;
         foreach (Packet p in PacketParser.ParseAll(block.Data, options.Limits))
         {
             UnrecognizedPacket.RejectCritical(p);
+            if (p.TagId == (byte)PacketTag.Signature)
+            {
+                packets++;
+            }
+
             if (p is SignaturePacket sp)
             {
                 SignatureChecker.RequireCount(sigs.Count + 1);
@@ -206,7 +212,8 @@ internal static class Cleartext
             throw new PgpException(PgpFailure.MalformedMessage, "The signature block holds no signature.");
         }
 
-        var result = new PgpReadResult();
+        var result = new PgpReadResult { SignaturePackets = packets };
+        PgpCertificateSet given = MessageProcessor.Given(options);
         foreach (SignaturePacket s in sigs)
         {
             byte[]? digest = null;
@@ -227,7 +234,7 @@ internal static class Cleartext
                 digest = h.FinishOrNull(s.Version, s.SignedHeader.Span, "t\0\0\0\0\0"u8);
             }
 
-            result.SignatureList.Add(SignatureChecker.Check(s, digest, options.Certificates, policy, options.Now));
+            result.SignatureList.Add(SignatureChecker.Check(s, digest, options.Certificates, policy, options.Now, acceptUnintended: options.AcceptUnintendedRecipient, given: given));
         }
 
         return result;

@@ -6,7 +6,7 @@ namespace RecursiveAI.OneCrypto.Internal;
 
 /// <summary>
 /// Arithmetic on secret big numbers that must not branch or index on their value. Used to rebuild the CRT exponents of an RSA key
-/// (d mod p-1, d mod q-1) that formats such as OpenSSH's omit, and for finite-field Diffie-Hellman exponentiation. <see cref="System.Numerics.BigInteger"/> is not constant time, so it is not used.
+/// (d mod p-1, d mod q-1) that formats such as OpenSSH's omit, and for finite-field Diffie-Hellman exponentiation. <see cref="System.Numerics.BigInteger"/> takes time that depends on its values, so it is not used.
 /// </summary>
 internal static class SecretMod
 {

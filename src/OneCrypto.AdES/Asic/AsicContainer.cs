@@ -219,11 +219,13 @@ public sealed class AsicContainer
 
     /// <summary>Creates a container to write.</summary>
     /// <param name="entries">The entries, in the order they are written. A <c>mimetype</c> entry must come first when present.</param>
+    /// <exception cref="ArgumentException">Two entries have the same name.</exception>
     public AsicContainer(IEnumerable<AsicEntry> entries)
     {
         ArgumentNullException.ThrowIfNull(entries);
         Entries = [.. entries];
         _findings = [];
+        CheckNames(Entries, nameof(entries));
     }
 
     internal AsicContainer(List<AsicEntry> entries, List<AsicFinding> findings)
@@ -307,6 +309,7 @@ public sealed class AsicContainer
 
     /// <summary>A copy of this container with an entry added, or replaced when the name exists (its place is kept).</summary>
     /// <param name="entry">The entry.</param>
+    /// <exception cref="ArgumentException">The name differs only in case or in trailing dots and spaces from another entry's, or lies under a file's name or over one.</exception>
     public AsicContainer With(AsicEntry entry)
     {
         ArgumentNullException.ThrowIfNull(entry);
@@ -321,7 +324,27 @@ public sealed class AsicContainer
             list.Add(entry);
         }
 
+        CheckNames(list, nameof(entry));
         return new AsicContainer(list, [.. _findings]);
+    }
+
+    // Every container built by a caller, so that none is written that reading would refuse for its names.
+    private static void CheckNames(IReadOnlyList<AsicEntry> entries, string parameter)
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (AsicEntry e in entries)
+        {
+            // EN 319 162-1 §4.4: a manifest or signature names a file by its path, so a path names one file.
+            if (!names.Add(AsicNames.Key(e.Name)))
+            {
+                throw new ArgumentException($"Two entries are named {e.Name}, or names that differ only in case or in trailing dots and spaces.", parameter);
+            }
+        }
+
+        if (AsicNames.UnderAFile(entries) is { } below)
+        {
+            throw new ArgumentException($"The entry {below} lies under the name of a file.", parameter);
+        }
     }
 
     /// <summary>Maps OneArchive's failures to the container's typed reasons.</summary>

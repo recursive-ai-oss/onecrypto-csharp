@@ -26,7 +26,7 @@ public sealed class PgpFixTests
 
     private static FixRequest Request(Workdir w, string file, string key, string recipient, bool apply = true) => new()
     {
-        Verb = FixVerb.ReEncrypt,
+        AllowUnencryptedKey = true, Verb = FixVerb.ReEncrypt,
         Path = w.File(file),
         Now = Now,
         Apply = apply,
@@ -145,7 +145,7 @@ public sealed class PgpFixTests
         File.WriteAllBytes(w.File("rel.txt"), content);
         File.WriteAllBytes(w.File("alice.pub"), a.ExportPublic(armor: true));
         File.WriteAllBytes(w.File("bob.key"), b.Export(armor: true));
-        var request = new FixRequest { Verb = FixVerb.ReSign, Path = w.File("rel.asc"), Now = Now, Apply = true, DetachedContent = w.File("rel.txt"), SignerKey = w.File("bob.key"), VerifyCertificates = [w.File("alice.pub")] };
+        var request = new FixRequest { AllowUnencryptedKey = true, Verb = FixVerb.ReSign, Path = w.File("rel.asc"), Now = Now, Apply = true, DetachedContent = w.File("rel.txt"), SignerKey = w.File("bob.key"), VerifyCertificates = [w.File("alice.pub")] };
         FixOutcome o = Fixing.Fix.Run(request, new PgpFixHandler());
         Assert.True(o.Ran, o.Refusal);
         using FileStream opened4 = File.OpenRead(w.File("rel.pq.asc"));
@@ -169,7 +169,7 @@ public sealed class PgpFixTests
         {
             byte[] before = File.ReadAllBytes(w.File("bob.pub"));
             File.WriteAllBytes(w.File("bob.key"), Key("Bob <bob@example.test>").Export(armor: true));
-            FixOutcome o = Fixing.Fix.Run(new FixRequest { Verb = FixVerb.Rotate, Path = w.File("bob.key"), Now = Now, Apply = true, Target = FixTarget.X25519MlKem768 }, new PgpFixHandler());
+            FixOutcome o = Fixing.Fix.Run(new FixRequest { AllowUnencryptedKey = true, Verb = FixVerb.Rotate, Path = w.File("bob.key"), Now = Now, Apply = true, Target = FixTarget.X25519MlKem768 }, new PgpFixHandler());
             Assert.True(o.Ran, o.Refusal);
             PgpCertificate updated = PgpCertificate.Parse(File.ReadAllBytes(w.File("bob.pq.key")));
             Assert.Contains(updated.Keys, k => k.Algorithm == RecursiveAI.OneCrypto.OpenPgp.Packets.PublicKeyAlgorithm.MlKem768X25519);
@@ -184,7 +184,7 @@ public sealed class PgpFixTests
             PgpMessageReader.Read(opened5, outp, new PgpReadOptions { Now = Now, SecretKeys = [updated] });
             Assert.Equal(plain, outp.ToArray());
 
-            FixOutcome again = Fixing.Fix.Run(new FixRequest { Verb = FixVerb.Rotate, Path = w.File("bob.pq.key"), Now = Now, Apply = false, Target = FixTarget.X25519MlKem768 }, new PgpFixHandler());
+            FixOutcome again = Fixing.Fix.Run(new FixRequest { AllowUnencryptedKey = true, Verb = FixVerb.Rotate, Path = w.File("bob.pq.key"), Now = Now, Apply = false, Target = FixTarget.X25519MlKem768 }, new PgpFixHandler());
             Assert.Contains(again.Result!.Items, i => i.Description.Contains("already has", StringComparison.Ordinal));
         }
     }
@@ -195,7 +195,7 @@ public sealed class PgpFixTests
         using var w = new Workdir();
         PgpCertificate old = Key("Dana <dana@example.test>");
         File.WriteAllBytes(w.File("dana.asc"), old.Export(armor: true));
-        FixOutcome o = Fixing.Fix.Run(new FixRequest { Verb = FixVerb.Rotate, Path = w.File("dana.asc"), Now = Now, Apply = true, Target = FixTarget.MlDsa65 }, new PgpFixHandler());
+        FixOutcome o = Fixing.Fix.Run(new FixRequest { AllowUnencryptedKey = true, Verb = FixVerb.Rotate, Path = w.File("dana.asc"), Now = Now, Apply = true, Target = FixTarget.MlDsa65 }, new PgpFixHandler());
         Assert.True(o.Ran, o.Refusal);
         PgpCertificate fresh = PgpCertificate.Parse(File.ReadAllBytes(w.File("dana.pq.asc")));
         Assert.Equal(RecursiveAI.OneCrypto.OpenPgp.Packets.PublicKeyAlgorithm.MlDsa65Ed25519, fresh.Primary.Algorithm);

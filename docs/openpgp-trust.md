@@ -18,7 +18,7 @@ Two ways to answer "is this User ID bound to this certificate, and how far can I
 - was made while the issuer's own key was valid, unless it is a self-certification;
 - is over a User ID that its certificate binds (a self-certification exists and is not revoked by a self-revocation at least as new).
 
-Everything dropped is listed in `TrustNetwork.Rejections` with the reason. Certificates with the same primary key are merged. `TrustNetwork.FromEdges` describes a network by hand (for tests and for graphs that did not come from OpenPGP data).
+Everything dropped is listed in `TrustNetwork.Rejections` with the reason. Certificates with the same primary key are merged, and judged as one certificate that holds the packets of all of them. `TrustNetwork.FromEdges` describes a network by hand (for tests and for graphs that did not come from OpenPGP data).
 
 A trust signature (RFC 9580 §5.2.3.21) carries a depth and an amount; `Regex` subpackets (§5.2.3.22) scope it. A direct-key certification is a delegation: it applies to every User ID of the target in the flow model, and is ignored by the classic model.
 

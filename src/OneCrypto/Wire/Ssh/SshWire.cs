@@ -273,3 +273,55 @@ public sealed class SshWriter : IDisposable
         _buffer = bigger;
     }
 }
+
+// A key id is a byte string that need not be UTF-8 (some are Latin-1). Valid UTF-8 reads as itself; every other byte b reads as
+// the lone surrogate U+DC00 + b, so no such id equals one written in UTF-8, and the bytes come back from the string.
+internal static class SshKeyId
+{
+    public static string Decode(ReadOnlySpan<byte> bytes)
+    {
+        var text = new System.Text.StringBuilder(bytes.Length);
+        Span<char> pair = stackalloc char[2]; // A rune is at most two chars.
+        while (!bytes.IsEmpty)
+        {
+            if (System.Text.Rune.DecodeFromUtf8(bytes, out System.Text.Rune rune, out int used) == System.Buffers.OperationStatus.Done)
+            {
+                text.Append(pair[..rune.EncodeToUtf16(pair)]);
+                bytes = bytes[used..];
+            }
+            else
+            {
+                text.Append((char)(0xDC00 + bytes[0]));
+                bytes = bytes[1..];
+            }
+        }
+
+        return text.ToString();
+    }
+
+    // Null when no byte string reads as this text.
+    public static byte[]? Encode(string text)
+    {
+        var bytes = new List<byte>(text.Length);
+        Span<byte> one = stackalloc byte[4]; // A rune is at most four bytes of UTF-8.
+        for (int i = 0; i < text.Length;)
+        {
+            if (System.Text.Rune.DecodeFromUtf16(text.AsSpan(i), out System.Text.Rune rune, out int used) == System.Buffers.OperationStatus.Done)
+            {
+                bytes.AddRange(one[..rune.EncodeToUtf8(one)]);
+                i += used;
+            }
+            else if (text[i] is >= (char)0xDC80 and <= (char)0xDCFF)
+            {
+                bytes.Add((byte)(text[i++] - 0xDC00));
+            }
+            else
+            {
+                return null;
+            }
+        }
+
+        byte[] result = [.. bytes];
+        return Decode(result) == text ? result : null;
+    }
+}

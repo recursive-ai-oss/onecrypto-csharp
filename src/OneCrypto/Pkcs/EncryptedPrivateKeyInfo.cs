@@ -113,10 +113,10 @@ public sealed class EncryptedPrivateKeyInfo
     /// <param name="key">The key when the result is <see cref="PkcsStatus.Ok"/>; the caller disposes it. Null otherwise: no partial plaintext is returned.</param>
     public PkcsStatus TryDecrypt(ReadOnlySpan<char> password, out PrivateKeyInfo? key) => TryDecryptWith(password, false, out key);
 
-    internal PkcsStatus TryDecryptWith(ReadOnlySpan<char> password, bool nullPassword, out PrivateKeyInfo? key)
+    internal PkcsStatus TryDecryptWith(ReadOnlySpan<char> password, bool nullPassword, out PrivateKeyInfo? key, KdfBudget? work = null)
     {
         key = null;
-        PkcsStatus st = Pbe.Decrypt(EncryptionAlgorithm, password, nullPassword, _data, _limits, out PinnedSecret? plain);
+        PkcsStatus st = Pbe.Decrypt(EncryptionAlgorithm, password, nullPassword, _data, _limits, out PinnedSecret? plain, work);
         if (st != PkcsStatus.Ok)
         {
             return st;

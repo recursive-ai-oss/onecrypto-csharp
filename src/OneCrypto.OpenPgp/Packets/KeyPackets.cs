@@ -171,6 +171,13 @@ public abstract class KeyPacket : Packet
             c.Take(used, "public key material");
         }
 
+        // RFC 9580 §5.5.4: a key without a fingerprint cannot be told from another, so it is not read as a key. The version 4 fingerprint hashes the
+        // public body behind a two-octet length; the version 3 one covers the values of the key, of which an unknown algorithm has none here.
+        if ((version == 4 && c.Position > ushort.MaxValue) || (version <= 3 && material.Values.Count == 0))
+        {
+            throw new OpenPgpParseException(OpenPgpError.InvalidField, c.Offset, "public key without a fingerprint");
+        }
+
         return new KeyFields(version, time, days, algorithm, material, body[..c.Position], c.Position);
     }
 }
@@ -209,7 +216,8 @@ public sealed class PublicKeyPacket : KeyPacket
         }
 
         material.Span.CopyTo(body.AsSpan(at));
-        return (PublicKeyPacket)Packet.Create(subkey ? (byte)PacketTag.PublicSubkey : (byte)PacketTag.PublicKey, body);
+        Packet created = Packet.Create(subkey ? (byte)PacketTag.PublicSubkey : (byte)PacketTag.PublicKey, body);
+        return created as PublicKeyPacket ?? throw new OpenPgpParseException(((UnrecognizedPacket)created).DecodeFailure!.Value.Error, 0, "public key material");
     }
 }
 

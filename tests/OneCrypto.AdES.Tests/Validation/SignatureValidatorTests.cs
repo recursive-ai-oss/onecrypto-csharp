@@ -113,7 +113,7 @@ public class SignatureValidatorTests
         // §5.2.6.4 step 7, then §5.5: a signature time-stamp from while the certificate was valid is a proof of existence.
         var (cert, key) = Kit.Signer(At(2024, 1, 1), TimeSpan.FromDays(366));
         DateTimeOffset now = At(2026, 6, 1);
-        RevocationData crls = Kit.Crls(At(2026, 5, 30));
+        RevocationData crls = Kit.CrlsKeepingExpired(At(2026, 5, 30));
         SignatureValidationInput bare = Signature(cert, key, Content, Chain, revocation: crls);
         SignatureValidationResult none = SignatureValidator.Validate(bare, Policy(), now);
         Assert.Equal(ValidationIndication.Indeterminate, none.Indication);
@@ -211,7 +211,10 @@ public class SignatureValidatorTests
         // an archive time-stamp from 2024-12 (SHA-256) covering it proves the token existed while SHA-384 was acceptable (§5.6.2.2).
         var (cert, key) = Kit.Signer(At(2024, 5, 1), TimeSpan.FromDays(366));
         DateTimeOffset now = At(2026, 6, 1);
-        RevocationData crls = Kit.Crls(At(2026, 5, 30));
+        // What was collected before the signer expired, and what the archive authority's status is read from today.
+        RevocationData atSigning = Kit.Crls(At(2024, 11, 20));
+        RevocationData today = Kit.Crls(At(2026, 5, 30));
+        var crls = new RevocationData { Crls = [.. atSigning.Crls, .. today.Crls] };
         TimeStampAuthority weak = Kit.NewAuthority(HashAlgorithmName.SHA384);
         CryptoPolicy policy = CryptoPolicy.Standard with { HashRules = [new AlgorithmRule("SHA-384", At(2020, 1, 1), At(2025, 1, 1), true, "test rule")] };
 

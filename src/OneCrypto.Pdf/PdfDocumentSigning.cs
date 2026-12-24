@@ -31,6 +31,7 @@ public static class PdfDocumentSigning
     /// <param name="cancellationToken">Cancels the call and the lookups.</param>
     /// <returns>What was written: the field, the level reached and the number of revisions.</returns>
     /// <exception cref="PadesException">The document cannot take the signature, the time-stamp is refused, or the validation data is incomplete; <see cref="PadesException.Reason"/> says which.</exception>
+    /// <exception cref="PdfSigningException">OnePDF refused the field, or a certification or field lock of a signature in the file forbids the signature (<see cref="PdfSigningError.CertificationForbidsChanges"/>; nothing is written).</exception>
     public static PadesSignResult SignLta(this PdfDocument document, Stream output, PkiIdentity signer, PadesTimestampFunction timestamp, PadesValidationData validation, CryptoPolicy? policy = null, TimeProvider? time = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(signer);

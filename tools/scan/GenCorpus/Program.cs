@@ -26,7 +26,7 @@ string[] objects =
     "<< /Type /Catalog /Pages 2 0 R >>",
     "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
     "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
-    "<< /Length 42 >>\nstream\nBT /F1 18 Tf 40 700 Td (corpus) Tj ET\nendstream",
+    "<< /Length 37 >>\nstream\nBT /F1 18 Tf 40 700 Td (corpus) Tj ET\nendstream",
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
 ];
 var sb = new StringBuilder("%PDF-1.7\n");

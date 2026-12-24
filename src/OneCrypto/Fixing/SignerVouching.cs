@@ -1,5 +1,6 @@
 using System.Linq;
 using System.Security.Cryptography;
+using RecursiveAI.OneCrypto.Asn1;
 using RecursiveAI.OneCrypto.Policy;
 using RecursiveAI.OneCrypto.X509;
 
@@ -10,9 +11,17 @@ namespace RecursiveAI.OneCrypto.Fixing;
 // into the PDF package.
 internal static class SignerVouching
 {
+    // RFC 5280 §4.2.1.12 and RFC 9336 §3.2: the purposes under which a CA lets a key sign documents and messages.
+    private static readonly string[] s_contentPurposes =
+    [
+        "2.5.29.37.0", // anyExtendedKeyUsage
+        "1.3.6.1.5.5.7.3.4", // emailProtection
+        "1.3.6.1.5.5.7.3.36", // documentSigning
+    ];
+
     /// <summary>
     /// True when <paramref name="signer"/>, the certificate a good signature verified with, holds the public key of the new signer or of a voucher, or was issued
-    /// directly by a voucher that is a CA (RFC 5280 §4.2.1.9, §4.2.1.3).
+    /// directly by a voucher that is a CA (RFC 5280 §4.2.1.9, §4.2.1.3) and is for signing content.
     /// </summary>
     public static bool Vouches(Certificate? signer, Certificate newSigner, IReadOnlyList<Certificate> vouchers, CryptoPolicy policy)
     {
@@ -74,8 +83,15 @@ internal static class SignerVouching
         FixFailure.InvalidOriginal,
         $"'{path}': The CA is not asked to issue the new signer's certificate: no signature here is good and from an end-entity signer you vouched for by its own certificate (not another on the same key; a certificate marked as a CA does not count) or by the CA that issued it directly. Signed by: {signedBy}. Name one of those with --verify-cert (VerifyCertificates), or give the new signer yourself with --signer-cert and --signer-key. --force does not change this.");
 
+    // A CA certifies servers, devices and time-stamping services too: naming it vouches for those of its certificates that are for signing content. The key usage,
+    // when present, allows digitalSignature or nonRepudiation (RFC 5280 §4.2.1.3), and the extended key usage, when present, a purpose above.
+    private static bool SignsContent(Certificate certificate) =>
+        (certificate.KeyUsage is not { } usage || (usage.Usages & (KeyUsages.DigitalSignature | KeyUsages.NonRepudiation)) != 0)
+        && (certificate.ExtendedKeyUsage is not { } extended || extended.Purposes.Any(static p => s_contentPurposes.Contains(p)));
+
     private static bool IssuedBy(Certificate signer, Certificate ca, CryptoPolicy policy) =>
-        ca.BasicConstraints is { IsCA: true }
+        SignsContent(signer)
+        && ca.BasicConstraints is { IsCA: true }
         && (ca.KeyUsage is not { } usage || usage.Usages.HasFlag(KeyUsages.KeyCertSign))
         && signer.Issuer.Matches(ca.Subject)
         // Judged as of issuance: an expired certificate is the usual thing to move away from.
@@ -119,6 +135,11 @@ internal static class SignerVouching
     // An armored key block, or a binary Public-Key or Secret-Key packet with a known version (RFC 9580 §4.2, §5.5).
     private static bool IsOpenPgpKey(ReadOnlySpan<byte> data)
     {
+        if (IsBinaryAsn1(data))
+        {
+            return false;
+        }
+
         if (data.IndexOf("-----BEGIN PGP P"u8) >= 0)
         {
             return true;
@@ -133,6 +154,28 @@ internal static class SignerVouching
         int tag = current ? data[0] & 0x3F : (data[0] >> 2) & 0x0F;
         int header = current ? data[1] < 192 ? 2 : data[1] < 224 ? 3 : 6 : 1 + (1 << (data[0] & 3));
         return tag is 5 or 6 && header < data.Length && data[header] is >= 2 and <= 6;
+    }
+
+    /// <summary>
+    /// True for a binary ASN.1 structure: it starts with SEQUENCE and its first octets hold a control octet, which text does not. Such a file is what it is: a
+    /// BEGIN line inside it is part of one of its fields, not a text block (RFC 7468 §2 defines the textual encoding of a file of text).
+    /// </summary>
+    public static bool IsBinaryAsn1(ReadOnlySpan<byte> data)
+    {
+        if (data.Length < 2 || data[0] != 0x30)
+        {
+            return false;
+        }
+
+        foreach (byte b in data[..Math.Min(data.Length, 64)])
+        {
+            if (b is < 0x09 or (> 0x0D and < 0x20 and not 0x1B))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>How a refusal and a forced report name a signer.</summary>

@@ -224,8 +224,9 @@ public sealed partial class SshPublicKey : IEquatable<SshPublicKey>
 
     private static bool IsKeyTypeToken(string t) => t.StartsWith("ssh-", StringComparison.Ordinal) || t.StartsWith("ecdsa-sha2-", StringComparison.Ordinal) || t.StartsWith("sk-", StringComparison.Ordinal);
 
-    /// <summary>Reads one <c>authorized_keys</c> or <c>.pub</c> line: <c>[options] type base64 [comment]</c> (sshd(8) AUTHORIZED_KEYS FILE FORMAT).</summary>
-    /// <exception cref="SshParseException">The line is not a supported key.</exception>
+    /// <summary>Reads one <c>authorized_keys</c> or <c>.pub</c> line: <c>[options] type base64 [comment]</c> (sshd(8) AUTHORIZED_KEYS FILE FORMAT).
+    /// <see cref="Options"/> is the options text as written; in a quoted value <c>\"</c> stands for a quote and does not end the value.</summary>
+    /// <exception cref="SshParseException">The line is not a supported key, or a quoted option value is not terminated.</exception>
     public static SshPublicKey ParseAuthorizedKey(string line)
     {
         ArgumentNullException.ThrowIfNull(line);
@@ -269,7 +270,7 @@ public sealed partial class SshPublicKey : IEquatable<SshPublicKey>
         return key;
     }
 
-    private static string Token(string s, ref int pos)
+    internal static string Token(string s, ref int pos)
     {
         while (pos < s.Length && (s[pos] == ' ' || s[pos] == '\t'))
         {
@@ -280,12 +281,24 @@ public sealed partial class SshPublicKey : IEquatable<SshPublicKey>
         bool quoted = false;
         while (pos < s.Length && (quoted || (s[pos] != ' ' && s[pos] != '\t')))
         {
+            // sshd(8): \" is a quote inside a value and does not start or end a quoted string.
+            if (s[pos] == '\\' && pos + 1 < s.Length && s[pos + 1] == '"')
+            {
+                pos += 2;
+                continue;
+            }
+
             if (s[pos] == '"')
             {
                 quoted = !quoted;
             }
 
             pos++;
+        }
+
+        if (quoted)
+        {
+            throw new SshParseException("authorized_keys line", SshError.InvalidValue, "an option has an unterminated quote");
         }
 
         return s[start..pos];
@@ -490,12 +503,20 @@ public sealed partial class SshPublicKey : IEquatable<SshPublicKey>
         switch (key.KeyAlgorithm)
         {
             case KeyAlgorithm.Rsa:
-                using (RSA rsa = key.ToRsa())
+                // Read from the RSAPublicKey (RFC 8017 A.1.1), not through the platform's RSA, which does not import every size everywhere.
+                try
                 {
-                    RSAParameters p = rsa.ExportParameters(false);
+                    var reader = new Asn1.Asn1Reader(key.KeyBits.Span, Asn1.Asn1Rules.Ber);
+                    Asn1.Asn1Reader numbers = reader.ReadSequence();
+                    ReadOnlySpan<byte> n = numbers.ReadUnsignedIntegerBytes();
+                    ReadOnlySpan<byte> e = numbers.ReadUnsignedIntegerBytes();
                     w.WriteString("ssh-rsa");
-                    w.WriteMpint(p.Exponent);
-                    w.WriteMpint(p.Modulus);
+                    w.WriteMpint(e);
+                    w.WriteMpint(n);
+                }
+                catch (Asn1.Asn1ParseException ex)
+                {
+                    throw new CryptographicException("The RSA public key is malformed.", ex);
                 }
 
                 break;

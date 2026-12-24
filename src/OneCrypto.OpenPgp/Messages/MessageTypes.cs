@@ -19,7 +19,11 @@ public enum PgpSignatureStatus
     /// <summary>The key was not bound, was expired, revoked or unable to sign when the signature was made, or the signature itself is expired or from the future.</summary>
     KeyNotValid,
 
-    /// <summary>The crypto policy rejects the hash or key size for this signature date.</summary>
+    /// <summary>
+    /// The crypto policy rejects the hash or key size for this signature date; or the signature names intended recipients (RFC 9580 §5.2.3.36) and was not
+    /// read from a message that one of the caller's keys for them opened (detached and cleartext signatures, messages that are not encrypted, and messages
+    /// opened with a password or a supplied session key); then <see cref="PgpSignatureResult.NotIntendedRecipient"/> is true.
+    /// </summary>
     Rejected,
 
     /// <summary>The signature uses an algorithm this build or platform cannot verify.</summary>
@@ -37,6 +41,14 @@ public sealed class PgpSignatureResult
         Policy = policy;
         Reasons = reasons;
     }
+
+    /// <summary>
+    /// True when the signature verifies with a key that was valid for it, but names intended recipients (RFC 9580 §5.2.3.36) and the reader is not shown to be
+    /// one of them: it was made for someone else, or is read outside the encryption it was made for. <see cref="Status"/> is then
+    /// <see cref="PgpSignatureStatus.Rejected"/>, or <see cref="PgpSignatureStatus.Valid"/> with <see cref="PgpReadOptions.AcceptUnintendedRecipient"/>.
+    /// False for a signature that fails for any other reason, and for one that names no recipients.
+    /// </summary>
+    public bool NotIntendedRecipient { get; internal init; }
 
     /// <summary>The signature packet.</summary>
     public SignaturePacket Signature { get; }
@@ -90,6 +102,15 @@ public sealed class PgpReadResult
     }
 
     internal List<PgpSignatureResult> SignatureList { get; } = [];
+
+    /// <summary>
+    /// The number of <c>PGP PUBLIC KEY BLOCK</c>s that a detached signature file held beside its signatures. They were ignored: no key in them was imported,
+    /// used to verify or trusted; signatures are checked against <see cref="PgpReadOptions.Certificates"/> only. 0 for everything else.
+    /// </summary>
+    public int IgnoredPublicKeyBlocks { get; internal set; }
+
+    // Signature packets present, those of a version this library does not read included (they have no entry in the list).
+    internal int SignaturePackets { get; set; }
 
     /// <summary>The signatures found in the message, in the order they were checked.</summary>
     public IReadOnlyList<PgpSignatureResult> Signatures => SignatureList;
@@ -177,6 +198,13 @@ public sealed class PgpReadOptions
 
     /// <summary>Whether the message must or must not be encrypted. Default <see cref="PgpRequirement.Any"/>.</summary>
     public PgpRequirement Require { get; init; }
+
+    /// <summary>
+    /// True to report a signature as valid although the reader is not one of the intended recipients it names (RFC 9580 §5.2.3.36): a forwarded, archived or
+    /// re-encrypted message, say. <see cref="PgpSignatureResult.NotIntendedRecipient"/> still says so. Default false: such a signature is
+    /// <see cref="PgpSignatureStatus.Rejected"/>. It does not change any other check.
+    /// </summary>
+    public bool AcceptUnintendedRecipient { get; init; }
 
     /// <summary>True to decrypt old Symmetrically Encrypted Data packets, which have no integrity protection. Default false: they are refused.</summary>
     public bool AllowUnauthenticatedEncryption { get; init; }

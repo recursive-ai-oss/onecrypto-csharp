@@ -48,6 +48,18 @@ public sealed class AcmeFixHandler : IFixHandler
     /// <inheritdoc/>
     public bool TryFix(FixRequest request, out FixResult? result)
     {
+        try
+        {
+            return TryReissue(request, out result);
+        }
+        catch (EnrollmentException e)
+        {
+            throw new FixException(FixFailure.UnsupportedInput, $"'{request.Path}': the ACME order failed: {e.Message}", e);
+        }
+    }
+
+    private bool TryReissue(FixRequest request, out FixResult? result)
+    {
         ArgumentNullException.ThrowIfNull(request);
         result = null;
         if (request.Verb != FixVerb.Reissue)

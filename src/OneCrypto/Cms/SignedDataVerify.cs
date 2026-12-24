@@ -296,10 +296,16 @@ public sealed partial class SignedData
     /// <summary>
     /// Verifies every signer over detached content read from a stream, hashing it as it goes in constant memory. A signer without signed
     /// attributes signs the content itself, which a stream does not give back: such a signer reports <see cref="CmsCheckStatus.Unsupported"/> (use the span overload).
+    /// A message that carries content of its own is not a detached one and reports a failed <c>content</c> rule, as with the span overload.
     /// </summary>
     public SignedDataReport Verify(Stream detachedContent, SignedDataVerifyOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(detachedContent);
+        if (HasEncapsulatedContent)
+        {
+            return Fail("content", "The message carries its content; it is not detached.", "RFC 5652 §5.2");
+        }
+
         using var hashes = new DigestSet(DigestOids(Signers));
         byte[] buffer = new byte[1 << 16];
         int n;
@@ -315,6 +321,11 @@ public sealed partial class SignedData
     public async Task<SignedDataReport> VerifyAsync(Stream detachedContent, SignedDataVerifyOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(detachedContent);
+        if (HasEncapsulatedContent)
+        {
+            return Fail("content", "The message carries its content; it is not detached.", "RFC 5652 §5.2");
+        }
+
         using var hashes = new DigestSet(DigestOids(Signers));
         byte[] buffer = new byte[1 << 16];
         int n;
@@ -346,6 +357,15 @@ public sealed partial class SignedData
 
     private static SignedDataReport Fail(string rule, string reason, string reference) =>
         new([new CmsCheck(rule, CmsCheckStatus.Failed, reason, reference)], []);
+
+    /// <summary>The path validations made during one verification, by certificate instance.</summary>
+    private sealed class PathResults : Dictionary<Certificate, (CmsCheck Check, ValidationReport Report)>
+    {
+        public PathResults()
+            : base(ReferenceEqualityComparer.Instance)
+        {
+        }
+    }
 
     /// <summary>Where the digests of the signed content come from.</summary>
     internal abstract class ContentSource
@@ -450,11 +470,13 @@ public sealed partial class SignedData
         pool.AddRange(options.ExtraCertificates);
         ValidationOptions? chain = options.Chain is null ? null : ChainOptions(options.Chain, options.ExtraCertificates);
         var reports = new List<SignerReport>();
+        var paths = new PathResults();
+        using Validation.CallBudget.Scope call = Validation.CallBudget.Enter(chain?.Limits);
         foreach (SignerInfo si in Signers)
         {
             try
             {
-                reports.Add(VerifySigner(si, source, EncapsulatedContentType, pool, options, chain, 0, CmsCheckStatus.Passed));
+                reports.Add(VerifySigner(si, source, EncapsulatedContentType, pool, options, chain, paths, 0, CmsCheckStatus.Passed));
             }
             catch (X509ParseException e)
             {
@@ -487,7 +509,7 @@ public sealed partial class SignedData
         return bad == 0 ? string.Empty : $" {bad} certificate(s) have a subjectKeyIdentifier extension that cannot be decoded and were not considered.";
     }
 
-    private static SignerReport VerifySigner(SignerInfo si, ContentSource source, string contentType, List<Certificate> pool, SignedDataVerifyOptions options, ValidationOptions? chain, int depth, CmsCheckStatus countersigned)
+    private static SignerReport VerifySigner(SignerInfo si, ContentSource source, string contentType, List<Certificate> pool, SignedDataVerifyOptions options, ValidationOptions? chain, PathResults paths, int depth, CmsCheckStatus countersigned)
     {
         var checks = new List<CmsCheck>();
         bool counter = depth > 0;
@@ -577,7 +599,15 @@ public sealed partial class SignedData
             checks.Add(counter ? new CmsCheck("signing-certificate", CmsCheckStatus.NotApplicable, string.Empty, "RFC 5035 §5") : CheckSigningCertificate(si, cert));
             if (chain is not null)
             {
-                checks.Add(CheckChain(cert, chain, out chainReport));
+                // One validation per certificate: the options are the same for every signer of the message, so the answer is too.
+                if (!paths.TryGetValue(cert, out (CmsCheck Check, ValidationReport Report) path))
+                {
+                    path = (CheckChain(cert, chain, out ValidationReport validated), validated);
+                    paths.Add(cert, path);
+                }
+
+                checks.Add(path.Check);
+                chainReport = path.Report;
             }
         }
         else
@@ -594,7 +624,7 @@ public sealed partial class SignedData
             var sigSource = new BufferedSource(si.Signature);
             foreach (SignerInfo cs in si.Countersignatures)
             {
-                counters.Add(VerifySigner(cs, sigSource, contentType, pool, options, chain, depth + 1, own));
+                counters.Add(VerifySigner(cs, sigSource, contentType, pool, options, chain, paths, depth + 1, own));
             }
         }
 

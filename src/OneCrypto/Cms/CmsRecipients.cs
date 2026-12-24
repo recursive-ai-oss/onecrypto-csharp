@@ -493,6 +493,9 @@ public abstract class CmsRecipient
     /// <summary>Wraps <paramref name="cek"/> for this recipient and returns the RecipientInfo element.</summary>
     internal abstract byte[] Build(ReadOnlySpan<byte> cek);
 
+    // As Build, for the recipients whose encoding also follows the policy of the message.
+    internal virtual byte[] Build(ReadOnlySpan<byte> cek, CryptoPolicy? policy) => Build(cek);
+
     /// <summary>RSA key transport to the certificate's key.</summary>
     public static CmsRecipient KeyTransport(Certificate certificate, KeyTransportScheme scheme = KeyTransportScheme.OaepSha256, CmsIdentifierKind identifier = CmsIdentifierKind.IssuerAndSerialNumber)
     {
@@ -536,7 +539,7 @@ public abstract class CmsRecipient
     {
         ArgumentNullException.ThrowIfNull(certificate);
         ArgumentNullException.ThrowIfNull(policy);
-        return new KemRecipient(certificate, identifier) { UsePlatform = policy.FipsMode };
+        return new KemRecipient(certificate, identifier) { UsePlatform = policy.FipsMode, Policy = policy };
     }
 
     private static byte[] Octets(byte[] v) => DerWriter.OctetString(v);
@@ -758,11 +761,15 @@ public abstract class CmsRecipient
 
         internal bool UsePlatform { get; init; }
 
+        internal CryptoPolicy? Policy { get; init; }
+
         internal override PublicKeyInfo? PublicKey => _cert.PublicKey;
 
         internal override int Version => 0;
 
-        internal override byte[] Build(ReadOnlySpan<byte> cek)
+        internal override byte[] Build(ReadOnlySpan<byte> cek) => Build(cek, null);
+
+        internal override byte[] Build(ReadOnlySpan<byte> cek, CryptoPolicy? policy)
         {
             if (_cert.PublicKey.KeyAlgorithm is not (KeyAlgorithm.MlKem or KeyAlgorithm.CompositeMlKem))
             {
@@ -798,7 +805,12 @@ public abstract class CmsRecipient
             }
 
             AlgorithmIdentifier wrap = AlgorithmIdentifier.Create(CmsOids.Aes256Wrap);
-            byte[] kek = CmsCiphers.KemKek(CmsOids.HkdfSha256, secret, wrap, 32, default);
+            // CNSA 2.0 hashes with SHA-384 or SHA-512, so under such a policy the key-encryption key is derived with HKDF-SHA-384 (RFC 9936 allows it; SHA-256
+            // is what every recipient has to support, so it is used otherwise).
+            string kdf = policy?.PostQuantum == PostQuantumMode.PostQuantumOnly || Policy?.PostQuantum == PostQuantumMode.PostQuantumOnly
+                ? CmsOids.HkdfSha384
+                : CmsOids.HkdfSha256;
+            byte[] kek = CmsCiphers.KemKek(kdf, secret, wrap, 32, default);
             byte[] wrapped = CmsCiphers.AesWrap(kek, cek);
             CryptographicOperations.ZeroMemory(kek);
             CryptographicOperations.ZeroMemory(secret);
@@ -807,7 +819,7 @@ public abstract class CmsRecipient
                 CmsIdentifier.ForCertificate(_cert, _kind).Encoded.ToArray(),
                 AlgorithmIdentifier.Create(_cert.PublicKey.Algorithm.Oid).Encoded.ToArray(),
                 Octets(ciphertext),
-                AlgorithmIdentifier.Create(CmsOids.HkdfSha256).Encoded.ToArray(),
+                AlgorithmIdentifier.Create(kdf).Encoded.ToArray(),
                 DerWriter.SignedInteger(32),
                 wrap.Encoded.ToArray(),
                 Octets(wrapped));

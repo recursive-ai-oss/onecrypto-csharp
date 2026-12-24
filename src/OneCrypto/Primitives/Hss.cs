@@ -529,7 +529,7 @@ internal sealed class HssSigner : IDisposable
 /// the same bytes; SP 800-208 section 8.1 footnote 9 asks for that signature to be made once, which a key held in one process does.</para>
 /// <para><b>Cost.</b> Creating a key computes every leaf of its root tree, and moving to a new lower tree computes every leaf of
 /// that tree: the time grows with 2^h and with the Winternitz width. Keep heights small where signing speed matters.</para>
-/// <para><b>Constant time.</b> No secret-dependent branch or index: the secret seed feeds hash inputs only, and loop bounds come
+/// <para><b>How secrets are handled.</b> No secret-dependent branch or index: the secret seed feeds hash inputs only, and loop bounds come
 /// from the message digest, which is public.</para>
 /// <para>A <see cref="HssPrivateKey"/> may be shared between threads; signing is serialised.</para>
 /// </remarks>
@@ -634,7 +634,7 @@ public sealed class HssPrivateKey : IDisposable
 /// <summary>
 /// An LMS signing key (RFC 8554 section 5): a single tree of 2^h one-time leaves. It is an <see cref="HssPrivateKey"/> with one
 /// level, with the HSS framing removed from the public key and the signature, so they are the bytes RFC 8554 sections 5.3 and 5.4
-/// define. See <see cref="HssPrivateKey"/> for how state, cost and constant-time behaviour work.
+/// define. See <see cref="HssPrivateKey"/> for how state, cost and the handling of secrets work.
 /// </summary>
 public sealed class LmsPrivateKey : IDisposable
 {

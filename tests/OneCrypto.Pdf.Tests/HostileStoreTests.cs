@@ -43,10 +43,9 @@ public class HostileStoreTests
             vri.SetEntry("NOTAHASH", new PdfInteger(7));
             vri.SetEntry("ABCD", new PdfName("Nothing"));
             dss.SetEntry("VRI", vri);
-            var arr = new PdfArray();
-            arr.Append(new PdfInteger(5));
-            arr.Append(PdfNull.Instance);
-            dss.SetEntry("Certs", arr);
+            PdfArray certs = dss.GetArray("Certs")!;
+            certs.Append(new PdfInteger(5));
+            certs.Append(PdfNull.Instance);
         });
         PadesReport report = PadesRoundTripTests.Verify(pdf, Kit.Verify(Kit.Now.AddHours(1)));
         Assert.True(report.Signatures.Single().IsSound());

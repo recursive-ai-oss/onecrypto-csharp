@@ -96,6 +96,7 @@ public static class PadesVerifier
 
     private static async ValueTask<PadesReport> Run(PdfDocument document, ReadOnlyMemory<byte> pdf, PadesVerifyOptions options, bool useSources, CancellationToken ct)
     {
+        using IDisposable call = PadesCall.Enter(options.Limits);
         IReadOnlyList<PdfSignature> signatures;
         try
         {
@@ -127,13 +128,11 @@ public static class PadesVerifier
 
         // Document time-stamps first: they bound the time of every signature that comes before them.
         var stamps = new List<Stamp>();
-        foreach (PdfSignature s in signatures)
+        // Latest first, so that each is checked knowing which later ones cover it.
+        foreach (PdfSignature s in signatures.Where(IsDocumentTimestamp).OrderByDescending(static s => s.ByteRange is { Count: 4 } r ? r[2] : 0))
         {
             ct.ThrowIfCancellationRequested();
-            if (IsDocumentTimestamp(s))
-            {
-                stamps.Add(new Stamp { Source = s, Result = VerifyDocumentTimestamp(s, pdf.Span, pdf, options, pool, dss) });
-            }
+            stamps.Insert(0, new Stamp { Source = s, Result = VerifyDocumentTimestamp(s, pdf.Span, pdf, options, pool, dss, stamps) });
         }
 
         var reports = new List<PadesSignatureReport>();
@@ -157,6 +156,12 @@ public static class PadesVerifier
         int vri = dss.Vri.Count;
         return new PadesReport(reports, warnings, new DssSummary(dss.Present, dss.Certificates.Count, dss.Crls.Count, dss.Ocsp.Count, vri));
     }
+
+    private const int MaxFurtherTimestamps = 16;
+
+    // The earliest trusted document time-stamp whose signed bytes include everything up to end: it proves that those bytes existed (EN 319 102-1 §5.6.2).
+    private static DateTimeOffset? ProvenBy(List<Stamp> stamps, long end) =>
+        stamps.Where(t => t.Result.IsTrusted && t.Result.HoleStart >= end).Select(static t => t.Result.GenTime).Min();
 
     private static bool IsDocumentTimestamp(PdfSignature s) => s.SubFilter == "ETSI.RFC3161";
 
@@ -184,7 +189,7 @@ public static class PadesVerifier
     /// the core RFC 3161 verifier on a request built from that digest. A token without a nonce cannot be told from a replay, which the
     /// verifier reports as not applicable; the imprint is what binds it to this data.
     /// </summary>
-    private static (TimeStampReport? Report, IReadOnlyList<CmsCheck> Checks, bool Trusted) CheckToken(ReadOnlyMemory<byte> tokenBytes, Func<HashAlgorithmName, byte[]> digestOf, PadesVerifyOptions options, IReadOnlyList<Certificate> pool, RevocationData revocation, DateTimeOffset? revocationDataTime = null)
+    private static (TimeStampReport? Report, IReadOnlyList<CmsCheck> Checks, bool Trusted) CheckToken(ReadOnlyMemory<byte> tokenBytes, Func<HashAlgorithmName, byte[]> digestOf, PadesVerifyOptions options, IReadOnlyList<Certificate> pool, RevocationData revocation, DateTimeOffset? revocationDataTime = null, DateTimeOffset? existedBy = null)
     {
         var checks = new List<CmsCheck>();
         if (!SignedData.TryParse(tokenBytes, out SignedData? token, null, allowTrailingZeros: true) || token is null || !token.HasEncapsulatedContent || token.EncapsulatedContentType != CmsOids.TstInfo)
@@ -222,7 +227,7 @@ public static class PadesVerifier
             return (null, checks, false);
         }
 
-        TimeStampReport report = TimeStampVerifier.Verify(request, tokenBytes[..PdfLayout.DerLength(tokenBytes.Span)], new TimeStampVerifyOptions
+        TimeStampReport report = PadesTimeStamps.Verify(request, tokenBytes[..PdfLayout.DerLength(tokenBytes.Span)], new TimeStampVerifyOptions
         {
             ExtraCertificates = pool,
             Policy = options.Policy,
@@ -231,7 +236,7 @@ public static class PadesVerifier
             // Data a later document time-stamp covers was collected after this token was made; it is judged at the time that time-stamp proves.
             RevocationModel = revocationDataTime is null ? RevocationModel.Current : RevocationModel.PastTime,
             RevocationDataTime = revocationDataTime,
-        });
+        }, existedBy);
         CmsCheck? trust = report.Find("trust");
         bool trusted = options.TrustAnchors.Count > 0 && (report.Outcome is VerificationOutcome.Valid or VerificationOutcome.RevocationUnknown) && trust is { Status: CmsCheckStatus.Passed or CmsCheckStatus.Warning or CmsCheckStatus.RevocationUnknown };
         return (report, report.Checks, trusted);
@@ -255,15 +260,16 @@ public static class PadesVerifier
             ocsp.AddRange(vri.Ocsp.Select(static c => c.Value));
         }
 
-        if (cms is not null)
+        // The signature's own data: CRLs and OCSP responses in SignedData.crls (RFC 5652 §10.2.1, RFC 5940) and in revocation-values (EN 319 122-1), as CMS and CAdES read them.
+        if (cms is { Signers.Count: > 0 })
         {
-            crls.AddRange(cms.Crls);
+            AdES.Cades.CadesAttributes.ReadRevocation(cms, cms.Signers[0], crls, ocsp);
         }
 
         return new RevocationData { Crls = crls, OcspResponses = ocsp };
     }
 
-    private static PadesTimestamp VerifyDocumentTimestamp(PdfSignature s, ReadOnlySpan<byte> file, ReadOnlyMemory<byte> pdf, PadesVerifyOptions options, IReadOnlyList<Certificate> pool, DssStore dss)
+    private static PadesTimestamp VerifyDocumentTimestamp(PdfSignature s, ReadOnlySpan<byte> file, ReadOnlyMemory<byte> pdf, PadesVerifyOptions options, IReadOnlyList<Certificate> pool, DssStore dss, List<Stamp> later)
     {
         if (!PdfLayout.TryRanges(s, file, out long a, out long b, out long c) || s.CoveredRevision < 0 || !PdfLayout.TryContentsBytes(file, a, b, out byte[] contents))
         {
@@ -283,7 +289,7 @@ public static class PadesVerifier
             }
 
             return h.GetHashAndReset();
-        }, options, pool, MergeRevocation(options, dss, null, null));
+        }, options, pool, MergeRevocation(options, dss, null, null), existedBy: ProvenBy(later, b + c));
         return new PadesTimestamp(true, s.FieldName, report, tokenChecks, b + c, a, trusted);
     }
 
@@ -448,17 +454,33 @@ public static class PadesVerifier
         DssStore? vri = null;
         if (contents.Length > 0)
         {
-            vri = dss.Vri.TryGetValue(PdfLayout.VriKey(contents), out DssStore? v) ? v : dss.Vri.TryGetValue(PdfLayout.VriKey(contents, trim: false), out v) ? v : null;
+            vri = dss.VriFor(contents);
         }
         PadesTimestamp? sigStamp = null;
+        var furtherStamps = new List<PadesTimestamp>();
         if (signer?.FindUnsigned(CmsOids.SignatureTimeStampToken) is { Values.Count: > 0 } attr)
         {
             RevocationData rd = MergeRevocation(options, dss, vri, cms);
             ReadOnlyMemory<byte> signature = signer.Signature;
-            (TimeStampReport? report, IReadOnlyList<CmsCheck> tokenChecks, bool trusted) = CheckToken(attr.Values[0], hash => CryptographicOperations.HashData(hash, signature.Span), options, pool, rd,
-                options.RevocationDataTime ?? CoveringTime(dss, vri, [.. stamps.Select(static t => t.Result)], options.ReferenceTime));
-            sigStamp = new PadesTimestamp(false, null, report, tokenChecks, 0, 0, trusted);
+            PadesTimestamp Check(byte[] token)
+            {
+                (TimeStampReport? report, IReadOnlyList<CmsCheck> tokenChecks, bool trusted) = CheckToken(token, hash => CryptographicOperations.HashData(hash, signature.Span), options, pool, rd,
+                    options.RevocationDataTime ?? CoveringTime(dss, vri, [.. stamps.Select(static t => t.Result)], options.ReferenceTime), rangeOk ? ProvenBy(stamps, b) : null);
+                return new PadesTimestamp(false, null, report, tokenChecks, 0, 0, trusted);
+            }
+
+            // The first signature time-stamp decides what the signature is judged by; any further one is checked and listed.
+            byte[][] tokens = [.. signer.UnsignedAttributes!.Where(static a => a.Oid == CmsOids.SignatureTimeStampToken).SelectMany(static a => a.Values).Select(static v => v.ToArray())];
+            sigStamp = Check(tokens[0]);
             timestamps.Add(sigStamp);
+            furtherStamps.AddRange(tokens.Skip(1).Take(MaxFurtherTimestamps).Select(t => Check(t).AsFurther()));
+            if (tokens.Length > 1)
+            {
+                int trusted = furtherStamps.Count(static t => t.IsTrusted);
+                checks.Add(new CmsCheck("further-signature-timestamps", CmsCheckStatus.Warning,
+                    $"The signature has {tokens.Length} signature time-stamps and is judged by the first. Further ones checked: {furtherStamps.Count}, of them trusted: {trusted}"
+                    + (tokens.Length - 1 > furtherStamps.Count ? $"; not checked: {tokens.Length - 1 - furtherStamps.Count}." : "."), "EN 319 142-1 §5"));
+            }
         }
 
         foreach (Stamp st in stamps)
@@ -485,7 +507,14 @@ public static class PadesVerifier
         {
             checks.Add(sigStamp.IsTrusted
                 ? new CmsCheck("signature-timestamp", CmsCheckStatus.Passed, string.Empty, "EN 319 142-1 §6.3 (n)")
+                : sigStamp.IsSetAside
+                ? new CmsCheck("signature-timestamp", CmsCheckStatus.Warning, "The signature is judged without this time-stamp: " + sigStamp.Report!.Find("trust")!.Reason, "EN 319 102-1 §5.5.4")
                 : new CmsCheck("signature-timestamp", CmsCheckStatus.Failed, sigStamp.IsValid ? "The time-stamp authority is not trusted at the time of the token." : FirstProblem(sigStamp), "EN 319 142-1 §6.3 (n)"));
+        }
+
+        foreach (PadesTimestamp t in timestamps.Where(static t => t.IsDocument && t.IsSetAside))
+        {
+            checks.Add(new CmsCheck("document-timestamp", CmsCheckStatus.Warning, $"The signature is judged without the document time-stamp {t.FieldName}: {t.Report!.Find("trust")!.Reason}", "EN 319 102-1 §5.5.4"));
         }
 
         // The CMS signature itself, over the received bytes of both ranges.
@@ -533,7 +562,7 @@ public static class PadesVerifier
 
         PadesLevel level = LevelOf(s, cms, cmsReport, chain, embedded, timestamps, dss, vri, checks);
         bool valid = (one.IsValid || delegated) && checks.All(static k => k.Status is not (CmsCheckStatus.Failed or CmsCheckStatus.Unsupported));
-        return new PadesSignatureReport(one, PadesSignatureKind.Signature, checks, cmsReport, chain, timestamps, proof, at, valid ? level : PadesLevel.None, valid);
+        return new PadesSignatureReport(one, PadesSignatureKind.Signature, checks, cmsReport, chain, [.. timestamps, .. furtherStamps], proof, at, valid ? level : PadesLevel.None, valid);
     }
 
     // Names the change that OnePDF refuses when that is the cause, because its first warning is often an unrelated note (for example that no revocation data was supplied).
@@ -587,7 +616,13 @@ public static class PadesVerifier
         }
 
         RevocationData embeddedData = MergeRevocation(new PadesVerifyOptions { ReferenceTime = options.ReferenceTime }, dss, vri, cms);
-        DateTimeOffset? dataTime = options.RevocationDataTime ?? (proven ? DataTime(embeddedData, dss, vri, timestamps, options.ReferenceTime) : null);
+        // The data time comes from the store and the CRLs in SignedData.crls. The signature's other data (OCSP responses, revocation-values) sets it only when
+        // there is nothing else and it is later than the proven time, so that it never hides data issued at that time.
+        RevocationData dating = MergeRevocation(new PadesVerifyOptions { ReferenceTime = options.ReferenceTime }, dss, vri, null);
+        dating = new RevocationData { Crls = [.. dating.Crls, .. cms.Crls], OcspResponses = dating.OcspResponses };
+        DateTimeOffset? dataTime = options.RevocationDataTime ?? (proven
+            ? DataTime(dating, dss, vri, timestamps, options.ReferenceTime) ?? (DataTime(embeddedData, dss, vri, timestamps, options.ReferenceTime) is { } later && later > at ? later : null)
+            : null);
         ValidationOptions Make(RevocationData data, bool withSources) => new()
         {
             TrustAnchors = options.TrustAnchors,
@@ -707,7 +742,10 @@ public static class PadesVerifier
         bool signerGood = embedded?.SelectedPath is { } path && path.Certificates.Where(static x => !x.IsTrustAnchor).All(static x => x.Revocation.Status == RevocationStatus.Good);
         CmsCheck? tsTrust = sigStamp.Checks.FirstOrDefault(static k => k.Rule == "trust");
         bool tsaGood = tsTrust is { Status: CmsCheckStatus.Passed };
-        if (!signerGood || !tsaGood || !(dss.Present || cms.Crls.Count > 0))
+        List<CertificateRevocationList> ownCrls = [];
+        List<OcspBasicResponse> ownOcsp = [];
+        AdES.Cades.CadesAttributes.ReadRevocation(cms, cms.Signers[0], ownCrls, ownOcsp);
+        if (!signerGood || !tsaGood || !(dss.Present || ownCrls.Count > 0 || ownOcsp.Count > 0))
         {
             return level;
         }

@@ -59,7 +59,7 @@ public static class PadesSigner
     /// <returns>What was written.</returns>
     /// <exception cref="PadesException">The key, the level's inputs, the time-stamp answer, a chain or the reserved space is unusable, or at B-LT and above revocation data is missing (see <see cref="PadesException.Reason"/>).</exception>
     /// <exception cref="PolicyViolationException">The policy refuses the signature algorithm.</exception>
-    /// <exception cref="PdfSigningException">OnePDF refused the field, the reserve or the time-stamp token.</exception>
+    /// <exception cref="PdfSigningException">OnePDF refused the field, the reserve or the time-stamp token, or a certification or field lock of a signature in the file forbids the signature (<see cref="PdfSigningError.CertificationForbidsChanges"/>; nothing is written).</exception>
     public static PadesSignResult Sign(PdfDocument document, Stream output, ISigningKey key, Certificate certificate, IEnumerable<Certificate>? chain = null, PadesSignOptions? options = null, CancellationToken cancellationToken = default) =>
         SignCore(document, output, key, certificate, chain, options ?? new PadesSignOptions(), cancellationToken).AsTask().GetAwaiter().GetResult();
 
@@ -99,6 +99,7 @@ public static class PadesSigner
     /// <param name="cancellationToken">Cancels the call.</param>
     /// <returns>What was written, with level <see cref="PadesLevel.LongTermArchive"/>.</returns>
     /// <exception cref="PadesException">The key, the time-stamp function or answer, a chain or the reserved space is unusable (see <see cref="PadesException.Reason"/>).</exception>
+    /// <exception cref="PdfSigningException">OnePDF refused the field, the reserve or the time-stamp token, or a certification or field lock of a signature in the file forbids the signature (<see cref="PdfSigningError.CertificationForbidsChanges"/>; nothing is written).</exception>
     public static PadesSignResult SignArchive(PdfDocument document, Stream output, ISigningKey key, Certificate certificate, IEnumerable<Certificate>? chain, PadesSignOptions options, PadesValidationData afterTimestamp, CancellationToken cancellationToken = default) =>
         SignArchiveAsync(document, output, key, certificate, chain, options, afterTimestamp, cancellationToken).AsTask().GetAwaiter().GetResult();
 
@@ -290,7 +291,7 @@ public static class PadesAugmenter
     /// <param name="options">The level and the inputs it needs.</param>
     /// <param name="cancellationToken">Cancels the call and the sources.</param>
     /// <returns>The augmented file.</returns>
-    /// <exception cref="PadesException">An input is missing, a chain cannot be built, revocation data is missing, a time-stamp is refused or there is no room (see <see cref="PadesException.Reason"/>).</exception>
+    /// <exception cref="PadesException">An input is missing, a chain cannot be built, revocation data is missing, a time-stamp is refused, there is no room, or a certification or field lock of a signature in the file forbids the addition (<see cref="PadesError.UnsupportedFile"/>; see <see cref="PadesException.Reason"/>). Nothing is returned then.</exception>
     public static async ValueTask<byte[]> AugmentAsync(ReadOnlyMemory<byte> pdf, PadesAugmentOptions options, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -347,7 +348,8 @@ public static class PadesAugmenter
         using PdfDocument doc = OpenForAugment(file, editing: false);
         // Where each signed byte range ends. A signature or document time-stamp signs everything before it, the /Contents of earlier signatures included
         // (ISO 32000-2 §12.8.1), so nothing can be written into those any more.
-        long[] signedTo = [.. doc.GetSignatures().Select(static s => s.ByteRange is { Count: 4 } r ? r[2] + r[3] : 0L)];
+        // Only a byte range that fits the file says what was signed: any other covers nothing.
+        long[] signedTo = [.. doc.GetSignatures().Select(s => PdfLayout.TryRanges(s, file, out _, out long b, out long c) ? b + c : 0L)];
         foreach (PdfSignature sig in doc.GetSignatures())
         {
             ct.ThrowIfCancellationRequested();
@@ -454,7 +456,15 @@ public static class PadesAugmenter
         }
 
         using var ms = new MemoryStream();
-        doc.SaveIncremental(ms, cancellationToken: ct);
+        try
+        {
+            doc.SaveIncremental(ms, cancellationToken: ct);
+        }
+        catch (PdfSigningException e) when (e.Reason == PdfSigningError.CertificationForbidsChanges)
+        {
+            throw Forbidden("The validation data cannot be added", e);
+        }
+
         return ms.ToArray();
     }
 
@@ -467,8 +477,20 @@ public static class PadesAugmenter
         return await Task.Run(() =>
         {
             using var ms = new MemoryStream();
-            doc.AddDocumentTimestamp(ms, callback, new PdfTimestampOptions { Hash = options.TimestampHash, ContentsReserve = PadesSigner.ReserveForTimestamp(options.ValidationData?.Policy, true) }, ct);
+            try
+            {
+                doc.AddDocumentTimestamp(ms, callback, new PdfTimestampOptions { Hash = options.TimestampHash, ContentsReserve = PadesSigner.ReserveForTimestamp(options.ValidationData?.Policy, true) }, ct);
+            }
+            catch (PdfSigningException e) when (e.Reason == PdfSigningError.CertificationForbidsChanges)
+            {
+                throw Forbidden("The document time-stamp cannot be added", e);
+            }
+
             return ms.ToArray();
         }, ct).ConfigureAwait(false);
     }
+
+    // A certification or a field lock of a signature in the file forbids the update (ISO 32000-2 §12.7.5.5, §12.8.2.2), so nothing is written.
+    private static PadesException Forbidden(string what, PdfSigningException e) =>
+        new(PadesError.UnsupportedFile, $"{what}: {PdfChanges.WhatForbids(e)}. Nothing was written.", e);
 }

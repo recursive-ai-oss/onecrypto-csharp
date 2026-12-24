@@ -62,6 +62,9 @@ public sealed class Pkcs12Bag : IDisposable
     /// <summary>The bag type.</summary>
     public Pkcs12BagKind Kind { get; }
 
+    // Read out of a password-encrypted safe: that encryption was the bag's protection, and writing it again has to keep it.
+    internal bool FromEncryptedSafe { get; set; }
+
     /// <summary>The <c>bagId</c> object identifier.</summary>
     public string BagId { get; }
 
@@ -523,9 +526,9 @@ public sealed class Pkcs12File
 
     /// <summary>Checks the MAC with <paramref name="password"/>.</summary>
     /// <returns><see cref="PkcsStatus.Ok"/>, <see cref="PkcsStatus.WrongPasswordOrCorrupt"/> (the file's contents have been changed or the password is wrong), <see cref="PkcsStatus.IntegrityMissing"/> when the file has no MAC, or a status naming why the MAC could not be computed.</returns>
-    public PkcsStatus VerifyMac(ReadOnlySpan<char> password) => VerifyMac(password, out _);
+    public PkcsStatus VerifyMac(ReadOnlySpan<char> password) => VerifyMac(password, out _, null);
 
-    private PkcsStatus VerifyMac(ReadOnlySpan<char> password, out bool nullPassword)
+    private PkcsStatus VerifyMac(ReadOnlySpan<char> password, out bool nullPassword, KdfBudget? work)
     {
         nullPassword = false;
         if (_mac is null)
@@ -533,18 +536,18 @@ public sealed class Pkcs12File
             return PkcsStatus.IntegrityMissing;
         }
 
-        PkcsStatus st = ComputeAndCompare(password, false);
+        PkcsStatus st = ComputeAndCompare(password, false, work);
         if (st == PkcsStatus.WrongPasswordOrCorrupt && password.IsEmpty && _mac.Kind == "pkcs12")
         {
             // RFC 7292 Appendix B.1 gives an empty password two encodings (zero bytes, or the terminator alone); writers differ.
             nullPassword = true;
-            st = ComputeAndCompare(password, true);
+            st = ComputeAndCompare(password, true, null); // one charge for both encodings
         }
 
         return st;
     }
 
-    private PkcsStatus ComputeAndCompare(ReadOnlySpan<char> password, bool nullPassword)
+    private PkcsStatus ComputeAndCompare(ReadOnlySpan<char> password, bool nullPassword, KdfBudget? work)
     {
         Mac mac = _mac!;
         try
@@ -563,6 +566,11 @@ public sealed class Pkcs12File
                 }
 
                 if (mac.Iterations > _limits.MaxIterations || mac.Salt.Length > _limits.MaxSaltLength)
+                {
+                    return PkcsStatus.LimitExceeded;
+                }
+
+                if (work?.TrySpend(mac.Iterations) == false)
                 {
                     return PkcsStatus.LimitExceeded;
                 }
@@ -618,6 +626,13 @@ public sealed class Pkcs12File
                 return PkcsStatus.LimitExceeded;
             }
 
+            // PBKDF2 runs the iterations once for each hash-sized block of the key (RFC 8018 §5.2).
+            int blocks = (keyLength + HashLen(new HashAlgorithmName(prf)) - 1) / HashLen(new HashAlgorithmName(prf));
+            if (work?.TrySpend(iterations * blocks) == false)
+            {
+                return PkcsStatus.LimitExceeded;
+            }
+
             using PinnedSecret upw = Pbe.Utf8(password);
             using var mk = new PinnedSecret(keyLength);
             Rfc2898DeriveBytes.Pbkdf2(upw.ReadOnlySpan, salt, mk.Span, (int)iterations, new HashAlgorithmName(prf));
@@ -649,13 +664,16 @@ public sealed class Pkcs12File
     /// <param name="password">The password; an empty password is tried in both of its encodings.</param>
     /// <param name="contents">The contents when the status is <see cref="PkcsStatus.Ok"/>; the caller disposes it.</param>
     /// <param name="requireMac">True (default) refuses a file without a MAC (<see cref="PkcsStatus.IntegrityMissing"/>); false opens it, trusting nothing about its integrity.</param>
-    public PkcsStatus TryOpen(ReadOnlySpan<char> password, out Pkcs12Contents? contents, bool requireMac = true)
+    public PkcsStatus TryOpen(ReadOnlySpan<char> password, out Pkcs12Contents? contents, bool requireMac = true) => TryOpenCharged(password, out contents, requireMac, null);
+
+    // As above, charging each derivation to a total that several files share.
+    internal PkcsStatus TryOpenCharged(ReadOnlySpan<char> password, out Pkcs12Contents? contents, bool requireMac, KdfBudget? work)
     {
         contents = null;
         bool nullPw = false;
         if (_mac is not null)
         {
-            PkcsStatus ms = VerifyMac(password, out nullPw);
+            PkcsStatus ms = VerifyMac(password, out nullPw, work);
             if (ms != PkcsStatus.Ok)
             {
                 return ms;
@@ -666,10 +684,10 @@ public sealed class Pkcs12File
             return PkcsStatus.IntegrityMissing;
         }
 
-        PkcsStatus st = OpenWith(password, nullPw, out contents);
+        PkcsStatus st = OpenWith(password, nullPw, work, out contents);
         if (st != PkcsStatus.Ok && _mac is null && password.IsEmpty && !nullPw)
         {
-            st = OpenWith(password, true, out contents);
+            st = OpenWith(password, true, work, out contents);
         }
 
         return st;
@@ -683,7 +701,7 @@ public sealed class Pkcs12File
         return st == PkcsStatus.Ok ? c! : throw new PkcsPasswordException(st);
     }
 
-    private PkcsStatus OpenWith(ReadOnlySpan<char> password, bool nullPassword, out Pkcs12Contents? contents)
+    private PkcsStatus OpenWith(ReadOnlySpan<char> password, bool nullPassword, KdfBudget? work, out Pkcs12Contents? contents)
     {
         contents = null;
         var bags = new List<Pkcs12Bag>();
@@ -702,7 +720,7 @@ public sealed class Pkcs12File
                     }
                     else if (s.ContentType == EncryptedDataOid)
                     {
-                        PkcsStatus ds = Pbe.Decrypt(s.Algorithm!, password, nullPassword, s.Content, _limits, out plain);
+                        PkcsStatus ds = Pbe.Decrypt(s.Algorithm!, password, nullPassword, s.Content, _limits, out plain, work);
                         if (ds != PkcsStatus.Ok)
                         {
                             return ds;
@@ -715,10 +733,19 @@ public sealed class Pkcs12File
                         return PkcsStatus.UnsupportedAlgorithm;
                     }
 
-                    PkcsStatus rs = ReadSafeContents(safeContents, password, nullPassword, 0, counter, bags);
+                    int first = bags.Count;
+                    PkcsStatus rs = ReadSafeContents(safeContents, password, nullPassword, work, 0, counter, bags);
                     if (rs != PkcsStatus.Ok)
                     {
                         return rs;
+                    }
+
+                    if (s.ContentType == EncryptedDataOid)
+                    {
+                        for (int i = first; i < bags.Count; i++)
+                        {
+                            MarkEncrypted(bags[i]);
+                        }
                     }
                 }
                 finally
@@ -752,7 +779,16 @@ public sealed class Pkcs12File
         }
     }
 
-    private PkcsStatus ReadSafeContents(ReadOnlySpan<byte> data, ReadOnlySpan<char> password, bool nullPassword, int depth, int[] counter, List<Pkcs12Bag> into)
+    private static void MarkEncrypted(Pkcs12Bag bag)
+    {
+        bag.FromEncryptedSafe = true;
+        foreach (Pkcs12Bag child in bag.Children)
+        {
+            MarkEncrypted(child);
+        }
+    }
+
+    private PkcsStatus ReadSafeContents(ReadOnlySpan<byte> data, ReadOnlySpan<char> password, bool nullPassword, KdfBudget? work, int depth, int[] counter, List<Pkcs12Bag> into)
     {
         if (depth > _limits.MaxSafeNesting)
         {
@@ -795,7 +831,7 @@ public sealed class Pkcs12File
 
             bag.ThrowIfNotEmpty();
             Pkcs12Bag? made;
-            PkcsStatus st = MakeBag(id, value, attrs, password, nullPassword, depth, counter, out made);
+            PkcsStatus st = MakeBag(id, value, attrs, password, nullPassword, work, depth, counter, out made);
             if (st != PkcsStatus.Ok)
             {
                 return st;
@@ -807,7 +843,7 @@ public sealed class Pkcs12File
         return PkcsStatus.Ok;
     }
 
-    private PkcsStatus MakeBag(string id, ReadOnlySpan<byte> value, List<Pkcs12BagAttr> attrs, ReadOnlySpan<char> password, bool nullPassword, int depth, int[] counter, out Pkcs12Bag? bag)
+    private PkcsStatus MakeBag(string id, ReadOnlySpan<byte> value, List<Pkcs12BagAttr> attrs, ReadOnlySpan<char> password, bool nullPassword, KdfBudget? work, int depth, int[] counter, out Pkcs12Bag? bag)
     {
         bag = null;
         switch (id)
@@ -818,7 +854,7 @@ public sealed class Pkcs12File
             case "1.2.840.113549.1.12.10.1.2":
             {
                 EncryptedPrivateKeyInfo e = EncryptedPrivateKeyInfo.Parse(value, _limits);
-                PkcsStatus st = e.TryDecryptWith(password, nullPassword, out PrivateKeyInfo? key);
+                PkcsStatus st = e.TryDecryptWith(password, nullPassword, out PrivateKeyInfo? key, work);
                 if (st != PkcsStatus.Ok)
                 {
                     return st;
@@ -872,7 +908,7 @@ public sealed class Pkcs12File
                 var kids = new List<Pkcs12Bag>();
                 try
                 {
-                    PkcsStatus st = ReadSafeContents(value, password, nullPassword, depth + 1, counter, kids);
+                    PkcsStatus st = ReadSafeContents(value, password, nullPassword, work, depth + 1, counter, kids);
                     if (st != PkcsStatus.Ok)
                     {
                         return st;
@@ -903,10 +939,14 @@ public sealed class Pkcs12File
     /// Writes a PFX holding <paramref name="bags"/>. Key and secret bags go into one unencrypted container (keys are shrouded
     /// individually), certificates and CRLs into a second container that is encrypted with PBES2 unless
     /// <see cref="Pkcs12WriteOptions.EncryptCertificates"/> is false. A MAC over the whole is added.
+    /// A bag that was read out of an encrypted container keeps that protection: an unencrypted key bag is written as a shrouded key bag,
+    /// and a secret bag goes into the encrypted container.
     /// </summary>
     /// <param name="bags">The bags to write; they are read, not disposed.</param>
     /// <param name="password">The password for the shrouded keys, the encrypted container and the MAC. Empty is written as the BMPString terminator alone.</param>
     /// <param name="options">Null for <see cref="Pkcs12WriteOptions.Default"/>.</param>
+    /// <exception cref="ArgumentException">A bag cannot be written, or a secret bag read from an encrypted container would be written in the clear
+    /// (<see cref="Pkcs12WriteOptions.EncryptCertificates"/> false).</exception>
     public static Pkcs12File Create(IEnumerable<Pkcs12Bag> bags, ReadOnlySpan<char> password, Pkcs12WriteOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(bags);
@@ -923,6 +963,15 @@ public sealed class Pkcs12File
         {
             switch (b.Kind)
             {
+                case Pkcs12BagKind.Secret when b.FromEncryptedSafe:
+                    if (!options.EncryptCertificates)
+                    {
+                        throw new ArgumentException("A secret bag read from an encrypted container would be written in the clear; leave EncryptCertificates on.", nameof(bags));
+                    }
+
+                    WriteBag(certBags, b, password, options);
+                    nc++;
+                    break;
                 case Pkcs12BagKind.Key or Pkcs12BagKind.ShroudedKey or Pkcs12BagKind.Secret:
                     WriteBag(keyBags, b, password, options);
                     nk++;
@@ -1037,8 +1086,8 @@ public sealed class Pkcs12File
         bool anyCerts = false;
         foreach (Pkcs12Bag b in bags)
         {
-            uses += b.Kind == Pkcs12BagKind.ShroudedKey ? 1 : 0;
-            anyCerts |= b.Kind is Pkcs12BagKind.Certificate or Pkcs12BagKind.Crl;
+            uses += b.Kind == Pkcs12BagKind.ShroudedKey || (b.Kind == Pkcs12BagKind.Key && b.FromEncryptedSafe) ? 1 : 0;
+            anyCerts |= b.Kind is Pkcs12BagKind.Certificate or Pkcs12BagKind.Crl || (b.Kind == Pkcs12BagKind.Secret && b.FromEncryptedSafe);
         }
 
         uses += anyCerts && o.EncryptCertificates ? 1 : 0;
@@ -1079,10 +1128,11 @@ public sealed class Pkcs12File
 
     private static void WriteBag(Asn1Writer w, Pkcs12Bag b, ReadOnlySpan<char> password, Pkcs12WriteOptions options)
     {
+        Pkcs12BagKind kind = b.Kind == Pkcs12BagKind.Key && b.FromEncryptedSafe ? Pkcs12BagKind.ShroudedKey : b.Kind;
         w.PushSequence();
-        w.WriteObjectIdentifier(b.BagId);
+        w.WriteObjectIdentifier(kind == b.Kind ? b.BagId : "1.2.840.113549.1.12.10.1.2");
         w.PushConstructed(Asn1Tag.Context(0, true));
-        switch (b.Kind)
+        switch (kind)
         {
             case Pkcs12BagKind.Key:
                 w.WriteEncodedValue(b.PrivateKey!.Encoded);

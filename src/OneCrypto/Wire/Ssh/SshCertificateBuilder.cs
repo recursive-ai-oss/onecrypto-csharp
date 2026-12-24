@@ -129,6 +129,14 @@ public sealed class SshCertificateBuilder
                 throw new InvalidOperationException("The force-command is not one UTF-8 string without a NUL.");
             }
 
+            if (name == "source-address" && !sorted[i].TryReadText(out _))
+            {
+                string? bad = sorted[i].TryReadUtf8(out string? list) ? SshSourceAddress.FindInvalid(list) : null;
+                throw new InvalidOperationException(bad is null
+                    ? "The source-address is not one UTF-8 string without a NUL."
+                    : $"The source-address entry \"{bad}\" is not an address or an address range.");
+            }
+
             w.WriteString(name);
             w.WriteString(sorted[i].Data.Span);
         }

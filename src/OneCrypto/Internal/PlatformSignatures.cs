@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using RecursiveAI.OneCrypto.Asn1;
 using RecursiveAI.OneCrypto.Primitives.Fallback;
@@ -74,7 +75,7 @@ internal static class PlatformSignatures
         }
         catch (CryptographicException ex)
         {
-            throw new ArgumentException("The RSA public key is not usable.", ex);
+            throw CannotUseRsaKey(Trim(modulus).Length * 8, ex);
         }
 
         try
@@ -86,6 +87,10 @@ internal static class PlatformSignatures
             return false; // a malformed signature the platform refuses outright
         }
     }
+
+    /// <summary>An RSA public key the platform does not import (macOS has a lower size limit than the others): signatures under it cannot be checked there.</summary>
+    public static AlgorithmNotSupportedException CannotUseRsaKey(int modulusBits, Exception inner) =>
+        new($"RSA-{modulusBits}", RuntimeInformation.OSDescription, "the platform cannot use this RSA public key", inner);
 
     /// <summary>
     /// RFC 8017 section 8.2.2 step 1 for a signature about to go to the platform: exactly as long as the modulus and below it.

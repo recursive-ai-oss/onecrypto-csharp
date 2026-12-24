@@ -152,6 +152,12 @@ public sealed record RevocationReport(
     /// </summary>
     public ImmutableArray<Policy.PolicyDecision> PolicyDecisions { get; init; } = [];
 
+    // The data says the certificate is revoked, or may, and it could not be used.
+    internal bool Contradicted { get; init; }
+
+    // Contradicted only by a list that cannot be processed and does not name the certificate: a good status settles it.
+    internal bool OnlyUnread { get; init; }
+
     /// <summary>The finding for a certificate nobody asked about.</summary>
     public static RevocationReport NotCheckedReport { get; } = new(RevocationStatus.NotChecked, "revocation checking was not requested for this certificate", "RFC 5280 §6.3");
 }
@@ -225,6 +231,9 @@ public sealed class PathReport
 
     /// <summary>The anchor's name in RFC 4514 form, or null when the path did not end at an anchor.</summary>
     public string? AnchorName { get; }
+
+    // What supplied data says about the anchor's own certificate, when another certificate issued it and the data names it.
+    internal RevocationReport? AnchorRevocation { get; set; }
 
     /// <summary>The path's verdict.</summary>
     public ValidationVerdict Verdict { get; }
@@ -363,13 +372,15 @@ public sealed class ValidationReport
     /// <summary>
     /// The verdict with revocation folded in, for callers who want one answer: <see cref="VerificationOutcome.Valid"/> only for a valid path whose revocation is
     /// settled; <see cref="VerificationOutcome.RevocationUnknown"/> for a valid path nothing has shown to be unrevoked, and for an indeterminate one that was
-    /// decided by the revocation rule; <see cref="VerificationOutcome.Indeterminate"/> for other undecided paths; <see cref="VerificationOutcome.Invalid"/> otherwise.
+    /// decided by the revocation rule because data was missing; <see cref="VerificationOutcome.Indeterminate"/> for other undecided paths, among them one where
+    /// supplied data says, or may say, that a certificate is revoked and cannot be used; <see cref="VerificationOutcome.Invalid"/> otherwise.
     /// <see cref="Verdict"/> and <see cref="IsValid"/> keep their path-only meaning.
     /// </summary>
     public VerificationOutcome Outcome => Verdict switch
     {
         ValidationVerdict.Valid => RevocationEstablished ? VerificationOutcome.Valid : VerificationOutcome.RevocationUnknown,
-        ValidationVerdict.Indeterminate => DecidingRule?.Rule == ValidationRule.Revocation ? VerificationOutcome.RevocationUnknown : VerificationOutcome.Indeterminate,
+        ValidationVerdict.Indeterminate => DecidingRule?.Rule == ValidationRule.Revocation && SelectedPath?.Certificates.Any(static c => c.Revocation.Contradicted) != true && SelectedPath?.AnchorRevocation?.Contradicted != true
+            ? VerificationOutcome.RevocationUnknown : VerificationOutcome.Indeterminate,
         _ => VerificationOutcome.Invalid,
     };
 

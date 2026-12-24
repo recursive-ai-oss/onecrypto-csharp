@@ -298,7 +298,7 @@ public sealed class Ed448PublicKey
 /// runtime cannot promise that no other copy of a secret exists; this narrows the window, it does not close it.
 /// </summary>
 /// <remarks>
-/// <b>Constant time.</b> The secret scalar and the nonce only ever meet fixed-width limb arithmetic with masks. [scalar]B
+/// <b>How secrets are handled.</b> The secret scalar and the nonce only ever meet fixed-width limb arithmetic with masks. [scalar]B
 /// recodes the scalar into signed 4-bit digits and, for each digit, reads every entry of the table row and keeps one with a
 /// mask, so neither the memory addresses nor the sequence of group operations depend on the scalar. The group law is complete.
 /// </remarks>

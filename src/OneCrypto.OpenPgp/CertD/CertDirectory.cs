@@ -32,7 +32,10 @@ public sealed class CertEntry
     /// <summary>The tag at the time it was read.</summary>
     public CertTag Tag { get; }
 
-    /// <summary>The stored octets: the OpenPGP packets of exactly one transferable key, binary, as stored.</summary>
+    /// <summary>
+    /// The stored octets: the OpenPGP packets of exactly one transferable key, binary, as stored. They include certifications marked not exportable
+    /// (RFC 9580 §5.2.3.19), which the directory keeps as a local store; do not hand these octets to others: use <see cref="PgpCertificate.ExportPublic()"/>.
+    /// </summary>
     public ReadOnlyMemory<byte> Data { get; }
 
     /// <summary>Decodes the stored packets.</summary>
@@ -247,7 +250,8 @@ public sealed class CertDirectory
     /// the file atomically. When the merge adds nothing, nothing is written and the tag stays.
     /// </summary>
     /// <param name="certificate">The certificate. A secret key is stored as its public certificate.</param>
-    /// <param name="merge">The merge, given the stored certificate (null if none) and the new one; null for <see cref="CertMerge.Merge"/>.</param>
+    /// <param name="merge">
+    /// The merge, given the stored certificate (null if none) and the new one; null for <see cref="CertMerge.Merge"/>.</param>
     /// <exception cref="TimeoutException">The write lock was not obtained within <see cref="LockTimeout"/>.</exception>
     public CertEntry Insert(TransferableKey certificate, Func<TransferableKey?, TransferableKey, TransferableKey>? merge = null)
     {

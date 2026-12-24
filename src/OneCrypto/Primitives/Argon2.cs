@@ -34,7 +34,9 @@ public enum Argon2Type
 /// password influences no address. <see cref="Argon2Type.Argon2d"/> chooses reference blocks from block contents by design,
 /// and <see cref="Argon2Type.Argon2id"/> does so from the second half of the first pass on; neither is claimed to resist an
 /// attacker who can observe the memory access pattern. No branch or loop bound depends on the password in any variant.</para>
-/// <para>The cost is checked against <see cref="KdfLimits"/> before any memory is allocated.</para>
+/// <para>The cost is checked against <see cref="KdfLimits"/> before any memory is allocated. The working memory lies outside the
+/// garbage-collected heap and is wiped before the method returns or throws. It may be kept for the next derivation of the same size,
+/// and is freed within about two seconds of the last one.</para>
 /// </remarks>
 public static class Argon2
 {
@@ -55,6 +57,8 @@ public static class Argon2
     /// <param name="limits">Cost bounds; <see cref="KdfLimits.Default"/> when <see langword="null"/>.</param>
     /// <exception cref="ArgumentException">A parameter is outside the range the RFC allows.</exception>
     /// <exception cref="KdfLimitExceededException">The parameters exceed <paramref name="limits"/>.</exception>
+    /// <exception cref="OutOfMemoryException">The working memory cannot be had: the system refuses it, or the derivations running at
+    /// once would need more than the runtime may use.</exception>
     public static void DeriveKey(
         Argon2Type type,
         ReadOnlySpan<byte> password,
@@ -99,15 +103,15 @@ public static class Argon2
         Span<byte> h0 = stackalloc byte[64]; // fixed 64-byte buffer
         PreHash(type, password, salt, memoryKiB, passes, parallelism, destination.Length, secret, associatedData, h0);
 
-        ulong[] memory = GC.AllocateUninitializedArray<ulong>(mPrime * BlockWords, pinned: true);
         try
         {
+            // Wiped and handed back when this block is left, however it is left.
+            using var memory = WorkMemory.Allocate(mPrime * 1024L);
             Fill(type, memory, mPrime, passes, parallelism, h0);
-            Finish(memory, mPrime / parallelism, parallelism, destination);
+            Finish(memory.Slice<ulong>(0, mPrime * BlockWords), mPrime / parallelism, parallelism, destination);
         }
         finally
         {
-            Wipe.Array(memory);
             CryptographicOperations.ZeroMemory(h0);
         }
     }
@@ -132,7 +136,7 @@ public static class Argon2
     }
 
     /// <summary>
-    /// Recomputes the tag and compares it with <paramref name="expectedTag"/> in constant time. Returns <see langword="true"/>
+    /// Recomputes the tag and compares it with <paramref name="expectedTag"/> with <c>CryptographicOperations.FixedTimeEquals</c>. Returns <see langword="true"/>
     /// when they are equal; the comparison does not stop at the first differing byte.
     /// </summary>
     public static bool Verify(
@@ -217,10 +221,11 @@ public static class Argon2
         CryptographicOperations.ZeroMemory(v);
     }
 
-    private static void Fill(Argon2Type type, ulong[] memory, int mPrime, int passes, int lanes, ReadOnlySpan<byte> h0)
+    private static void Fill(Argon2Type type, WorkMemory work, int mPrime, int passes, int lanes, ReadOnlySpan<byte> h0)
     {
         int laneLength = mPrime / lanes;
         int segmentLength = laneLength / SyncPoints;
+        Span<ulong> memory = work.Slice<ulong>(0, mPrime * BlockWords);
 
         // RFC 9106 §3.2 steps 3 and 4: the first two blocks of every lane.
         Span<byte> seed = stackalloc byte[72]; // fixed 72-byte buffer: H_0 || LE32(column) || LE32(lane)
@@ -233,7 +238,7 @@ public static class Argon2
                 BinaryPrimitives.WriteUInt32LittleEndian(seed[64..], (uint)column);
                 BinaryPrimitives.WriteUInt32LittleEndian(seed[68..], (uint)lane);
                 HPrime(seed, bytes);
-                Span<ulong> block = memory.AsSpan(((lane * laneLength) + column) * BlockWords, BlockWords);
+                Span<ulong> block = memory.Slice(((lane * laneLength) + column) * BlockWords, BlockWords);
                 for (int w = 0; w < BlockWords; w++)
                 {
                     block[w] = BinaryPrimitives.ReadUInt64LittleEndian(bytes[(8 * w)..]);
@@ -250,40 +255,49 @@ public static class Argon2
             workers[i] = new Worker();
         }
 
+        // Parallel.For returns, or throws, only after every lane it started has finished, so the memory outlives the lanes.
         bool parallel = lanes > 1 && segmentLength >= ParallelMinSegmentBlocks;
-        for (int pass = 0; pass < passes; pass++)
+        try
         {
-            for (int slice = 0; slice < SyncPoints; slice++)
+            for (int pass = 0; pass < passes; pass++)
             {
-                // RFC 9106 §3.2 step 5: slices are computed one after another; the segments of one slice are independent.
-                int passNow = pass;
-                int sliceNow = slice;
-                if (parallel)
+                for (int slice = 0; slice < SyncPoints; slice++)
                 {
-                    Parallel.For(0, lanes, lane => FillSegment(type, memory, mPrime, passes, lanes, laneLength, segmentLength, passNow, lane, sliceNow, workers[lane]));
-                }
-                else
-                {
-                    for (int lane = 0; lane < lanes; lane++)
+                    // RFC 9106 §3.2 step 5: slices are computed one after another; the segments of one slice are independent.
+                    int passNow = pass;
+                    int sliceNow = slice;
+                    if (parallel)
                     {
-                        FillSegment(type, memory, mPrime, passes, lanes, laneLength, segmentLength, pass, lane, slice, workers[lane]);
+                        Parallel.For(0, lanes, lane => FillSegment(type, work, mPrime, passes, lanes, laneLength, segmentLength, passNow, lane, sliceNow, workers[lane]));
+                    }
+                    else
+                    {
+                        for (int lane = 0; lane < lanes; lane++)
+                        {
+                            FillSegment(type, work, mPrime, passes, lanes, laneLength, segmentLength, pass, lane, slice, workers[lane]);
+                        }
                     }
                 }
+
+                work.MarkFilled(); // the first pass writes every block
             }
         }
-
-        foreach (Worker w in workers)
+        finally
         {
-            w.Clear();
+            foreach (Worker w in workers)
+            {
+                w.Clear();
+            }
         }
     }
 
     private static void FillSegment(
-        Argon2Type type, ulong[] memory, int mPrime, int passes, int lanes, int laneLength, int segmentLength,
+        Argon2Type type, WorkMemory work, int mPrime, int passes, int lanes, int laneLength, int segmentLength,
         int pass, int lane, int slice, Worker w)
     {
         // RFC 9106 §3.4.1.3: Argon2id addresses data-independently in the first two slices of the first pass.
         bool independent = type == Argon2Type.Argon2i || (type == Argon2Type.Argon2id && pass == 0 && slice < 2);
+        Span<ulong> memory = work.Slice<ulong>(0, mPrime * BlockWords);
         int start = (pass == 0 && slice == 0) ? 2 : 0; // the first two blocks of a lane are already set
 
         if (independent)
@@ -364,9 +378,9 @@ public static class Argon2
             int reference = (refLane * laneLength) + z;
 
             CompressBlock(
-                memory.AsSpan(previous * BlockWords, BlockWords),
-                memory.AsSpan(reference * BlockWords, BlockWords),
-                memory.AsSpan(index * BlockWords, BlockWords),
+                memory.Slice(previous * BlockWords, BlockWords),
+                memory.Slice(reference * BlockWords, BlockWords),
+                memory.Slice(index * BlockWords, BlockWords),
                 w.R,
                 w.Z,
                 pass > 0); // RFC 9106 §3.2 step 6: later passes XOR into the old block
@@ -376,12 +390,12 @@ public static class Argon2
     private static readonly ulong[] Zero = new ulong[BlockWords];
 
     // RFC 9106 §3.2 step 7 and 8: XOR the last column, then H'^T.
-    private static void Finish(ulong[] memory, int laneLength, int lanes, Span<byte> tag)
+    private static void Finish(ReadOnlySpan<ulong> memory, int laneLength, int lanes, Span<byte> tag)
     {
         Span<ulong> c = new ulong[BlockWords];
         for (int lane = 0; lane < lanes; lane++)
         {
-            ReadOnlySpan<ulong> last = memory.AsSpan((((lane * laneLength) + laneLength) - 1) * BlockWords, BlockWords);
+            ReadOnlySpan<ulong> last = memory.Slice((((lane * laneLength) + laneLength) - 1) * BlockWords, BlockWords);
             for (int w = 0; w < BlockWords; w++)
             {
                 c[w] ^= last[w];

@@ -34,6 +34,7 @@ Format: the C2SP `age` specification (header, stanzas, header MAC, STREAM payloa
 Format: OpenSSH `PROTOCOL.sshsig`; allowed-signers files as `ssh-keygen(1)` describes.
 
 - **Signing:** any `ISigningKey` of the Ed25519, ECDSA (P-256/384/521) or RSA kind; RSA signs `rsa-sha2-512`. The default hash is SHA-512; SHA-256 is available. The result is the armored `-----BEGIN SSH SIGNATURE-----` block (76 columns) that `ssh-keygen -Y verify` reads. `Ssh.Sign` takes an OpenSSH private key file (with its passphrase).
+- **Reading:** a signature with an empty namespace is a parse error (`PROTOCOL.sshsig`). In an allowed-signers option value `\"` is a quote and does not end the value; the principals field has no escape.
 - **Verifying:** `SshSigVerifier.VerifyCryptography` checks the signature and the namespace; `SshAllowedSigners.Verify` also finds the principal: the identity must match one of the entry's principal patterns (`*` and `?` wildcards, `!` negation), the namespace must be in the entry's `namespaces=`, and the time must lie in `valid-after`/`valid-before`. `FindPrincipals` lists every principal that matches the signer key.
 - **Not supported:** `cert-authority` entries are read and never match; certificates as signers (`*-cert-v01@openssh.com`) are not accepted. `ssh-rsa` (SHA-1) signatures are refused.
 

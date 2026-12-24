@@ -49,7 +49,10 @@ internal sealed partial class Engine
     // Certificate times have whole-second granularity (RFC 5280 §4.1.2.5), so the reference time is compared to them at that granularity.
     private DateTimeOffset RefSecond => new(_o.ReferenceTime.Ticks - (_o.ReferenceTime.Ticks % TimeSpan.TicksPerSecond), _o.ReferenceTime.Offset);
 
-    public DateTimeOffset DataTime => _o.RevocationDataTime ?? _o.ReferenceTime;
+    // Set while an expired target is judged as of an earlier list or response.
+    private DateTimeOffset? _earlierDataTime;
+
+    public DateTimeOffset DataTime => _earlierDataTime ?? _o.RevocationDataTime ?? _o.ReferenceTime;
 
     public CertView View(Certificate c)
     {
@@ -62,63 +65,59 @@ internal sealed partial class Engine
         return v;
     }
 
-    /// <summary>Verifies a signature once per certificate and key; the count of real verifications is limited.</summary>
-    public SignatureVerification VerifyCert(Certificate cert, PublicKeyInfo key)
+    // Null when a budget does not hold the check: that of this validation, or that of the call it is part of.
+    private SignatureVerification? Charged<T>(T signed, PublicKeyInfo key, Func<T, PublicKeyInfo, bool, SignatureVerification> verify)
+        where T : class
     {
-        if (_st.SigCache.TryGetValue((cert, key), out SignatureVerification cached))
+        int units = SignatureBudget.Units(signed, key);
+        if (!_st.Signatures.TryCharge(units, _l.MaxSignatureChecks))
+        {
+            return null;
+        }
+
+        if (CallBudget.Current is not { } call)
+        {
+            return verify(signed, key, _o.Policy.FipsMode);
+        }
+
+        if (!call.Verifications.TryGetValue((signed, key, _o.Policy.FipsMode), out SignatureVerification r))
+        {
+            if (!call.TryCharge(units))
+            {
+                return null;
+            }
+
+            r = verify(signed, key, _o.Policy.FipsMode);
+            call.Verifications[(signed, key, _o.Policy.FipsMode)] = r;
+        }
+
+        return r;
+    }
+
+    private SignatureVerification Cached<T>(T signed, PublicKeyInfo key, Func<T, PublicKeyInfo, bool, SignatureVerification> verify)
+        where T : class
+    {
+        if (_st.SigCache.TryGetValue((signed, key), out SignatureVerification cached))
         {
             return cached;
         }
 
-        if (_st.SigChecks >= _l.MaxSignatureChecks)
+        if (Charged(signed, key, verify) is not { } r)
         {
             _limit = true;
             return new(SignatureStatus.Malformed, string.Empty, "signature-check limit reached", "limit");
         }
 
-        _st.SigChecks++;
-        SignatureVerification r = cert.VerifySignature(key, _o.Policy.FipsMode);
-        _st.SigCache[(cert, key)] = r;
+        _st.SigCache[(signed, key)] = r;
         return r;
     }
 
-    public SignatureVerification VerifyCrl(CertificateRevocationList crl, PublicKeyInfo key)
-    {
-        if (_st.SigCache.TryGetValue((crl, key), out SignatureVerification cached))
-        {
-            return cached;
-        }
+    /// <summary>Verifies a signature once per certificate and key; the cost of real verifications is limited.</summary>
+    public SignatureVerification VerifyCert(Certificate cert, PublicKeyInfo key) => Cached(cert, key, static (c, k, fips) => c.VerifySignature(k, fips));
 
-        if (_st.SigChecks >= _l.MaxSignatureChecks)
-        {
-            _limit = true;
-            return new(SignatureStatus.Malformed, string.Empty, "signature-check limit reached", "limit");
-        }
+    public SignatureVerification VerifyCrl(CertificateRevocationList crl, PublicKeyInfo key) => Cached(crl, key, static (c, k, fips) => c.VerifySignature(k, fips));
 
-        _st.SigChecks++;
-        SignatureVerification r = crl.VerifySignature(key, _o.Policy.FipsMode);
-        _st.SigCache[(crl, key)] = r;
-        return r;
-    }
-
-    public SignatureVerification VerifyOcsp(OcspBasicResponse resp, PublicKeyInfo key)
-    {
-        if (_st.SigCache.TryGetValue((resp, key), out SignatureVerification cached))
-        {
-            return cached;
-        }
-
-        if (_st.SigChecks >= _l.MaxSignatureChecks)
-        {
-            _limit = true;
-            return new(SignatureStatus.Malformed, string.Empty, "signature-check limit reached", "limit");
-        }
-
-        _st.SigChecks++;
-        SignatureVerification r = resp.VerifySignature(key, _o.Policy.FipsMode);
-        _st.SigCache[(resp, key)] = r;
-        return r;
-    }
+    public SignatureVerification VerifyOcsp(OcspBasicResponse resp, PublicKeyInfo key) => Cached(resp, key, static (c, k, fips) => c.VerifySignature(k, fips));
 
     // ------------------------------------------------------------------ path building
 
@@ -142,6 +141,8 @@ internal sealed partial class Engine
         {
             Extend([target], anchors);
         }
+
+        Settle();
 
         if (_paths.Count == 0)
         {
@@ -174,7 +175,7 @@ internal sealed partial class Engine
         else if (_paths.Any(p => p.Verdict == ValidationVerdict.Indeterminate))
         {
             verdict = ValidationVerdict.Indeterminate;
-            selected = _paths.First(p => p.Verdict == ValidationVerdict.Indeterminate);
+            selected = _preferred is { Verdict: ValidationVerdict.Indeterminate } ? _preferred : _paths.First(p => p.Verdict == ValidationVerdict.Indeterminate);
         }
         else if (_paths.Count > 0 && _limit)
         {
@@ -187,7 +188,7 @@ internal sealed partial class Engine
         else if (_paths.Count > 0)
         {
             verdict = ValidationVerdict.Invalid;
-            selected = _paths.OrderByDescending(p => p.DecidingIndex).First();
+            selected = _preferred ?? _paths.OrderByDescending(p => p.DecidingIndex).First();
         }
         else
         {
@@ -344,7 +345,9 @@ internal sealed partial class Engine
             return false;
         }
 
-        List<CertView> cands = Candidates(cur, chain.Select(View));
+        // Cheaper keys first, otherwise in order of preference: certificates of the issuer's name with dear keys then leave the budget to the others.
+        int signatureLength = cur.Cert.Signature.Length;
+        List<CertView> cands = [.. Candidates(cur, chain.Select(View)).OrderBy(c => SignatureBudget.Units(c.Cert.PublicKey, signatureLength, 0))];
         int tried = 0;
         bool any = false;
         foreach (CertView cand in cands)
@@ -434,14 +437,143 @@ internal sealed partial class Engine
             _paths.Add(report);
         }
 
+        Harvest(report);
         if (report.Verdict == ValidationVerdict.Valid)
         {
-            _winner = report;
-            _stop = true;
-            return true;
+            // A path is taken at once unless the revocation data may say more about its certificates on another path: then the search goes on.
+            bool explore = OtherPathsMayTell(report);
+            if (!explore && _candidates.Count == 0 && !report.Certificates.Any(c => _revoked.ContainsKey(c.Certificate) || _doubted.ContainsKey(c.Certificate)))
+            {
+                _winner = report;
+                _stop = true;
+                return true;
+            }
+
+            _candidates.Add((report, explore));
         }
 
         return false;
+    }
+
+    // ------------------------------------------------------------------ what one path learns holds for all
+
+    private readonly Dictionary<Certificate, RevocationReport> _revoked = [];
+    private readonly Dictionary<Certificate, RevocationReport> _doubted = [];
+    private readonly List<(PathReport Path, bool Explored)> _candidates = [];
+    private PathReport? _preferred;
+
+    // Revocation belongs to the certificate, not to the path it was read on: a list whose signer one anchor vouches for and another does not is
+    // usable on the first path only, and what it says stands on both.
+    private void Harvest(PathReport report)
+    {
+        foreach (CertificateReport c in report.Certificates)
+        {
+            RevocationReport r = c.Revocation;
+            if (r.Status == RevocationStatus.Revoked)
+            {
+                // The earliest revocation is kept, so the order in which paths are tried does not show.
+                if (!_revoked.TryGetValue(c.Certificate, out RevocationReport? held) || r.RevocationTime < held.RevocationTime)
+                {
+                    _revoked[c.Certificate] = r;
+                }
+            }
+            else if (r.Contradicted && (!_doubted.TryGetValue(c.Certificate, out RevocationReport? held) || (held.OnlyUnread && !r.OnlyUnread)))
+            {
+                _doubted[c.Certificate] = r;
+            }
+        }
+    }
+
+    private bool OtherPathsMayTell(PathReport report) => _o.Revocation is not null && report.Certificates.Any(c => !c.IsTrustAnchor
+        && (Named(View(c.Certificate)) || (c.Revocation.Status != RevocationStatus.Good && SpokenOf(View(c.Certificate)))));
+
+    // Picks among the paths that validated on their own, after applying to every path what any of them learnt.
+    private void Settle()
+    {
+        if (_winner is not null || (_revoked.Count == 0 && _doubted.Count == 0 && _candidates.Count == 0))
+        {
+            return;
+        }
+
+        for (int i = 0; i < _paths.Count; i++)
+        {
+            PathReport before = _paths[i];
+            PathReport after = Apply(before);
+            _paths[i] = after;
+            int at = _candidates.FindIndex(c => ReferenceEquals(c.Path, before));
+            if (at >= 0)
+            {
+                _candidates[at] = (after, _candidates[at].Explored);
+            }
+        }
+
+        PathReport? undecided = null;
+        for (int i = 0; i < _candidates.Count; i++)
+        {
+            (PathReport path, bool explored) = _candidates[i];
+            PathReport settled = Apply(path);
+            if (settled.Verdict == ValidationVerdict.Valid && explored && _limit)
+            {
+                // Another path may have said more, and the search stopped before it was read.
+                settled = With(settled, settled.Certificates, [.. settled.PathResults,
+                    new RuleResult(ValidationRule.Limit, RuleOutcome.Indeterminate, "a work limit stopped the search before all the revocation data was read on every path", "RFC 4158 §3; RFC 5280 §6.3.3")]);
+            }
+
+            int at = _paths.FindIndex(p => ReferenceEquals(p, path));
+            if (at >= 0)
+            {
+                _paths[at] = settled;
+            }
+
+            if (settled.Verdict == ValidationVerdict.Valid)
+            {
+                _winner = settled;
+                return;
+            }
+
+            if (undecided is null || (undecided.Verdict == ValidationVerdict.Invalid && settled.Verdict == ValidationVerdict.Indeterminate))
+            {
+                undecided = settled;
+            }
+        }
+
+        _preferred = undecided;
+    }
+
+    private PathReport Apply(PathReport path)
+    {
+        bool changed = false;
+        var certificates = new List<CertificateReport>(path.Certificates.Length);
+        foreach (CertificateReport c in path.Certificates)
+        {
+            RevocationReport? take = null;
+            if (c.Revocation.Status != RevocationStatus.Revoked)
+            {
+                if (_revoked.TryGetValue(c.Certificate, out RevocationReport? revoked))
+                {
+                    take = revoked;
+                }
+                else if (!c.Revocation.Contradicted && _doubted.TryGetValue(c.Certificate, out RevocationReport? doubted)
+                    && !(doubted.OnlyUnread && c.Revocation.Status == RevocationStatus.Good))
+                {
+                    take = doubted;
+                }
+            }
+
+            if (take is null)
+            {
+                certificates.Add(c);
+                continue;
+            }
+
+            changed = true;
+            var results = new CertResults();
+            results.List.AddRange(c.Results.Where(static r => r.Rule != ValidationRule.Revocation));
+            AddRevocationResult(results, take, false);
+            certificates.Add(new CertificateReport(c.Certificate, c.Index, c.IsTrustAnchor, [.. results.List], take));
+        }
+
+        return changed ? With(path, [.. certificates], path.PathResults) : path;
     }
 
     public static bool TryParseIp(string s, out byte[] bytes)

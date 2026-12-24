@@ -7,6 +7,20 @@ internal static class Program
 {
     private static int Main(string[] args)
     {
+        try
+        {
+            return Run(args);
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            // The last resort: whatever no command answered for is said in one line.
+            Console.Error.WriteLine($"onecrypto: {e.Message}");
+            return 1;
+        }
+    }
+
+    private static int Run(string[] args)
+    {
         if (SopHelp.IsHelpRequest(args))
         {
             Console.Out.Write(SopHelp.ForTool());

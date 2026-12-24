@@ -51,6 +51,7 @@ internal sealed class Workdir : IDisposable
     public FixRequest Request(FixVerb verb, string file, FixTarget target, bool apply = true) => new()
     {
         Verb = verb,
+        AllowUnencryptedKey = true,
         Path = File(file),
         Target = target,
         Now = Now,
@@ -86,7 +87,7 @@ public sealed class ReissueTests
         (_, Certificate leaf) = w.MakePki();
         FixRequest r = new()
         {
-            Verb = FixVerb.Reissue,
+            AllowUnencryptedKey = true, Verb = FixVerb.Reissue,
             Path = w.File("leaf.pem"),
             Target = FixTarget.Ed25519,
             Now = Workdir.Now,
@@ -182,7 +183,7 @@ public sealed class ReSignTests
     }
 
     private static FixRequest Request(Workdir w, string file) =>
-        new() { Verb = FixVerb.ReSign, VerifyCertificates = [w.File("old.pem")], Path = w.File(file), Target = FixTarget.Ed25519, Now = Workdir.Now, Apply = true };
+        new() { AllowUnencryptedKey = true, Verb = FixVerb.ReSign, VerifyCertificates = [w.File("old.pem")], Path = w.File(file), Target = FixTarget.Ed25519, Now = Workdir.Now, Apply = true };
 
     [Fact]
     public void TheOldSignerStaysBesideTheNewOneAndBothVerify()
@@ -212,7 +213,7 @@ public sealed class ReSignTests
     {
         using var w = new Workdir();
         (string f, _) = MakeSigned(w, detached: false, out _);
-        Assert.True(Fixing.Fix.Run(new FixRequest { Verb = FixVerb.ReSign, VerifyCertificates = [w.File("old.pem")], Path = w.File(f), Target = FixTarget.Ed25519, Now = Workdir.Now, Apply = true, Replace = true }).Ran);
+        Assert.True(Fixing.Fix.Run(new FixRequest { AllowUnencryptedKey = true, Verb = FixVerb.ReSign, VerifyCertificates = [w.File("old.pem")], Path = w.File(f), Target = FixTarget.Ed25519, Now = Workdir.Now, Apply = true, Replace = true }).Ran);
         SignedData sd = SignedData.Parse(File.ReadAllBytes(w.File("doc.pq.p7m")));
         Assert.Single(sd.Signers);
         Assert.Equal("1.3.101.112", sd.Signers[0].SignatureAlgorithm.Oid);
@@ -226,7 +227,7 @@ public sealed class ReSignTests
         FixOutcome none = Fixing.Fix.Run(Request(w, f));
         Assert.False(none.Ran);
         Assert.Equal(FixFailure.MissingInput, none.Failure);
-        FixOutcome o = Fixing.Fix.Run(new FixRequest { Verb = FixVerb.ReSign, VerifyCertificates = [w.File("old.pem")], Path = w.File(f), Target = FixTarget.Ed25519, Now = Workdir.Now, Apply = true, DetachedContent = w.File("doc.txt") });
+        FixOutcome o = Fixing.Fix.Run(new FixRequest { AllowUnencryptedKey = true, Verb = FixVerb.ReSign, VerifyCertificates = [w.File("old.pem")], Path = w.File(f), Target = FixTarget.Ed25519, Now = Workdir.Now, Apply = true, DetachedContent = w.File("doc.txt") });
         Assert.True(o.Ran, o.Refusal);
         SignedData sd = SignedData.Parse(File.ReadAllBytes(w.File("doc.pq.p7s")));
         Assert.Equal(2, sd.Signers.Count);
@@ -239,7 +240,7 @@ public sealed class ReSignTests
         using var w = new Workdir();
         (string f, _) = MakeSigned(w, detached: true, out _);
         File.WriteAllText(w.File("doc.txt"), "pay the invoice, please!");
-        FixRequest Req(bool force, string? reason) => new() { Verb = FixVerb.ReSign, VerifyCertificates = [w.File("old.pem")], Path = w.File(f), Target = FixTarget.Ed25519, Now = Workdir.Now, Apply = true, DetachedContent = w.File("doc.txt"), Force = force, ForceReason = reason };
+        FixRequest Req(bool force, string? reason) => new() { AllowUnencryptedKey = true, Verb = FixVerb.ReSign, VerifyCertificates = [w.File("old.pem")], Path = w.File(f), Target = FixTarget.Ed25519, Now = Workdir.Now, Apply = true, DetachedContent = w.File("doc.txt"), Force = force, ForceReason = reason };
         FixOutcome refused = Fixing.Fix.Run(Req(false, null));
         Assert.False(refused.Ran);
         Assert.Equal(FixFailure.InvalidOriginal, refused.Failure);
@@ -265,7 +266,7 @@ public sealed class ReSignTests
         }, X509Signer.FromKey(sk));
         File.WriteAllText(w.File("new.pem"), cert.ToPem());
         File.WriteAllText(w.File("new.key.pem"), PrivateKeyInfo.FromEd25519(k).ToPem());
-        FixOutcome o = Fixing.Fix.Run(new FixRequest { Verb = FixVerb.ReSign, VerifyCertificates = [w.File("old.pem")], Path = w.File(f), Target = FixTarget.Ed25519, Now = Workdir.Now, Apply = true, SignerCertificate = w.File("new.pem"), SignerKey = w.File("new.key.pem") });
+        FixOutcome o = Fixing.Fix.Run(new FixRequest { AllowUnencryptedKey = true, Verb = FixVerb.ReSign, VerifyCertificates = [w.File("old.pem")], Path = w.File(f), Target = FixTarget.Ed25519, Now = Workdir.Now, Apply = true, SignerCertificate = w.File("new.pem"), SignerKey = w.File("new.key.pem") });
         Assert.True(o.Ran, o.Refusal);
         Assert.False(File.Exists(w.File("doc.pq.signer.key.pem")));
         Assert.Equal(2, SignedData.Parse(File.ReadAllBytes(w.File("doc.pq.p7m"))).Signers.Count);
@@ -318,7 +319,7 @@ public sealed class ReEncryptTests
         File.WriteAllBytes(w.File("m.p7m"), ed.Encoded.ToArray());
         File.WriteAllText(w.File("rcpt.pem"), rcpt.ToPem());
         File.WriteAllText(w.File("rcpt.key.pem"), PrivateKeyInfo.FromAsymmetricAlgorithm(rsa).ToPem());
-        FixOutcome o = Fixing.Fix.Run(new FixRequest { Verb = FixVerb.ReEncrypt, Path = w.File("m.p7m"), Now = Workdir.Now, Apply = true, DecryptionKey = w.File("rcpt.key.pem"), DecryptionCertificate = w.File("rcpt.pem"), Recipients = [w.File("leaf.pem")] });
+        FixOutcome o = Fixing.Fix.Run(new FixRequest { AllowUnencryptedKey = true, Verb = FixVerb.ReEncrypt, Path = w.File("m.p7m"), Now = Workdir.Now, Apply = true, DecryptionKey = w.File("rcpt.key.pem"), DecryptionCertificate = w.File("rcpt.pem"), Recipients = [w.File("leaf.pem")] });
         Assert.False(o.Ran);
         Assert.Equal(FixFailure.UnsupportedTarget, o.Failure);
         Assert.False(File.Exists(w.File("m.pq.p7m")));
@@ -345,7 +346,7 @@ public sealed class PolicyDefaultTests
     {
         using var w = new Workdir();
         w.MakePki();
-        FixOutcome o = Fixing.Fix.Run(new FixRequest { Verb = FixVerb.Reissue, Path = w.File("ca.pem"), Now = Workdir.Now, Apply = true, Policy = cnsa2 ? CryptoPolicy.Cnsa2 : CryptoPolicy.Standard });
+        FixOutcome o = Fixing.Fix.Run(new FixRequest { AllowUnencryptedKey = true, Verb = FixVerb.Reissue, Path = w.File("ca.pem"), Now = Workdir.Now, Apply = true, Policy = cnsa2 ? CryptoPolicy.Cnsa2 : CryptoPolicy.Standard });
         Assert.True(o.Ran, o.Refusal);
         Assert.Equal(expected, Certificate.FromPem(File.ReadAllText(w.File("ca.pq.pem"))).PublicKey.KeyAlgorithm);
     }

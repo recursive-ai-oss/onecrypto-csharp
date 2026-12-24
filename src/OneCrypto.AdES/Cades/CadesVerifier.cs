@@ -40,8 +40,8 @@ public sealed class CadesVerifyOptions
     public CryptoPolicy Policy { get; init; } = CryptoPolicy.Standard;
 
     /// <summary>
-    /// The signed data of a detached signature. It is what gets checked: a message that carries content of its own has to carry the same, or no signer is valid. An
-    /// empty value counts as not supplied; to check an empty file use <see cref="CadesVerifier.VerifyDetachedAsync(ReadOnlyMemory{byte}, Stream, CadesVerifyOptions, CancellationToken)"/>.
+    /// The signed data of a detached signature. It is what gets checked: a message that carries content of its own has to carry the same, or no signer is valid. The
+    /// default value means not supplied; anything else is the content, an empty array being an empty file.
     /// </summary>
     public ReadOnlyMemory<byte> DetachedContent { get; init; }
 
@@ -182,6 +182,7 @@ public static class CadesVerifier
 
     private static CadesReport Verify(SignedData cms, CadesVerifyOptions options, DetachedContent content)
     {
+        using CallBudget.Scope call = CallBudget.Enter(null);
         IReadOnlyList<SignatureValidationInput> inputs = CadesReader.ToValidationInputs(cms, content);
         var signers = new List<CadesSignerReport>();
         for (int i = 0; i < cms.Signers.Count; i++)
@@ -215,10 +216,23 @@ public static class CadesVerifier
 
         var revocation = new RevocationData { Crls = crls, OcspResponses = ocsp };
 
-        var stampReports = new List<CadesTimeStampReport>();
-        foreach (TimeStampEvidence evidence in input.TimeStamps)
+        // Latest first: the time of a good archive time-stamp proves that what it covers existed then (EN 319 102-1 §5.6.2), which a later revocation does not reach.
+        var stampReports = new CadesTimeStampReport[input.TimeStamps.Count];
+        for (int i = stampReports.Length - 1; i >= 0; i--)
         {
-            stampReports.Add(VerifyTimeStamp(evidence, pool, revocation, options));
+            TimeStampEvidence evidence = input.TimeStamps[i];
+            DateTimeOffset? existedBy = null;
+            for (int j = i + 1; j < stampReports.Length; j++)
+            {
+                TimeStampEvidence later = input.TimeStamps[j];
+                if (later.CoversPreviousTimeStamps && later.CoveredTimeStamps?.Contains(evidence) != false && stampReports[j].IsValid
+                    && stampReports[j].GenTime is { } proven && !(existedBy <= proven))
+                {
+                    existedBy = proven;
+                }
+            }
+
+            stampReports[i] = VerifyTimeStamp(evidence, pool, revocation, options, existedBy: existedBy);
         }
 
         // The verdict is the EN 319 102-1 process's, run over the format-neutral view of this signer; the checks and time-stamp reports here are the CAdES-specific detail beside it.
@@ -268,7 +282,7 @@ public static class CadesVerifier
         };
     }
 
-    internal static CadesTimeStampReport VerifyTimeStamp(TimeStampEvidence evidence, List<Certificate> pool, RevocationData revocation, CadesVerifyOptions options, DateTimeOffset? revocationDataTime = null)
+    internal static CadesTimeStampReport VerifyTimeStamp(TimeStampEvidence evidence, List<Certificate> pool, RevocationData revocation, CadesVerifyOptions options, DateTimeOffset? revocationDataTime = null, DateTimeOffset? existedBy = null)
     {
         var checks = new List<CmsCheck>();
         if (!SignedData.TryParse(evidence.Token, out SignedData? token, null, allowTrailingZeros: true) || token is null || !token.HasEncapsulatedContent
@@ -303,7 +317,7 @@ public static class CadesVerifier
             RevocationModel = RevocationModel.PastTime,
             RevocationDataTime = revocationDataTime,
             RevocationRequired = options.RequireRevocation ? RevocationScope.AllCertificates : RevocationScope.None,
-        });
+        }, existedBy);
         checks.AddRange(report.Checks);
         return new CadesTimeStampReport(evidence.Name, evidence.Kind, info.GenTime, checks);
     }

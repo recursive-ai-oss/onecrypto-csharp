@@ -217,7 +217,8 @@ public static class DerInventory
     {
         var a = new CryptoAsset(string.Empty, AssetKind.PrivateKey, "pkcs8-encrypted-private-key", name, where);
         string? password = ctx.Options.Password?.Invoke(name);
-        if (password is not null && epki.TryDecrypt(password, out PrivateKeyInfo? plain) == PkcsStatus.Ok && plain is not null)
+        ctx.PasswordWork.Refused = false;
+        if (password is not null && epki.TryDecryptWith(password, false, out PrivateKeyInfo? plain, ctx.PasswordWork) == PkcsStatus.Ok && plain is not null)
         {
             using (plain)
             {
@@ -226,7 +227,7 @@ public static class DerInventory
         }
         else
         {
-            a.With("keyAlgorithm", "not shown: the key is encrypted and no password was given");
+            a.With("keyAlgorithm", ReportIfNotOpened(ctx, where) ? NotOpened : "not shown: the key is encrypted and no password was given");
         }
 
         var props = new Dictionary<string, string>();
@@ -273,7 +274,8 @@ public static class DerInventory
         }
 
         string? password = ctx.Options.Password?.Invoke(name);
-        if (password is not null && file.TryOpen(password, out Pkcs12Contents? contents, requireMac: false) == PkcsStatus.Ok && contents is not null)
+        ctx.PasswordWork.Refused = false;
+        if (password is not null && file.TryOpenCharged(password, out Pkcs12Contents? contents, requireMac: false, ctx.PasswordWork) == PkcsStatus.Ok && contents is not null)
         {
             using (contents)
             {
@@ -305,8 +307,22 @@ public static class DerInventory
             return;
         }
 
+        ReportIfNotOpened(ctx, where);
         a.With("opened", "false");
         ctx.Add(a);
+    }
+
+    private const string NotOpened = "not opened: the scan's work limit is reached";
+
+    private static bool ReportIfNotOpened(ScanContext ctx, ScanLocation where)
+    {
+        if (!ctx.PasswordWork.Refused)
+        {
+            return false;
+        }
+
+        ctx.Issue(where, ScanIssueKind.LimitExceeded, NotOpened);
+        return true;
     }
 
     internal static string SafeName(Func<string> f)
@@ -332,7 +348,8 @@ public sealed class PemDetector : IAssetDetector
     /// <inheritdoc/>
     public DetectResult Detect(ScanItem item, ScanContext context)
     {
-        if (item.Head.Span.IndexOf("-----BEGIN "u8) < 0 || !item.TryRead(context.Options.MaxReadBytes, out byte[] data))
+        // A DER file with a BEGIN line in one of its fields is read as DER.
+        if (item.Head.Span.IndexOf("-----BEGIN "u8) < 0 || Fixing.SignerVouching.IsBinaryAsn1(item.Head.Span) || !item.TryRead(context.Options.MaxReadBytes, out byte[] data))
         {
             return DetectResult.NotMine;
         }

@@ -149,7 +149,7 @@ public sealed class Poly1305 : IDisposable
         Forget();
     }
 
-    /// <summary>Compares the tag of the appended data with an expected one in constant time, and forgets the key.</summary>
+    /// <summary>Compares the tag of the appended data with an expected one using <c>CryptographicOperations.FixedTimeEquals</c>, and forgets the key.</summary>
     /// <param name="expectedTag">The 16-byte tag received with the message.</param>
     /// <returns>True when the tags are equal. Do not use the message when this is false.</returns>
     /// <exception cref="ArgumentException"><paramref name="expectedTag"/> is not 16 bytes.</exception>

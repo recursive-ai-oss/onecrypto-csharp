@@ -205,7 +205,8 @@ public class SshCertificateIssuanceTests
         {
             Craft([], [], Wire("c@d", "", "a@b", "")),
             Craft([], [], Wire("a@b", "", "a@b", "")),
-            Craft([0xFF], [], []),
+            Craft([0], [], []),
+            Craft([], Wire(new byte[] { 0xFF }), []),
             Craft([], Wire("a\0b"), []),
             Craft([], Wire([.. Enumerable.Repeat<object>("p", 257)]), []),
             new byte[300 * 1024],

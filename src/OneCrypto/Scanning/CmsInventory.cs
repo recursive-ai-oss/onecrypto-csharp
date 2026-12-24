@@ -9,6 +9,7 @@ namespace RecursiveAI.OneCrypto.Scanning;
 public static class CmsInventory
 {
     private const string Pkcs1Rsa = "1.2.840.113549.1.1.1";
+    private const int MaxCountersignatureDepth = 8;
 
     /// <summary>
     /// Reads a DER or BER CMS <c>ContentInfo</c> and adds what it holds. Returns false when the data is not a ContentInfo this method reads;
@@ -148,6 +149,8 @@ public static class CmsInventory
 
             ctx.Add(asset);
 
+            Countersignatures(ctx, si, certIds, where.Child("countersignature"), format, context, asset.Name, 1);
+
             // RFC 5126 / RFC 3161 Annex A: a signature time-stamp is a ContentInfo in the unsigned attributes.
             CmsAttributeEntry? ts = si.FindUnsigned(CmsOids.SignatureTimeStampToken);
             if (ts is not null)
@@ -165,6 +168,51 @@ public static class CmsInventory
         }
 
         return true;
+    }
+
+    // RFC 5652 §11.4: a countersignature is a SignerInfo in the unsigned attributes, with algorithms of its own, and can be countersigned in turn.
+    private static void Countersignatures(ScanContext ctx, SignerInfo countered, List<(Certificate Cert, string Id)> certIds, ScanLocation where, string format, UseContext context, string over, int depth)
+    {
+        int claimed = countered.UnsignedAttributes?.Where(static a => a.Oid == CmsOids.Countersignature).Sum(static a => a.Values.Count) ?? 0;
+        if (claimed == 0)
+        {
+            return;
+        }
+
+        if (depth > MaxCountersignatureDepth)
+        {
+            ctx.Issue(where, ScanIssueKind.Unrecognised, "Countersignatures nested deeper than " + MaxCountersignatureDepth + " are not listed.");
+            return;
+        }
+
+        if (claimed > countered.Countersignatures.Count)
+        {
+            ctx.Issue(where, ScanIssueKind.Malformed, $"{claimed - countered.Countersignatures.Count} countersignature(s) cannot be read and are not listed.");
+        }
+
+        foreach (SignerInfo si in countered.Countersignatures)
+        {
+            (Certificate Cert, string Id) signer = certIds.FirstOrDefault(x => si.Identifier.Matches(x.Cert));
+            string name = signer.Cert is not null ? SubjectOrDefault(signer.Cert) : "countersigner";
+            var asset = new CryptoAsset(string.Empty, AssetKind.Signature, format, name, where) { Context = context };
+            if (signer.Cert is not null)
+            {
+                asset.NotBefore = signer.Cert.NotBefore;
+                asset.NotAfter = signer.Cert.NotAfter;
+                asset.DependsOn.Add(signer.Id);
+            }
+
+            AddSignerAlgorithms(ctx, asset, si, signer.Cert);
+            AlgorithmUse digest = ctx.Algorithm(AlgorithmCatalog.HashName(si.DigestAlgorithm.Oid), AlgorithmRole.Hash, si.DigestAlgorithm.Oid);
+            if (!asset.Algorithms.Any(x => x.Role == AlgorithmRole.Hash && x.Key == digest.Key))
+            {
+                asset.Algorithms.Add(digest);
+            }
+
+            asset.With("countersigns", over);
+            ctx.Add(asset);
+            Countersignatures(ctx, si, certIds, where.Child("countersignature"), format, context, name, depth + 1);
+        }
     }
 
     private static IReadOnlyList<Certificate> SafeCertificates(SignedData sd)

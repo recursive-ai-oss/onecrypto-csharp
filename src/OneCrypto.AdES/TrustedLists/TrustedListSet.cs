@@ -59,7 +59,8 @@ public sealed class TrustedListOptions
     /// <summary>Parse limits.</summary>
     public TrustedListLimits Limits { get; init; } = TrustedListLimits.Default;
 
-    /// <summary>The most member lists fetched or loaded (default 64; the EU has 27 member states plus EEA states).</summary>
+    /// <summary>The most member lists fetched or loaded (default 64; the EU has 27 member states plus EEA states). Each list beyond it appears in
+    /// <see cref="TrustedListSet.MemberLists"/> as not used, with the reason.</summary>
     public int MaxLists { get; init; } = 64;
 }
 
@@ -175,7 +176,9 @@ public sealed class TrustedListSet
 
             if (++n > options.MaxLists)
             {
-                break;
+                string over = "The list was left out: more lists than TrustedListOptions.MaxLists (" + options.MaxLists.ToString(System.Globalization.CultureInfo.InvariantCulture) + ").";
+                entries.Add(new TrustedListEntry(p, null, new(TrustedListSignatureStatus.NotVerified, over), false, over));
+                continue;
             }
 
             ReadOnlyMemory<byte>? bytes = member(p.Location);

@@ -296,6 +296,8 @@ public sealed class AsicManifest
 /// <summary>The few media types the writer guesses from a file extension; anything else is written without a MimeType (the attribute is optional).</summary>
 internal static class MediaTypes
 {
+    public static bool IsXml(string name) => Path.GetExtension(name).ToLowerInvariant() is ".xml" or ".xhtml" or ".svg" or ".xsd" or ".xsl" or ".xslt";
+
     public static string? For(string name) => Path.GetExtension(name).ToLowerInvariant() switch
     {
         ".txt" => "text/plain",

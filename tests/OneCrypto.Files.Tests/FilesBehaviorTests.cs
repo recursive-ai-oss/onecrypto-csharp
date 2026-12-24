@@ -9,6 +9,33 @@ namespace RecursiveAI.OneCrypto.Files.Tests;
 
 public class FilesBehaviorTests
 {
+    // PROTOCOL.sshsig §2: the namespace must not be the empty string.
+    [Fact]
+    public void AnSshSignatureWithAnEmptyNamespaceIsRefused()
+    {
+        using var key = new SshWriter();
+        key.WriteString("ssh-ed25519");
+        key.WriteString(new byte[32]);
+        using var signature = new SshWriter();
+        signature.WriteString("ssh-ed25519");
+        signature.WriteString(new byte[64]);
+        using var w = new SshWriter();
+        w.WriteRaw("SSHSIG"u8);
+        w.WriteUInt32(1);
+        w.WriteString(key.Written);
+        w.WriteString(string.Empty);
+        w.WriteString(ReadOnlySpan<byte>.Empty);
+        w.WriteString("sha512");
+        w.WriteString(signature.Written);
+        byte[] blob = w.ToArray();
+        string armored = "-----BEGIN SSH SIGNATURE-----\n" + Convert.ToBase64String(blob) + "\n-----END SSH SIGNATURE-----\n";
+
+        Assert.Throws<SshParseException>(() => SshSignature.ParseBlob(blob));
+        Assert.Throws<SshParseException>(() => SshSignature.Parse(armored));
+        Assert.False(SshSignature.TryParse(armored, out SshSignature? parsed));
+        Assert.Null(parsed);
+    }
+
     private static readonly byte[] Message = Encoding.UTF8.GetBytes("a message that is not very long, but not empty either");
 
     [Fact]

@@ -125,6 +125,9 @@ public sealed class XadesProperties
     /// <summary>The claimed roles of SignerRoleV2 (or SignerRole).</summary>
     public IReadOnlyList<string> SignerRoles { get; internal set; } = [];
 
+    // The time-stamp properties that are recognised and not checked, by element name.
+    internal List<string> UncheckedTimeStamps { get; } = [];
+
     /// <summary>The SignatureTimeStamp properties, in order.</summary>
     public IReadOnlyList<XadesTimeStampProperty> SignatureTimeStamps { get; internal set; } = [];
 
@@ -212,6 +215,11 @@ public sealed class XadesProperties
             p.CommitmentTypes = [.. sdop.Descendants(XadesNames.V132, "CommitmentTypeId").Select(static e => e.FirstChild(XadesNames.V132, "Identifier")?.TextContent.Trim() ?? string.Empty)];
         }
 
+        if (sdop is not null)
+        {
+            p.UncheckedTimeStamps.AddRange(sdop.ChildElements().Where(static e => e.NamespaceUri == XadesNames.V132 && e.LocalName is "AllDataObjectsTimeStamp" or "IndividualDataObjectsTimeStamp").Select(static e => e.LocalName));
+        }
+
         XmlNode? usp = q.FirstChild(XadesNames.V132, "UnsignedProperties")?.FirstChild(XadesNames.V132, "UnsignedSignatureProperties");
         p.UnsignedSignatureProperties = usp;
         if (usp is not null)
@@ -247,6 +255,9 @@ public sealed class XadesProperties
                         break;
                     case "TimeStampValidationData":
                         ReadValues(e, certs, crls, ocsp);
+                        break;
+                    case "SigAndRefsTimeStamp" or "SigAndRefsTimeStampV2" or "RefsOnlyTimeStamp" or "RefsOnlyTimeStampV2":
+                        p.UncheckedTimeStamps.Add(e.LocalName);
                         break;
                 }
             }

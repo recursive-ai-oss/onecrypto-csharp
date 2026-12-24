@@ -339,7 +339,7 @@ internal sealed class XmssSigner : IDisposable
 /// <see cref="SignatureStateExhaustedException"/>. Any number of key objects and processes may share a file-backed store and will
 /// never receive the same leaf.</para>
 /// <para><b>Cost.</b> Creating a key computes every leaf of the tree; the time grows with 2^h.</para>
-/// <para><b>Constant time.</b> No secret-dependent branch or index: the secrets only feed hash inputs, and the number of hash
+/// <para><b>How secrets are handled.</b> No secret-dependent branch or index: the secrets only feed hash inputs, and the number of hash
 /// iterations per chain comes from the message digest, which is public.</para>
 /// <para>The signing key may be shared between threads; signing is serialised.</para>
 /// </remarks>
@@ -444,7 +444,7 @@ public sealed class XmssPrivateKey : IDisposable
 /// <summary>
 /// An XMSS^MT signing key (RFC 8391 section 4.2; NIST SP 800-208 section 5): d layers of XMSS trees, each layer signing the roots of the
 /// layer below, so 2^h signatures need only trees of height h / d. The signature on the root of every lower tree is made once.
-/// State, cost and constant-time behaviour are as for <see cref="XmssPrivateKey"/>; the leaf counter is the global index of RFC 8391 section 4.2.2.
+/// State, cost and the handling of secrets are as for <see cref="XmssPrivateKey"/>; the leaf counter is the global index of RFC 8391 section 4.2.2.
 /// </summary>
 /// <remarks>
 /// Creating the key computes every leaf of the top tree, and a signature that moves to a new bottom tree computes every leaf of it, so the

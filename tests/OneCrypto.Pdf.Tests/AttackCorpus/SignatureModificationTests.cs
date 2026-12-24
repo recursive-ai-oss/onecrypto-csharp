@@ -19,7 +19,7 @@ public class SignatureModificationTests
         using var doc = Shadow.Open(file, new PdfOpenOptions { AllowEditing = true });
         change(doc);
         using var ms = new MemoryStream();
-        doc.SaveIncremental(ms);
+        doc.SaveIncremental(ms, Shadow.Forging);
         return ms.ToArray();
     }
 

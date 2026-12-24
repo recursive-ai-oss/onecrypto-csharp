@@ -210,8 +210,8 @@ public static class Argon2Phc
     }
 
     /// <summary>
-    /// Checks <paramref name="password"/> against a PHC string: recomputes the tag with the string's parameters and compares it in
-    /// constant time. Returns false for a wrong password.
+    /// Checks <paramref name="password"/> against a PHC string: recomputes the tag with the string's parameters and compares it with
+    /// <c>CryptographicOperations.FixedTimeEquals</c>. Returns false for a wrong password.
     /// </summary>
     /// <exception cref="Argon2PhcFormatException">The string is malformed.</exception>
     /// <exception cref="KdfLimitExceededException">The string's cost exceeds <paramref name="limits"/> (<see cref="KdfLimits.Default"/> when null); checked before any memory is allocated.</exception>

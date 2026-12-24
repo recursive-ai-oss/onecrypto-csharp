@@ -199,6 +199,11 @@ public static class XadesValidationInput
             }
         }
 
+        if (props is { UncheckedTimeStamps.Count: > 0 })
+        {
+            findings.Add(new FormatFinding("time-stamp-not-checked", "not checked: " + string.Join(", ", props.UncheckedTimeStamps), "EN 319 132-1 §5", Fatal: false));
+        }
+
         return new SignatureValidationInput
         {
             Format = SignatureFormat.XAdES,

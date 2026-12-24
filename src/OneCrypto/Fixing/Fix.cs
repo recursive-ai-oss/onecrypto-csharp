@@ -80,8 +80,18 @@ public sealed class FixRequest
     /// <summary>Passphrase for a protected key or OpenSSH file, by file name; null or a null return means none.</summary>
     public Func<string, string?>? Password { get; init; }
 
-    /// <summary>The passphrase for a new SSH private key; empty leaves it unprotected.</summary>
+    /// <summary>
+    /// The passphrase for a new private key, in every format (PKCS #8, OpenSSH, OpenPGP). When null or empty, a key that replaces a protected key in the same file takes that
+    /// key's passphrase (<see cref="Password"/>), and a fix that cannot is refused unless <see cref="AllowUnencryptedKey"/> is set. Where the file held no protected key, the new
+    /// key is written in the clear and the report says so.
+    /// </summary>
     public string? NewPassphrase { get; init; }
+
+    /// <summary>
+    /// Write a new private key in the clear although the old one was protected and there is no passphrase for it. False (the default) refuses with <see cref="FixFailure.MissingInput"/>.
+    /// <see cref="IFixHandler.TryFix"/> called directly returns PKCS #8 keys in the clear: <see cref="Fix.Run"/> is what protects them.
+    /// </summary>
+    public bool AllowUnencryptedKey { get; init; }
 
     /// <summary>Gets a time-stamp token over a signature value (re-sign); null adds none. The command-line tool wires this to its time-stamping client.</summary>
     public Func<byte[], byte[]>? SignatureTimestamp { get; init; }
@@ -155,6 +165,7 @@ public static class Fix
             {
                 if (h.TryFix(request, out FixResult? result) && result is not null)
                 {
+                    FixKeyProtection.Apply(request, result);
                     return new FixOutcome(request, result, null, null, request.Apply ? [.. FixWriter.Write(request, result), .. result.StreamedPaths] : []);
                 }
             }
@@ -219,6 +230,7 @@ public static class Fix
         ForceReason = t.ForceReason,
         Password = t.Password,
         NewPassphrase = t.NewPassphrase,
+        AllowUnencryptedKey = t.AllowUnencryptedKey,
         SignatureTimestamp = t.SignatureTimestamp,
     };
 

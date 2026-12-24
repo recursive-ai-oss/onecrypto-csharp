@@ -158,8 +158,9 @@ public sealed partial class SshPublicKey
         string? originText = null;
         if (webauthn)
         {
-            // The ED flag (WebAuthn §6.1) and the extension data go together, as OpenSSH 10.6 requires.
-            if (((flags & 0x80) != 0) != !extensions.IsEmpty || !ClientDataMatches(clientData, data, origin, out originText))
+            // WebAuthn §6.1: an assertion carries no attested credential data (AT), and the ED flag and the extension data go
+            // together. OpenSSH refuses both departures.
+            if ((flags & 0x40) != 0 || ((flags & 0x80) != 0) != !extensions.IsEmpty || !ClientDataMatches(clientData, data, origin, out originText))
             {
                 return invalid;
             }

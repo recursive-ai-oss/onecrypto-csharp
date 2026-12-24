@@ -61,7 +61,7 @@ public sealed class PgpPreparedSignature
     /// <param name="text">True to sign canonical text (line endings as CR LF).</param>
     /// <param name="hash">The hash; chosen from the key when null.</param>
     /// <param name="policy">The policy for the hash and key size. <see cref="CryptoPolicy.Standard"/> when null.</param>
-    /// <exception cref="PgpException">The key cannot sign, or the policy refuses the hash or key.</exception>
+    /// <exception cref="PgpException">The key cannot sign (it or its primary key is revoked in its certificate, among other reasons), or the policy refuses the hash or key.</exception>
     public static PgpPreparedSignature PrepareDetached(PgpKey signer, Stream data, DateTimeOffset now, bool text = false, PgpHashAlgorithm? hash = null, CryptoPolicy? policy = null)
     {
         ArgumentNullException.ThrowIfNull(signer);
@@ -72,6 +72,7 @@ public sealed class PgpPreparedSignature
             throw new PgpException(PgpFailure.Unsupported, "Two-phase signing is not available for the ML-DSA composites and SLH-DSA.");
         }
 
+        PgpMessageWriter.RequireNotRevoked(signer, now, null);
         SignatureMaterialBuilder.SpecFor(kp, PgpHashAlgorithm.Sha256);
         PendingSignature p = KeySignatures.Begin(kp, text ? SignatureType.Text : SignatureType.Binary, [], [], now, policy ?? CryptoPolicy.Standard, hash, h =>
         {

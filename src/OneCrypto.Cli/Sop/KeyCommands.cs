@@ -61,7 +61,8 @@ internal static class KeyCommands
         return keys.Select(PgpCertificate.FromTransferable).ToList();
     }
 
-    private static void WriteKeys(SopIo io, IEnumerable<PgpCertificate> certs, bool secret, bool noArmor)
+    // keepLocal is for output that stays the caller's own copy: local certifications are otherwise left out of certificates (RFC 9580 §5.2.3.19).
+    private static void WriteKeys(SopIo io, IEnumerable<PgpCertificate> certs, bool secret, bool noArmor, bool keepLocal = false)
     {
         using var buffer = new MemoryStream();
         ArmorWriteStream? armor = noArmor ? null : new ArmorWriteStream(buffer, secret ? "PGP PRIVATE KEY BLOCK" : "PGP PUBLIC KEY BLOCK", leaveOpen: true);
@@ -70,7 +71,18 @@ internal static class KeyCommands
             Stream target = (Stream?)armor ?? buffer;
             foreach (PgpCertificate c in certs)
             {
-                (secret ? c.Transferable : c.Transferable.ToPublic()).WriteTo(target);
+                if (secret)
+                {
+                    c.Transferable.WriteTo(target);
+                }
+                else if (keepLocal)
+                {
+                    c.Transferable.ToPublic().WriteTo(target);
+                }
+                else
+                {
+                    target.Write(c.ExportPublic());
+                }
             }
 
             armor?.Complete();
@@ -242,7 +254,8 @@ internal static class KeyCommands
         var result = new List<PgpCertificate>();
         foreach (PgpCertificate k in keys)
         {
-            if (k.Primary.StateAt(now) is { IsValid: false, Reason: "The key is revoked." })
+            var given = new PgpCertificateSet(keys, others);
+            if (given.Judged(k).Primary.Evaluate(now, out _, given) is { IsValid: false, Reason: PgpKey.RevokedReason })
             {
                 throw new SopException(SopExit.PrimaryKeyBad, "the primary key is revoked: " + Convert.ToHexString(k.Fingerprint));
             }
@@ -300,7 +313,7 @@ internal static class KeyCommands
             IReadOnlyList<Packet> packets;
             try
             {
-                packets = PacketParser.ParseAll(Armor.LooksArmored(data.Length > 0 ? data[0] : (byte)0x80) ? Armor.Decode(data, ArmorReadOptions.Lenient).Data : data);
+                packets = [.. PgpFormat.Unarmor(data).SelectMany(static block => PacketParser.ParseAll(block))];
             }
             catch (OpenPgpParseException e)
             {
@@ -374,7 +387,7 @@ internal static class KeyCommands
             }
         }
 
-        WriteKeys(io, merged.Select(m => ApplySignatures(m, bareSigs)), secret: false, noArmor);
+        WriteKeys(io, merged.Select(m => ApplySignatures(m, bareSigs)), secret: false, noArmor, keepLocal: true);
         return SopExit.Ok;
     }
 
@@ -405,7 +418,8 @@ internal static class KeyCommands
         {
             foreach (PgpCertificate ck in certifierKeys)
             {
-                PgpKeyState st = ck.Primary.StateAt(now);
+                var given = new PgpCertificateSet(certifierKeys, certs);
+                PgpKeyState st = given.Judged(ck).Primary.Evaluate(now, out _, given);
                 if (!st.IsValid || (st.Usage & PgpKeyUsage.Certify) == 0)
                 {
                     throw new SopException(SopExit.KeyCannotCertify, "a key cannot certify: " + Convert.ToHexString(ck.Fingerprint));
@@ -420,7 +434,7 @@ internal static class KeyCommands
                 PgpCertificate c = cert;
                 foreach (string uid in userIds)
                 {
-                    if (!noRequireSelfSig && !PgpUserIds.HasSelfSignature(c, uid, now))
+                    if (!noRequireSelfSig && !PgpUserIds.IsCertified(c, uid, [c], now, false, [.. certs, .. certifierKeys]))
                     {
                         throw new SopException(SopExit.CertUseridNoMatch, $"the certificate {Convert.ToHexString(c.Fingerprint)} has no self-signed User ID '{uid}'");
                     }
@@ -472,7 +486,7 @@ internal static class KeyCommands
         List<PgpCertificate> certs = ReadStdinCerts(io, secret: false);
         foreach (PgpCertificate c in certs)
         {
-            if (!PgpUserIds.IsCertified(c, userId, authorities, when, addrSpec))
+            if (!PgpUserIds.IsCertified(c, userId, authorities, when, addrSpec, certs))
             {
                 throw new SopException(SopExit.CertUseridNoMatch, $"no valid certification of '{userId}' on {Convert.ToHexString(c.Fingerprint)}");
             }

@@ -13,6 +13,10 @@
 
 `AsicSigner.AugmentAsync` raises the contained CAdES signatures with `CadesAugmenter` (B-T, B-LT, B-LTA), keeping the data objects and manifests byte-identical. Long-term chains are in the next section.
 
+Neither `AugmentAsync` (CAdES or XAdES) nor `AsicArchive.AddAsync` raises or protects a container over content that has changed: a signed or listed file that is missing, differs from its digest, or has a digest that cannot be checked is refused (`CadesException` with `InvalidArgument` from the CAdES augmentation, `ArgumentException` from the other two), as is an ASiCManifest that cannot be read (EN 319 162-1 §4.4, §A.4).
+
+An ASiC-S container takes one signature or time-stamp file, so `AddSignatureAsync` and `TimestampExtendedAsync` refuse one that already has its evidence. No two entries of a container share a name, ignoring case and trailing dots and spaces; building an `AsicContainer` that would is an `ArgumentException`.
+
 ## Archive manifests (long-term chains)
 
 `AsicArchive.AddAsync(container, options)` writes the first `META-INF/ASiCArchiveManifest.xml` and its time-stamp token (`META-INF/timestamp001.tst`, numbered on) and renews an existing chain (EN 319 162-1 §A.7):
@@ -30,18 +34,29 @@ Reading (EN 319 162-1 §4.2, §A.1):
 
 - The `mimetype` entry should be the first entry, stored (not compressed), with no extra field. A breach of any of these is a non-fatal finding (`MimeTypeNotFirst`, `MimeTypeCompressed`, `MimeTypeHasExtraField`).
 - A wrong media type is fatal (`WrongMimeType`): `application/vnd.etsi.asic-s+zip` for ASiC-S, `application/vnd.etsi.asic-e+zip` for ASiC-E. A CAdES ASiC-E with the ASiC-S type, or an ASiC-S shape with the ASiC-E type, is wrong. A missing `mimetype` entry is `MissingMimeType`; the kind is then taken from the shape and reported.
-- Entry names are untrusted: absolute names, `..` segments, backslashes, drive letters and control characters are `UnsafeEntryName`; two entries with one name are `DuplicateEntry`; encrypted entries are `EncryptedEntry`. Nothing is extracted to disk by the library.
+- Entry names are untrusted: absolute names, `..` segments, backslashes, drive letters and control characters are `UnsafeEntryName`; two entries with one name, ignoring case and trailing dots and spaces, are `DuplicateEntry`; encrypted entries are `EncryptedEntry`. Nothing is extracted to disk by the library.
 - ASiC-S allows one data file at the root and at most one evidence file in `META-INF` (`SimpleStructure` otherwise).
 
-So that other ZIP readers see the same files with the same content, a container is also refused when (PKWARE APPNOTE 4.3, 4.4):
+A container is also refused when other programs could unpack something else from it (PKWARE APPNOTE 4.3, 4.4). These rules narrow what is read; they do not promise that all ZIP readers agree.
 
-- an entry is marked as a folder (the DOS directory attribute or the Unix directory type) but its stored name does not end in `/`, a folder entry has content, or an entry is a link or a special file (`UnsafeEntryName`);
-- two entries have the same stored name (`DuplicateEntry`);
-- the Info-ZIP Unicode path field (0x7075), in either header, gives a name that differs from a pure ASCII stored name, or that changes what the entry is: data file, `META-INF`, `mimetype` or folder (`UnsafeEntryName`). A non-ASCII stored name in an older code page with its Unicode name is read;
-- the end records disagree: the plain one has to repeat the zip64 one or hold all ones, the locator has to point at the zip64 record, the directory offset has to be where the directory is, and the entry counts have to be those of the directory (`NotAZipFile`);
-- a listed entry, a folder or an empty file included, has no local file header where the directory says (`NotAZipFile`);
-- a stored `mimetype` or `META-INF` entry with a data descriptor holds a data descriptor signature in its data (`NotAZipFile`);
-- something that reads as a ZIP header lies outside the listed entries, the central directory and the end records: in front of the first entry, between entries, after the end record or in the archive comment (`NotAZipFile`). Other bytes there, data descriptors among them, are accepted.
+Layout (`NotAZipFile`):
+
+- the first local header is at offset 0; each entry, with its data descriptor where it has one, is followed at once by the next, then by the central directory, the end records and the archive comment. Nothing else lies before, between or behind them, except the zero padding with which libarchive (`bsdtar`), writing to a pipe, fills its last block of 10 240 octets. The comment and that padding together are at most 65 535 octets, so that the end record stays where readers look for it;
+- the archive comment holds no ZIP record signature;
+- the end records agree with each other and with the directory; a zip64 end record has no extensible data; the archive is on one disk;
+- local header and directory differ in flags, method, CRC-32 or sizes (with a data descriptor the local values may be zero; all ones with a zip64 field is accepted), or the data descriptor differs from the directory;
+- a stored entry with a data descriptor has a descriptor without its signature, or its content holds the signature `PK\x07\x08`;
+- a deflated entry does not end where its packed size says;
+- the file also starts as another archive: the first 512 octets carry a valid tar header checksum, or octets 32769 to 32773 are `CD001` or `BEA01` (ISO 9660, UDF).
+
+Entries:
+
+- marked as a folder (DOS directory attribute or Unix directory type) without a name ending in `/`, a folder with content, a link or special file, a volume label, or an extra field 0x6c78, 0x756e or 0x000d in either header (`UnsafeEntryName`);
+- a name part ending in `;` followed by digits or nothing, an empty part (`//`), `.` or `..`; a folder keeps its one closing `/` (`UnsafeEntryName`);
+- two names that are equal once case, and the trailing dots and spaces of each name part, are ignored (a part of nothing but dots and spaces is compared as it is), or an entry under a file's name as if it were a folder, compared the same way (`DuplicateEntry`; also an `ArgumentException` from the `AsicContainer` constructor and `With`). A single name that ends in a dot or a space is read;
+- the Info-ZIP Unicode path field (0x7075), in either header, gives a name that differs from a pure ASCII stored name, or that changes what the entry is: data file, `META-INF`, `mimetype` or folder; or, outside ASCII, the two headers give different fields (`UnsafeEntryName`). A non-ASCII stored name in an older code page with its Unicode name is read.
+
+Times, the version needed and other extra fields are not compared.
 
 Writing: `mimetype` first, stored, no extra field, then the data objects and `META-INF` in entry order, other entries deflated.
 
@@ -73,6 +88,7 @@ The whole container is held in memory. Crossing a limit is `LimitExceeded`. The 
 - A CAdES signature file follows the CAdES rules ([cades.md](cades.md)): a signer without signed attributes is `Invalid`.
 - The algorithm policy judges the digest algorithm of an `ASiCManifest` reference: a rejected one is a fatal `BadManifest` finding, a flagged one a finding that is not fatal.
 - `ToValidationInputsAsync` produces the format-neutral inputs for the EN 319 102-1 process, one per signature, with the covered data objects as signed data object references.
+- A time-stamp token file is judged with the revocation data the caller supplies as it stands at the token's time and at the validation time (EN 319 102-1 §5.6.2.1), as an archive time-stamp is.
 
 ## What is signed (EN 319 162-1 §4.3, §4.4)
 
@@ -81,10 +97,11 @@ A signature signs files; a time-stamp only proves that they existed. The same ru
 - **A container with a signature file** (`*signature*.p7s` or `signatures*.xml` in `META-INF`): a data file is covered only by a signature. A file that only a time-stamp covers is uncovered. Archive time-stamps protect signatures and cover nothing.
 - **Each signature covers at least one data file itself**, judged per `ds:Signature` in a XAdES file. One that certainly covers none (it signs its own content, `mimetype` or `META-INF` entries only) is `Invalid`, whatever the options, and the process does not pass it: the finding is a fatal `NoSignatureFile`.
 - **CAdES content inside the `.p7s`** is what the signature signs (RFC 5652 §5.2). It covers a file, or a manifest, only when it is byte for byte that file or manifest; otherwise the signature covers nothing. ASiC signatures are normally detached.
+- **A XAdES reference covers a data file** only when what it digests is the stored file: no transform, or, for a file that is XML by its name (`.xml`, `.xhtml`, `.svg`, `.xsd`, `.xsl`, `.xslt`), canonicalisation alone (XML Signature §4.4.3.4). After any other transform, base64 included, the file is uncovered. A signature with no other data file is then `Indeterminate` at best.
 - **A XAdES countersignature** (EN 319 132-1 §5.2.7) signs another signature's value. It is accepted when the signature it countersigns is in the same file and covers a data file; its finding, not fatal, says it covers none itself.
 - **When it cannot be told** what a XAdES signature covers, it and the container are `Indeterminate` at best (`SIGNED_DATA_NOT_FOUND` from the process), whatever the options: a signature that reaches the data files only through a signed `ds:Manifest`, and every signature read by an `AsicVerifyOptions.XadesReader` other than `AsicXades.ReadAsync`.
 - **A signature file that no manifest names** is not verified and covers nothing (a finding, not fatal). It is still a signature file: beside time-stamps the files are uncovered, and a container whose signature files are all like this is not `Valid`.
-- **Time-stamps only.** EN 319 162-1 allows a container without any signature. It is read and checked, but its verdict is `Indeterminate` with a `NoSignatureFile` finding: nobody has signed these files. `AsicVerifyOptions.AllowTimeStampOnly` accepts it; `Valid` then means only that the time-stamps hold and cover every file (or that `AllowUncoveredDataObjects` is set too), not that anyone signed anything. `AllowUncoveredDataObjects` alone does not accept it.
+- **Time-stamps only.** EN 319 162-1 allows a container without any signature. It is read and checked, but its verdict is `Indeterminate` with a `NoSignatureFile` finding, and every data file is in `UncoveredDataObjects`: nobody has signed these files. With `AllowTimeStampOnly` the list holds only the files that no valid time-stamp covers. `AsicVerifyOptions.AllowTimeStampOnly` accepts it; `Valid` then means only that the time-stamps hold and cover every file (or that `AllowUncoveredDataObjects` is set too), not that anyone signed anything. `AllowUncoveredDataObjects` alone does not accept it.
 
 ## XAdES inside a container
 

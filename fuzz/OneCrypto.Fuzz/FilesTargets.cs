@@ -123,6 +123,8 @@ internal static class FilesTargets
         string pub = SshPublicKey.FromPublicKeyInfo(key.PublicKey).ToAuthorizedKey();
         yield return Encoding.ASCII.GetBytes(SshSigner.Sign(key, "file", "seed"u8).ToString());
         yield return Encoding.ASCII.GetBytes($"# comment\nuser@example.test namespaces=\"file,git\" valid-after=\"20200101\" {pub}\n");
+        // An armored signature with an empty namespace, which the parser refuses.
+        yield return Convert.FromBase64String("LS0tLS1CRUdJTiBTU0ggU0lHTkFUVVJFLS0tLS0KVTFOSVUwbEhBQUFBQVFBQUFETUFBQUFMYzNOb0xXVmtNalUxTVRrQUFBQWdBTkJhTFI2aVVUbHRWWHI3MUZpTFBHMloyK3VYTCswUQpveVZpNmliYzNQb0FBQUFBQUFBQUdjMmhoTlRFeUFBQUFsc1pRQUFBQUFBRVptbHNaUUFBQUFBQUFBQUdjMmhoTlRFeUFBQUFVd0FBQUF0emMyZ3RaV1F5TlRVeE9RQUFBRUJYeUw5OXdvWlNoQit1WEwrMFEKb3lWaTZpYmMzUG9BQUFBRVppbHNaUUFBQUFBQUFBQUdjMmhoTlRFeUFBQUFsc1pRQUFBQUFBQUFBR2N5TlRVTmNBQwotLS0tLUVORCBTU0ggU0lHTkFUVVJFLS0tLS0=");
     }
 
     public static IEnumerable<byte[]> SigstoreSeeds()

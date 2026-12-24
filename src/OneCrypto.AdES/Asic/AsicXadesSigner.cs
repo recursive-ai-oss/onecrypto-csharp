@@ -116,7 +116,8 @@ public static class AsicXadesSigner
     /// <param name="target">The level to reach.</param>
     /// <param name="options">The time-stamp function and validation data. Its <see cref="XadesAugmentOptions.Resolver"/> and <see cref="XadesAugmentOptions.SignatureId"/> are set here.</param>
     /// <param name="cancellationToken">Cancels the calls to the time-stamp function and the sources.</param>
-    /// <exception cref="ArgumentException">A signature cannot be raised: it has no Id to name it by, or it is not XAdES.</exception>
+    /// <exception cref="ArgumentException">A signature cannot be raised: it has no Id to name it by, it is not XAdES, or something it references cannot be checked or
+    /// is no longer what it digested.</exception>
     /// <exception cref="InvalidOperationException">At B-LT and above, revocation data is missing for a certificate below the trust anchor.</exception>
     public static async ValueTask<AsicContainer> AugmentAsync(AsicContainer container, XadesLevel target, XadesAugmentOptions options, CancellationToken cancellationToken = default)
     {
@@ -133,6 +134,11 @@ public static class AsicXadesSigner
                 return null;
             }
         });
+
+        if (AsicUnchanged.Problem(container, AsicEvidenceKind.XadesSignatures) is { } changed)
+        {
+            throw new ArgumentException(changed, nameof(container));
+        }
 
         AsicContainer result = container;
         foreach ((AsicEntry file, AsicEvidenceKind kind) in container.EvidenceFiles.ToList())

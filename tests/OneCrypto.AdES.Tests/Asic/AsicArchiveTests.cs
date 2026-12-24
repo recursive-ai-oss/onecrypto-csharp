@@ -2,6 +2,7 @@ using RecursiveAI.OneCrypto.AdES.Asic;
 using RecursiveAI.OneCrypto.AdES.Cades;
 using RecursiveAI.OneCrypto.AdES.Tests.Cades;
 using RecursiveAI.OneCrypto.Validation;
+using RecursiveAI.OneCrypto.Wire.Cms;
 
 namespace RecursiveAI.OneCrypto.AdES.Tests.Asic;
 
@@ -97,6 +98,17 @@ public class AsicArchiveTests
         AsicReport r3 = await AsicVerifier.VerifyAsync(third.Write(), Verify(later.AddDays(31), Fresh(later.AddDays(30))));
         Assert.True(r3.Verdict == CadesVerdict.Valid, Why(r3));
         Assert.Equal(3, r3.ArchiveTimeStamps.Count);
+    }
+
+    // A CRL the caller supplies that was issued after the token: fresh at the validation time, as it is for an archive time-stamp (EN 319 102-1 §5.6.2.1).
+    [Fact]
+    public async Task ATimeStampTokenFileIsJudgedWithTheRevocationDataOfTheValidationTime()
+    {
+        AsicContainer c = await AsicSigner.TimestampSimpleAsync("doc.txt", "body"u8.ToArray(), Kit.Tsa(Kit.Now));
+        DateTimeOffset at = Kit.Now.AddDays(30);
+        AsicReport report = await AsicVerifier.VerifyAsync(c.Write(), Verify(at, Kit.Crls(at)));
+        CadesTimeStampReport stamp = Assert.Single(report.Signatures).TimeStamp!;
+        Assert.True(Assert.Single(stamp.Checks, static x => x.Rule == "trust").Status == CmsCheckStatus.Passed, Why(report));
     }
 
     [Fact]

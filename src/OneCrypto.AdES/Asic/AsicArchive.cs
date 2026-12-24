@@ -52,7 +52,8 @@ public static class AsicArchive
     /// <param name="options">The time-stamp function and what to collect.</param>
     /// <param name="cancellationToken">Cancels the calls to the time-stamp function and the sources.</param>
     /// <returns>The new container.</returns>
-    /// <exception cref="ArgumentException">The container has no signature or time-stamp file, or an earlier chain is damaged (it is never renewed over a broken chain).</exception>
+    /// <exception cref="ArgumentException">The container has no signature or time-stamp file, an earlier chain is damaged (it is never renewed over a broken chain), or a
+    /// file is no longer what a manifest or signature digested.</exception>
     /// <exception cref="CadesException">A time-stamp is refused or a chain for the validation data cannot be built.</exception>
     public static async ValueTask<AsicContainer> AddAsync(AsicContainer container, AsicArchiveOptions options, CancellationToken cancellationToken = default)
     {
@@ -68,6 +69,11 @@ public static class AsicArchive
         if (scratch.Any(static f => f.Fatal))
         {
             throw new ArgumentException("The container's ASiCArchiveManifest chain is damaged: " + scratch.First(static f => f.Fatal).Message, nameof(container));
+        }
+
+        if (AsicUnchanged.Problem(container, AsicEvidenceKind.CadesSignature, AsicEvidenceKind.TimeStampToken, AsicEvidenceKind.XadesSignatures) is { } changed)
+        {
+            throw new ArgumentException(changed, nameof(container));
         }
 
         // Files an earlier manifest digests must stay byte for byte, or that manifest stops matching.

@@ -336,6 +336,7 @@ public static partial class PgpMessageWriter
         ArgumentNullException.ThrowIfNull(output);
         ArgumentNullException.ThrowIfNull(options);
         CryptoPolicy policy = options.Policy ?? CryptoPolicy.Standard;
+        RequireUsableSigners(options);
         ArmorWriteStream? armor = options.Armor ? new ArmorWriteStream(output, "PGP MESSAGE", GnuPgCompatible, leaveOpen: true) : null;
         Stream sink = armor ?? output;
         try
@@ -364,6 +365,7 @@ public static partial class PgpMessageWriter
     private static PgpWriteResult WriteEncrypted(Stream plaintext, Stream sink, PgpWriteOptions o, CryptoPolicy policy)
     {
         var keys = new List<PgpKey>();
+        PgpCertificateSet given = Given(o);
         foreach (PgpCertificate c in o.Recipients)
         {
             bool classical = o.ClassicalOnlyRecipients.Any(x => x.Fingerprint.AsSpan().SequenceEqual(c.Fingerprint));
@@ -373,7 +375,7 @@ public static partial class PgpMessageWriter
                 // recipient who has only a post-quantum key still gets it, since refusing would help nobody.
                 try
                 {
-                    keys.Add(EncryptionKey(c, o.Now, o.RevokerCertificates, policy, classicalOnly: true));
+                    keys.Add(EncryptionKey(c, o.Now, policy, given, classicalOnly: true));
                     continue;
                 }
                 catch (PgpException e) when (e.Failure == PgpFailure.KeyCannotPerform)
@@ -381,7 +383,7 @@ public static partial class PgpMessageWriter
                 }
             }
 
-            keys.Add(EncryptionKey(c, o.Now, o.RevokerCertificates, policy, classical));
+            keys.Add(EncryptionKey(c, o.Now, policy, given, classical));
         }
 
         (PgpEncryptionFormat format, string reason) = ChooseFormat(keys, o);
@@ -538,14 +540,50 @@ public static partial class PgpMessageWriter
 
     private static bool IsPostQuantum(PgpKey k) => k.Algorithm is PublicKeyAlgorithm.MlKem768X25519 or PublicKeyAlgorithm.MlKem1024X448 or PublicKeyAlgorithm.LibrePgpKyber;
 
-    private static PgpKey EncryptionKey(PgpCertificate c, DateTimeOffset now, IReadOnlyList<PgpCertificate> revokers, CryptoPolicy policy, bool classicalOnly = false)
+    // Every certificate the call was given: a revocation in any of them counts.
+    private static PgpCertificateSet Given(PgpWriteOptions o) =>
+        new(o.Recipients, o.Signers.Select(static k => k.Key.Certificate), o.RevokerCertificates, o.ClassicalOnlyRecipients);
+
+    // A signer whose key, or whose primary key, any certificate of the call shows as revoked does not sign.
+    private static void RequireUsableSigners(PgpWriteOptions o)
+    {
+        if (o.Signers.Count == 0)
+        {
+            return;
+        }
+
+        PgpCertificateSet given = Given(o);
+        foreach (PgpSecretKey signer in o.Signers)
+        {
+            RequireNotRevoked(given.Judged(signer.Key), o.Now, given);
+        }
+    }
+
+    // RFC 9580 §5.2.1.11 and §5.2.1.12: a revoked primary key takes its subkeys with it. Both are asked for revocations only, so that nothing else
+    // that makes a key invalid (an expiry, a missing binding) hides one.
+    internal static void RequireNotRevoked(PgpKey key, DateTimeOffset at, IReadOnlyList<PgpCertificate>? certificates)
+    {
+        var judgement = new PgpJudgement(key.Certificate.CheckLimit);
+        foreach (PgpKey k in key.IsPrimary ? [key] : new[] { key.Certificate.Primary, key })
+        {
+            PgpKeyState state = k.Evaluate(at, out _, certificates, judgement, revocationOnly: true);
+            if (!state.IsValid && (judgement.Exhausted || state.Reason == PgpKey.RevokedReason))
+            {
+                throw new PgpException(PgpFailure.KeyCannotPerform, $"The key {Convert.ToHexString(key.Fingerprint)} cannot sign. {state.Reason}");
+            }
+        }
+    }
+
+    private static PgpKey EncryptionKey(PgpCertificate recipient, DateTimeOffset now, CryptoPolicy policy, PgpCertificateSet given,
+        bool classicalOnly = false)
     {
         PgpKey? best = null;
         bool tooSmall = false;
         PublicKeyAlgorithm? fipsSkipped = null;
-        foreach (PgpKey k in c.Keys)
+        PgpCertificate c = given.Judged(recipient);
+        var judgement = new PgpJudgement(c.CheckLimit);
+        foreach ((PgpKey k, PgpKeyState st) in c.JudgeKeys(now, given, judgement))
         {
-            PgpKeyState st = k.StateAt(now, revokers);
             bool algOk = k.Algorithm is PublicKeyAlgorithm.Rsa or PublicKeyAlgorithm.RsaEncryptOnly or PublicKeyAlgorithm.Ecdh or PublicKeyAlgorithm.X25519 or PublicKeyAlgorithm.X448 or PublicKeyAlgorithm.MlKem768X25519 or PublicKeyAlgorithm.MlKem1024X448 or PublicKeyAlgorithm.LibrePgpKyber;
             if (classicalOnly && IsPostQuantum(k))
             {
@@ -593,6 +631,11 @@ public static partial class PgpMessageWriter
         if (best is null && fipsSkipped is { } refused)
         {
             throw PqcSessionKeys.FipsRefusal(refused);
+        }
+
+        if (best is null && judgement.Refused)
+        {
+            throw new PgpException(PgpFailure.LimitExceeded, "The certificate has no encryption key that could be judged within the signature check limit.");
         }
 
         return best ?? throw (tooSmall
@@ -814,6 +857,7 @@ public static partial class PgpMessageWriter
 
         CryptoPolicy policy = options.Policy ?? CryptoPolicy.Standard;
         SignatureType sigType = options.Text ? SignatureType.Text : SignatureType.Binary;
+        RequireUsableSigners(options);
         var builders = options.Signers.Select(k => new SignatureBuilder(k, sigType, options.SignatureHash, options.Now, policy)).ToList();
         try
         {
@@ -877,6 +921,7 @@ public static partial class PgpMessageWriter
         }
 
         CryptoPolicy policy = options.Policy ?? CryptoPolicy.Standard;
+        RequireUsableSigners(options);
         var builders = options.Signers.Select(k => new SignatureBuilder(k, SignatureType.Text, options.SignatureHash, options.Now, policy) { LiteralMeta = [(byte)'t', 0, 0, 0, 0, 0] }).ToList();
         try
         {

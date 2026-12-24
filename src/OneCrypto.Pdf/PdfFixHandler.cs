@@ -30,6 +30,23 @@ public sealed class PdfFixHandler : IFixHandler
     /// <inheritdoc/>
     public bool TryFix(FixRequest request, out FixResult? result)
     {
+        try
+        {
+            return TryReSign(request, out result);
+        }
+        catch (PadesException e)
+        {
+            throw new FixException(FixFailure.UnsupportedInput, $"'{request.Path}': {e.Message}", e);
+        }
+        catch (PdfSigningException e) when (e.Reason == PdfSigningError.CertificationForbidsChanges)
+        {
+            // No option of the fix writes what a certification or a field lock forbids, forcing included.
+            throw new FixException(FixFailure.UnsupportedInput, $"'{request.Path}': {PdfChanges.WhatForbids(e)}, so it is not signed again. Nothing is written.", e);
+        }
+    }
+
+    private bool TryReSign(FixRequest request, out FixResult? result)
+    {
         ArgumentNullException.ThrowIfNull(request);
         result = null;
         if (request.Verb != FixVerb.ReSign)

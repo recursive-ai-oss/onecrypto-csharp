@@ -37,12 +37,12 @@ public sealed class ReSignVouchingTests
     }
 
     private static FixRequest Request(Workdir w, string file) =>
-        new() { Verb = FixVerb.ReSign, Path = w.File(file), Target = FixTarget.Ed25519, Now = Now, Apply = true };
+        new() { AllowUnencryptedKey = true, Verb = FixVerb.ReSign, Path = w.File(file), Target = FixTarget.Ed25519, Now = Now, Apply = true };
 
     private static (int Code, string Out) Tool(params string[] args)
     {
         var o = new StringWriter();
-        int code = FixCommand.Run(args, o, new StringWriter());
+        int code = FixCommand.Run([.. args, "--unencrypted-key"], o, new StringWriter());
         return (code, o.ToString());
     }
 
@@ -108,11 +108,11 @@ public sealed class ReSignVouchingTests
         WriteSigned(w, "s.p7m", key, cert);
 
         // --ca only issues the new signer's certificate.
-        FixOutcome issuing = Fixing.Fix.Run(new FixRequest { Verb = FixVerb.ReSign, Path = w.File("s.p7m"), Target = FixTarget.Ed25519, Now = Now, Apply = true, CaCertificate = w.File("ca.pem"), CaKey = w.File("ca.key.pem") });
+        FixOutcome issuing = Fixing.Fix.Run(new FixRequest { AllowUnencryptedKey = true, Verb = FixVerb.ReSign, Path = w.File("s.p7m"), Target = FixTarget.Ed25519, Now = Now, Apply = true, CaCertificate = w.File("ca.pem"), CaKey = w.File("ca.key.pem") });
         Assert.False(issuing.Ran);
         Assert.Equal(FixFailure.InvalidOriginal, issuing.Failure);
 
-        FixOutcome vouched = Fixing.Fix.Run(new FixRequest { Verb = FixVerb.ReSign, Path = w.File("s.p7m"), Target = FixTarget.Ed25519, Now = Now, Apply = true, VerifyCertificates = [w.File("ca.pem")] });
+        FixOutcome vouched = Fixing.Fix.Run(new FixRequest { AllowUnencryptedKey = true, Verb = FixVerb.ReSign, Path = w.File("s.p7m"), Target = FixTarget.Ed25519, Now = Now, Apply = true, VerifyCertificates = [w.File("ca.pem")] });
         Assert.True(vouched.Ran, vouched.Refusal);
     }
 
@@ -134,7 +134,7 @@ public sealed class ReSignVouchingTests
             File.WriteAllText(w.File("new.key.pem"), PrivateKeyInfo.FromAsymmetricAlgorithm(key).ToPem());
         }
 
-        FixOutcome o = Fixing.Fix.Run(new FixRequest { Verb = FixVerb.ReSign, Path = w.File("s.p7m"), Now = Now, Apply = true, SignerCertificate = w.File("new.pem"), SignerKey = w.File("new.key.pem") });
+        FixOutcome o = Fixing.Fix.Run(new FixRequest { AllowUnencryptedKey = true, Verb = FixVerb.ReSign, Path = w.File("s.p7m"), Now = Now, Apply = true, SignerCertificate = w.File("new.pem"), SignerKey = w.File("new.key.pem") });
         Assert.True(o.Ran, o.Refusal);
     }
 
@@ -156,7 +156,7 @@ public sealed class ReSignVouchingTests
         scanner.ScanPath(w.File("b-mine.p7m"));
         IReadOnlyList<FixOutcome> done = Fixing.Fix.ApplyList(
             scanner.Build().Findings.Where(static f => f.Verb == FixVerb.ReSign),
-            new FixRequest { Verb = FixVerb.ReSign, Path = "-", Now = Now, Apply = true, VerifyCertificates = [w.File("b-mine.p7m.signer.pem")] });
+            new FixRequest { AllowUnencryptedKey = true, Verb = FixVerb.ReSign, Path = "-", Now = Now, Apply = true, VerifyCertificates = [w.File("b-mine.p7m.signer.pem")] });
         Assert.Equal(2, done.Count);
         Assert.False(done.Single(static o => o.Request.Path.EndsWith("a-theirs.p7m", StringComparison.Ordinal)).Ran);
         FixOutcome ok = done.Single(static o => o.Request.Path.EndsWith("b-mine.p7m", StringComparison.Ordinal));
@@ -186,7 +186,7 @@ public sealed class ReSignVouchingTests
     private static FixOutcome PgpReSign(Workdir w, string signerKey, params string[] vouched) => Fixing.Fix.Run(
         new FixRequest
         {
-            Verb = FixVerb.ReSign,
+            AllowUnencryptedKey = true, Verb = FixVerb.ReSign,
             Path = w.File("rel.asc"),
             Now = Now,
             Apply = false,
@@ -250,13 +250,13 @@ public sealed class ReSignVouchingTests
         foreach (string[] list in new[] { new[] { "s.p7m.signer.pem", "old.asc" }, ["me.der", "old.gpg"] })
         {
             string[] vouched = [.. list.Select(w.File)];
-            FixOutcome cms = Fixing.Fix.Run(new FixRequest { Verb = FixVerb.ReSign, Path = w.File("s.p7m"), Target = FixTarget.Ed25519, Now = Now, VerifyCertificates = vouched });
+            FixOutcome cms = Fixing.Fix.Run(new FixRequest { AllowUnencryptedKey = true, Verb = FixVerb.ReSign, Path = w.File("s.p7m"), Target = FixTarget.Ed25519, Now = Now, VerifyCertificates = vouched });
             Assert.True(cms.Ran, cms.Refusal);
             FixOutcome pgp = PgpReSign(w, "new.key", list);
             Assert.True(pgp.Ran, pgp.Refusal);
         }
 
-        FixOutcome badCms = Fixing.Fix.Run(new FixRequest { Verb = FixVerb.ReSign, Path = w.File("s.p7m"), Target = FixTarget.Ed25519, Now = Now, VerifyCertificates = [w.File("notes.txt")] });
+        FixOutcome badCms = Fixing.Fix.Run(new FixRequest { AllowUnencryptedKey = true, Verb = FixVerb.ReSign, Path = w.File("s.p7m"), Target = FixTarget.Ed25519, Now = Now, VerifyCertificates = [w.File("notes.txt")] });
         FixOutcome badPgp = PgpReSign(w, "new.key", "notes.txt");
         foreach (FixOutcome bad in new[] { badCms, badPgp })
         {
@@ -296,7 +296,7 @@ public sealed class ReSignVouchingTests
             File.WriteAllText(chain, me.ToPem() + "\n" + ca.Certificate.ToPem());
         }
 
-        FixOutcome Run(string file) => Fixing.Fix.Run(new FixRequest { Verb = FixVerb.ReSign, Path = w.File(file), Target = FixTarget.Ed25519, Now = Now, VerifyCertificates = [chain], Password = _ => "pw" });
+        FixOutcome Run(string file) => Fixing.Fix.Run(new FixRequest { AllowUnencryptedKey = true, Verb = FixVerb.ReSign, Path = w.File(file), Target = FixTarget.Ed25519, Now = Now, VerifyCertificates = [chain], Password = _ => "pw" });
         FixOutcome own = Run("mine.p7m");
         Assert.True(own.Ran, own.Refusal);
         FixOutcome other = Run("theirs.p7m");
@@ -329,7 +329,7 @@ public sealed class ReSignVouchingTests
 
     private static FixRequest ByCa(Workdir w, string file, bool force = false, bool apply = true, params string[] vouched) => new()
     {
-        Verb = FixVerb.ReSign,
+        AllowUnencryptedKey = true, Verb = FixVerb.ReSign,
         Path = w.File(file),
         Target = FixTarget.Ed25519,
         Now = Now,
@@ -469,9 +469,9 @@ public sealed class ReSignVouchingTests
             File.WriteAllText(w.File("new.key.pem"), PrivateKeyInfo.FromAsymmetricAlgorithm(mine).ToPem());
         }
 
-        FixOutcome named = Fixing.Fix.Run(new FixRequest { Verb = FixVerb.ReSign, Path = w.File("s.p7m"), Now = Now, SignerCertificate = w.File("new.pem"), SignerKey = w.File("new.key.pem"), CaCertificate = w.File("new.pem"), Force = true, ForceReason = "test" });
+        FixOutcome named = Fixing.Fix.Run(new FixRequest { AllowUnencryptedKey = true, Verb = FixVerb.ReSign, Path = w.File("s.p7m"), Now = Now, SignerCertificate = w.File("new.pem"), SignerKey = w.File("new.key.pem"), CaCertificate = w.File("new.pem"), Force = true, ForceReason = "test" });
         Assert.True(named.Ran, named.Refusal);
-        FixOutcome selfSigned = Fixing.Fix.Run(new FixRequest { Verb = FixVerb.ReSign, Path = w.File("s.p7m"), Now = Now, Target = FixTarget.Ed25519, Force = true, ForceReason = "test" });
+        FixOutcome selfSigned = Fixing.Fix.Run(new FixRequest { AllowUnencryptedKey = true, Verb = FixVerb.ReSign, Path = w.File("s.p7m"), Now = Now, Target = FixTarget.Ed25519, Force = true, ForceReason = "test" });
         Assert.True(selfSigned.Ran, selfSigned.Refusal);
     }
 
@@ -502,7 +502,7 @@ public sealed class ReSignVouchingTests
         Assert.Contains("a certificate marked as a CA does not count", refused.Refusal, StringComparison.Ordinal);
         Assert.Contains("Signed by: \"CN=Me\"", refused.Refusal, StringComparison.Ordinal);
 
-        FixOutcome given = Fixing.Fix.Run(new FixRequest { Verb = FixVerb.ReSign, Path = w.File("s.p7m"), Now = Now, Apply = true, SignerCertificate = w.File("new.pem"), SignerKey = w.File("new.key.pem"), VerifyCertificates = [w.File("s.p7m.signer.pem")] });
+        FixOutcome given = Fixing.Fix.Run(new FixRequest { AllowUnencryptedKey = true, Verb = FixVerb.ReSign, Path = w.File("s.p7m"), Now = Now, Apply = true, SignerCertificate = w.File("new.pem"), SignerKey = w.File("new.key.pem"), VerifyCertificates = [w.File("s.p7m.signer.pem")] });
         Assert.True(given.Ran, given.Refusal);
     }
 }

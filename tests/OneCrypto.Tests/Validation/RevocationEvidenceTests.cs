@@ -224,7 +224,10 @@ public class RevocationEvidenceTests
         EveryOrder(root, leaf.Certificate, RevocationStatus.Revoked, complete, Delta(root, 4, 6, serial, RevocationReason.RemoveFromCrl), hold);
         EveryOrder(root, leaf.Certificate, RevocationStatus.Revoked, complete, Delta(root, 4, 8, serial, RevocationReason.RemoveFromCrl), hold);
         EveryOrder(root, leaf.Certificate, RevocationStatus.Revoked, complete, Delta(root, 1, 6, serial, RevocationReason.RemoveFromCrl), hold);
-        EveryOrder(root, leaf.Certificate, RevocationStatus.Revoked, Numbered(root, 6, 5, serial), Delta(root, 6, 7, serial, RevocationReason.RemoveFromCrl));
+        EveryOrder(root, leaf.Certificate, RevocationStatus.Revoked, Numbered(root, 6, 5, serial), Delta(root, 6, 4, serial, RevocationReason.RemoveFromCrl));
+
+        // RFC 5280 §5.2.4: a delta list may carry the thisUpdate of the list it updates; its higher number says it came after.
+        EveryOrder(root, leaf.Certificate, RevocationStatus.Good, Numbered(root, 6, 5, serial), Delta(root, 6, 7, serial, RevocationReason.RemoveFromCrl));
     }
 
     /// <summary>The past-time model, judged four days ago with data collected now, in every order of the lists.</summary>
@@ -374,9 +377,10 @@ public class RevocationEvidenceTests
         using RNode leaf = RNode.Make("leaf", root, false);
         CertificateRevocationList revoking = Crl(root, 1, RNode.Serial(leaf.Certificate));
         CertificateRevocationList[] clean = [Crl(root, 5), Crl(root, 4)];
-        CertificateReport unread = Check(root, leaf.Certificate, [.. clean, revoking], limit: 2);
+        CertificateReport unread = Check(root, leaf.Certificate, [.. clean, Crl(root, 3)], limit: 2);
         Assert.Equal(RevocationStatus.Unknown, unread.Revocation.Status);
         Assert.Contains("limit", unread.Revocation.Reason, StringComparison.Ordinal);
+        Assert.Equal(RevocationStatus.Revoked, Check(root, leaf.Certificate, [.. clean, revoking], limit: 2).Revocation.Status);
         Assert.Equal(RevocationStatus.Revoked, Check(root, leaf.Certificate, [revoking, .. clean], limit: 2).Revocation.Status);
     }
 
@@ -391,7 +395,8 @@ public class RevocationEvidenceTests
         Assert.Equal(RevocationStatus.Revoked, Check(root, leaf.Certificate, ocsp: [.. others, revoked], limit: 1).Revocation.Status);
 
         OcspBasicResponse[] good = [Ocsp(root, leaf.Certificate, 3, false), Ocsp(root, leaf.Certificate, 2, false)];
-        Assert.Equal(RevocationStatus.Unknown, Check(root, leaf.Certificate, [Crl(root, 2)], [.. good, revoked], limit: 1).Revocation.Status);
+        Assert.Equal(RevocationStatus.Unknown, Check(root, leaf.Certificate, [Crl(root, 2)], [.. good, Ocsp(root, leaf.Certificate, 4, false)], limit: 1).Revocation.Status);
+        Assert.Equal(RevocationStatus.Revoked, Check(root, leaf.Certificate, [Crl(root, 2)], [.. good, revoked], limit: 1).Revocation.Status);
         Assert.Equal(RevocationStatus.Revoked, Check(root, leaf.Certificate, ocsp: [revoked, .. good], limit: 1).Revocation.Status);
     }
 }

@@ -72,8 +72,16 @@ public sealed class PgpKeyGenerationOptions
     /// <summary>User IDs to bind to the key (UTF-8 text, certified as written). The first is the primary User ID. Default none.</summary>
     public IReadOnlyList<string> UserIds { get; init; } = [];
 
-    /// <summary>Which algorithms and key version. Default <see cref="PgpKeyProfile.Rfc4880Curve25519"/>, as for <see cref="Pgp.GenerateKey(string, string?, TimeProvider?)"/>: a version 4 key that every OpenPGP implementation reads. Ask for <see cref="PgpKeyProfile.Rfc9580"/> for version 6.</summary>
-    public PgpKeyProfile Profile { get; init; } = PgpKeyGenerator.StandardProfile;
+    /// <summary>
+    /// Which algorithms and key version. Under a post-quantum-only <see cref="Policy"/> (<see cref="CryptoPolicy.Cnsa2"/>) the default is
+    /// <see cref="PgpKeyProfile.Rfc9980PqcHigh"/>, the only profile such a policy generates. Otherwise the default <see cref="PgpKeyProfile.Rfc4880Curve25519"/>, as for <see cref="Pgp.GenerateKey(string, string?, TimeProvider?)"/>: a version 4 key that every OpenPGP implementation reads. Ask for <see cref="PgpKeyProfile.Rfc9580"/> for version 6.</summary>
+    public PgpKeyProfile Profile
+    {
+        get => _profile ?? (Policy?.PostQuantum == PostQuantumMode.PostQuantumOnly ? PgpKeyProfile.Rfc9980PqcHigh : PgpKeyGenerator.StandardProfile);
+        init => _profile = value;
+    }
+
+    private readonly PgpKeyProfile? _profile;
 
     /// <summary>True to leave out the encryption subkey, so the key can certify and sign but not decrypt. Default false.</summary>
     public bool SigningOnly { get; init; }
@@ -97,12 +105,21 @@ public static class PgpKeyGenerator
     /// key flags, expiry, features and algorithm preferences. Only version 4 and 6 keys are written.
     /// </summary>
     /// <exception cref="AlgorithmNotSupportedException">The platform lacks the algorithm (for example ML-DSA or ML-KEM).</exception>
-    /// <exception cref="PgpException">The policy refuses the self-signature hash or the key size.</exception>
+    /// <exception cref="PgpException">
+    /// The policy refuses the self-signature hash, the key size or the profile (<see cref="PgpFailure.PolicyViolation"/>): a post-quantum-only policy generates
+    /// only <see cref="PgpKeyProfile.Rfc9980PqcHigh"/> (ML-DSA-87 + Ed448 and ML-KEM-1024 + X448).
+    /// </exception>
     public static PgpCertificate Generate(PgpKeyGenerationOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
         CryptoPolicy policy = options.Policy ?? CryptoPolicy.Standard;
         (KeyKind primaryKind, KeyKind? subKind, byte version) = Plan(options.Profile);
+        if (policy.PostQuantum == PostQuantumMode.PostQuantumOnly && options.Profile != PgpKeyProfile.Rfc9980PqcHigh)
+        {
+            throw new PgpException(PgpFailure.PolicyViolation,
+                $"The policy {policy.Name} takes ML-DSA-87 and ML-KEM-1024 only: generate the profile {PgpKeyProfile.Rfc9980PqcHigh}, not {options.Profile}.");
+        }
+
         uint created = PgpTime.ToSeconds(options.Now);
         uint? expiry = options.ValidFor is { } v ? checked((uint)v.TotalSeconds) : null;
 

@@ -55,6 +55,37 @@ Parsing is strict and raises `Argon2PhcFormatException` with an `Argon2PhcError`
 - The timing tests (`tests/Timing/KdfTargets.cs`) check Argon2i with one pass and 64 KiB against a fixed and a
   random password.
 
+## Working memory
+
+Argon2's blocks and scrypt's B, V, X and T are allocated outside the garbage-collected heap and wiped before the call returns
+or throws. A wiped block of 1 MiB or more is kept for the next derivation that needs the same size, because having the system
+map and clear large areas again for every password costs a good part of the derivation itself. At most 512 MiB are kept, and a
+block not used for one second is freed, so an idle process holds none after about two seconds. N derivations running at once
+hold N working areas. Because the collector does not see these blocks, a derivation checks before it allocates one, and throws
+`InsufficientMemoryException` (an `OutOfMemoryException`) when it does not fit:
+
+- the managed heap and all blocks, in use and kept, must stay within what the runtime reports as available to it (the
+  machine's memory, a share of a container's limit, or a configured heap limit);
+- on Linux, for blocks of 1 MiB or more, the block and those granted but not yet written, plus a margin of 4 MiB and a 64th
+  of the block, must fit both:
+  - in what is left of the limit of the process's control group and of every group above it. What is used there is the
+    system's figure for the whole group, so it includes the managed heap, the runtime and any other process in the group;
+    file cache and reclaimable kernel memory do not count;
+  - in the machine's total memory less what this process has resident. Memory used by other processes outside the group
+    limits is not subtracted.
+
+  Swap is not counted as room.
+
+So that a freed block stops counting, on 64-bit Linux a block of 1 MiB or more is asked for as at least 33 MiB of address
+space, which glibc maps on its own and returns to the system when it is freed (`mallopt(3)`, `M_MMAP_THRESHOLD`). The pages
+past the block are never written and take no memory. A process with a tight limit on address space must allow for it.
+
+Before it refuses, it frees the kept blocks and makes a blocking, compacting collection, because much of the heap may be
+garbage. The next one is made no sooner than 200 ms later (ten times as long as the last one took, if that is more), unless
+the heap has grown by what is missing, and by 8 MiB at least. A request that fits costs no collection.
+What the rest of the process allocates after the check is not foreseen, so a server should still bound how many derivations
+run at once. bcrypt-pbkdf needs only a few KiB.
+
 ## Threads and vectors
 
 Argon2 with more than one lane runs the lanes of a slice in parallel when a segment is at least 256 blocks (1 MiB of memory per

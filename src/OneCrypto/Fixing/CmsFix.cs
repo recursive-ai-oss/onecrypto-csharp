@@ -103,7 +103,8 @@ public static partial class CmsFix
         }
 
         ReadOnlyMemory<byte> content = old.HasEncapsulatedContent ? old.EncapsulatedContent : options.DetachedContent;
-        if (!old.HasEncapsulatedContent && options.DetachedContent.IsEmpty)
+        // An empty array is an empty file; only the default value says that no content was given.
+        if (!old.HasEncapsulatedContent && options.DetachedContent.Equals(default(ReadOnlyMemory<byte>)))
         {
             throw new FixException(FixFailure.MissingInput, "The signature is detached; give the signed content.");
         }
@@ -151,6 +152,17 @@ public static partial class CmsFix
             }
 
             result.Add(FixAction.Skipped, "original-signer", $"Forced. Nobody vouches for the original signer {SignerName(s)}. Reason given: {options.ForceReason}");
+        }
+
+        // RFC 5652 §11.4: a countersignature is another signature, on the signature being removed; it goes with it.
+        if (options.Replace && old.Signers.Any(static s => s.FindUnsigned(CmsOids.Countersignature) is not null))
+        {
+            if (!options.Force)
+            {
+                throw new FixException(FixFailure.InvalidOriginal, "The original carries a countersignature, which replacing its signer would remove. Keep the original signer (without --replace), or force with a reason (--force).");
+            }
+
+            result.Add(FixAction.Skipped, "countersignature", $"Forced. The countersignature is removed with the signature it signs. Reason given: {options.ForceReason}");
         }
 
         var signerSpec = new CmsSignerSpec

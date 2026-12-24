@@ -54,6 +54,7 @@ public class SuppliedContentTests
     [InlineData(Supplied.CarriesTheSame)]
     [InlineData(Supplied.CarriesItOnly)]
     [InlineData(Supplied.Detached)]
+    [InlineData(Supplied.CarriesOtherThanAnEmptyFile)]
     public async Task HeldInMemory(Supplied c)
     {
         (SignedData message, byte[]? file) = await Make(c);

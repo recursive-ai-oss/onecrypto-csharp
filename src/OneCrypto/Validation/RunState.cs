@@ -28,7 +28,7 @@ internal sealed class RunState
     public int Steps;
 
     /// <summary>Signature verifications done by all engines.</summary>
-    public int SigChecks;
+    public SignatureBudget Signatures { get; } = new();
 
     /// <summary>Paths fully validated by all engines.</summary>
     public int Validated;
@@ -44,7 +44,7 @@ internal sealed class RunState
     /// The verdict on a CRL signer certificate, by signer, anchor and nesting depth (the depth decides how much revocation checking the nested
     /// validation does). Null: acceptable.
     /// </summary>
-    public Dictionary<(Certificate, TrustAnchor, int), string?> SignerCache { get; } = new();
+    public Dictionary<(Certificate, TrustAnchor, int, DateTimeOffset), string?> SignerCache { get; } = new();
 
     /// <summary>The pool without duplicates, in the order supplied.</summary>
     public List<Certificate> Pool { get; } = [];

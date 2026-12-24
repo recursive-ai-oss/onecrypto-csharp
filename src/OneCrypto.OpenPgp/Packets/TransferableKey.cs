@@ -180,6 +180,43 @@ public sealed class TransferableKey
         return Parse(converted);
     }
 
+    // RFC 9580 §5.2.3.19: a certification marked not exportable is for the keyring it was made on. Only other keys' certifications go: the key's own
+    // signatures carry its expiry, flags and preferences. A User ID that had nothing but such certifications goes with them.
+    internal TransferableKey WithoutLocalCertifications()
+    {
+        byte[] fingerprint = Primary.GetFingerprint();
+        byte[] keyId = Primary.GetKeyId();
+        bool Own(SignaturePacket s) =>
+            (s.IssuerFingerprint is { Length: > 1 } f && f.Span[1..].SequenceEqual(fingerprint))
+            || (s.IssuerKeyId is { } id && id.Span.SequenceEqual(keyId));
+
+        var dropped = new HashSet<Packet>(ReferenceEqualityComparer.Instance);
+        foreach (SignaturePacket s in Packets.OfType<SignaturePacket>())
+        {
+            if (!s.Exportable && s.Type is SignatureType.GenericCertification or SignatureType.PersonaCertification or SignatureType.CasualCertification
+                or SignatureType.PositiveCertification or SignatureType.DirectKey or SignatureType.CertificationRevocation && !Own(s))
+            {
+                dropped.Add(s);
+            }
+        }
+
+        if (dropped.Count == 0)
+        {
+            return this;
+        }
+
+        foreach (UserComponent u in Users)
+        {
+            if (u.Signatures.Count > 0 && u.Signatures.All(dropped.Contains))
+            {
+                dropped.Add(u.Identity);
+                dropped.UnionWith(u.OtherPackets);
+            }
+        }
+
+        return Parse(Packets.Where(p => !dropped.Contains(p)).ToList());
+    }
+
     private static TransferableKey Build(IReadOnlyList<Packet> all, int start, int end)
     {
         if (all[start] is not KeyPacket { IsSubkey: false } primary)

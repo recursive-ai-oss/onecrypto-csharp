@@ -60,12 +60,12 @@ public sealed class ReEncryptRoundTripTests
         (string message, byte[] plain) = Prepare(w, authenticated, pem, 100_000);
         FixOutcome issued = Fixing.Fix.Run(new FixRequest
         {
-            Verb = FixVerb.Reissue, Path = w.File("old.pem"), Target = FixTarget.Parse(target), Now = Workdir.Now, Apply = true, CaCertificate = w.File("ca.pem"), CaKey = w.File("ca.key.pem"),
+            AllowUnencryptedKey = true, Verb = FixVerb.Reissue, Path = w.File("old.pem"), Target = FixTarget.Parse(target), Now = Workdir.Now, Apply = true, CaCertificate = w.File("ca.pem"), CaKey = w.File("ca.key.pem"),
         });
         Assert.True(issued.Ran, issued.Refusal);
         FixOutcome o = Fixing.Fix.Run(new FixRequest
         {
-            Verb = FixVerb.ReEncrypt, Path = message, Now = Workdir.Now, Apply = true, DecryptionKey = w.File("old.key.pem"), DecryptionCertificate = w.File("old.pem"), Recipients = [w.File("old.pq.pem")],
+            AllowUnencryptedKey = true, Verb = FixVerb.ReEncrypt, Path = message, Now = Workdir.Now, Apply = true, DecryptionKey = w.File("old.key.pem"), DecryptionCertificate = w.File("old.pem"), Recipients = [w.File("old.pq.pem")],
         });
         Assert.True(o.Ran, o.Refusal);
         string output = Assert.Single(o.WrittenPaths);
@@ -93,8 +93,8 @@ public sealed class ReEncryptRoundTripTests
     {
         using var w = new Workdir();
         (string message, byte[] plain) = Prepare(w, authenticated, pem: false, 5000, innerType: CmsOids.SignedData);
-        Assert.True(Fixing.Fix.Run(new FixRequest { Verb = FixVerb.Reissue, Path = w.File("old.pem"), Target = FixTarget.MlKem768, Now = Workdir.Now, Apply = true, CaCertificate = w.File("ca.pem"), CaKey = w.File("ca.key.pem") }).Ran);
-        FixOutcome o = Fixing.Fix.Run(new FixRequest { Verb = FixVerb.ReEncrypt, Path = message, Now = Workdir.Now, Apply = true, DecryptionKey = w.File("old.key.pem"), DecryptionCertificate = w.File("old.pem"), Recipients = [w.File("old.pq.pem")] });
+        Assert.True(Fixing.Fix.Run(new FixRequest { AllowUnencryptedKey = true, Verb = FixVerb.Reissue, Path = w.File("old.pem"), Target = FixTarget.MlKem768, Now = Workdir.Now, Apply = true, CaCertificate = w.File("ca.pem"), CaKey = w.File("ca.key.pem") }).Ran);
+        FixOutcome o = Fixing.Fix.Run(new FixRequest { AllowUnencryptedKey = true, Verb = FixVerb.ReEncrypt, Path = message, Now = Workdir.Now, Apply = true, DecryptionKey = w.File("old.key.pem"), DecryptionCertificate = w.File("old.pem"), Recipients = [w.File("old.pq.pem")] });
         Assert.True(o.Ran, o.Refusal);
         byte[] der = File.ReadAllBytes(Assert.Single(o.WrittenPaths));
         Assert.Equal(CmsOids.SignedData, authenticated ? AuthEnvelopedData.Parse(der).EncryptedContentType : EnvelopedData.Parse(der).EncryptedContentType);
@@ -108,10 +108,10 @@ public sealed class ReEncryptRoundTripTests
     {
         using var w = new Workdir();
         (string message, _) = Prepare(w, authenticated: false, pem: false, 1000);
-        Assert.True(Fixing.Fix.Run(new FixRequest { Verb = FixVerb.Reissue, Path = w.File("old.pem"), Target = FixTarget.MlKem768, Now = Workdir.Now, Apply = true, CaCertificate = w.File("ca.pem"), CaKey = w.File("ca.key.pem") }).Ran);
+        Assert.True(Fixing.Fix.Run(new FixRequest { AllowUnencryptedKey = true, Verb = FixVerb.Reissue, Path = w.File("old.pem"), Target = FixTarget.MlKem768, Now = Workdir.Now, Apply = true, CaCertificate = w.File("ca.pem"), CaKey = w.File("ca.key.pem") }).Ran);
         using RSA other = RSA.Create(2048);
         File.WriteAllText(w.File("other.key.pem"), PrivateKeyInfo.FromAsymmetricAlgorithm(other).ToPem());
-        FixOutcome o = Fixing.Fix.Run(new FixRequest { Verb = FixVerb.ReEncrypt, Path = message, Now = Workdir.Now, Apply = true, DecryptionKey = w.File("other.key.pem"), Recipients = [w.File("old.pq.pem")] });
+        FixOutcome o = Fixing.Fix.Run(new FixRequest { AllowUnencryptedKey = true, Verb = FixVerb.ReEncrypt, Path = message, Now = Workdir.Now, Apply = true, DecryptionKey = w.File("other.key.pem"), Recipients = [w.File("old.pq.pem")] });
         Assert.False(o.Ran);
         Assert.False(File.Exists(w.File("m.pq.p7m")));
     }

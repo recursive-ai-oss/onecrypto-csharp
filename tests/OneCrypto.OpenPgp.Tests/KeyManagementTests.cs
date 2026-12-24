@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using RecursiveAI.OneCrypto.Keys;
+using RecursiveAI.OneCrypto.OpenPgp.CertD;
 using RecursiveAI.OneCrypto.OpenPgp.Packets;
 using SymmetricAlgorithm = RecursiveAI.OneCrypto.OpenPgp.Packets.SymmetricAlgorithm;
 
@@ -373,6 +374,42 @@ public class KeyManagementTests
         var sp4 = (SecretKeyPacket)v4.Primary.Packet;
         Assert.Equal(254, sp4.Protection.Usage);
         Assert.Equal(S2kType.IteratedSalted, sp4.Protection.S2k!.Type);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void MergingARepeatedSubkeyOrUserIdAddsNoSignatureTwice(bool subkey)
+    {
+        PgpCertificate key = Generate(PgpKeyProfile.Rfc4880Curve25519);
+        using PgpSecretKey primary = Unlock(key);
+        PgpCertificate plain = key.ToPublicCertificate();
+        PgpCertificate revoked = (subkey
+            ? PgpKeyEditor.RevokeSubkey(key, primary, plain.Transferable.Subkeys[0].Key.GetFingerprint(), PgpRevocationReason.Retired, "old", T1)
+            : PgpKeyEditor.RevokeUserId(key, primary, "Alice <alice@example.org>", PgpRevocationReason.UserIdNoLongerValid, "old", T1)).ToPublicCertificate();
+
+        // The component a second time, with only the revocation after the second copy.
+        TransferableKey r = revoked.Transferable;
+        Packet head = subkey ? r.Subkeys[0].Key : r.Users[0].Identity;
+        SignaturePacket revocation = (subkey ? r.Subkeys[0].Signatures : r.Users[0].Signatures).Single(s => s.Type is SignatureType.SubkeyRevocation or SignatureType.CertificationRevocation);
+        var packets = plain.Transferable.Packets.ToList();
+        int at = subkey ? packets.Count : packets.FindIndex(static p => p is KeyPacket { IsSubkey: true });
+        packets.InsertRange(at, [head, revocation]);
+        PgpCertificate repeated = PgpCertificate.FromTransferable(TransferableKey.Parse(packets));
+        List<byte[]> expected = Encoded(repeated.Transferable);
+
+        Assert.Equal(expected, Encoded(PgpKeyEditor.Merge(repeated, repeated).Transferable));
+        Assert.Equal(expected, Encoded(PgpKeyEditor.Merge(repeated, revoked).Transferable));
+        Assert.Equal(expected, Encoded(CertMerge.Merge(repeated.Transferable, repeated.Transferable, out bool changed)));
+        Assert.False(changed);
+        Assert.Equal(expected, Encoded(CertMerge.Merge(repeated.Transferable, revoked.Transferable, out changed)));
+        Assert.False(changed);
+
+        // A revocation the certificate does not have yet is still added.
+        // Copies of a User ID pair up one to one, so the second stays a component of its own; a subkey is one component.
+        Assert.Equal(subkey ? Encoded(revoked.Transferable) : expected, Encoded(PgpKeyEditor.Merge(plain, repeated).Transferable));
+        Assert.Equal(Encoded(revoked.Transferable), Encoded(CertMerge.Merge(plain.Transferable, repeated.Transferable, out changed)));
+        Assert.True(changed);
     }
 
     [Fact]

@@ -28,6 +28,14 @@ internal static class ChainChecker
         string? requiredEku,
         DateTimeOffset? contentTimeStamp = null)
     {
+        // RFC 5280 §4.2.1.3: a certificate that states its key usage signs with digitalSignature or nonRepudiation. The policy may waive this for a
+        // document signer, not for a time-stamp authority.
+        KeyUsageExtension? usage = null;
+        if (requiredEku is not null || policy.RequireSigningKeyUsage)
+        {
+            target.TryGetExtension(out usage);
+        }
+
         var options = new ValidationOptions
         {
             TrustAnchors = policy.TrustSource.GetAnchors(controlTime),
@@ -41,6 +49,8 @@ internal static class ChainChecker
             RevocationModel = controlTime < validationTime ? RevocationModel.PastTime : RevocationModel.Current,
             Policy = policy.Crypto,
             RequiredExtendedKeyUsage = requiredEku,
+            // Core asks for every bit named, so the one named is the one the certificate has, if it has either.
+            RequiredKeyUsage = usage is null ? KeyUsages.None : (usage.Usages & KeyUsages.DigitalSignature) == 0 ? KeyUsages.NonRepudiation : KeyUsages.DigitalSignature,
             Limits = policy.Limits,
         };
         ValidationReport report = PathValidator.Validate(target, options);
@@ -75,6 +85,15 @@ internal static class ChainChecker
             {
                 return new ChainOutcome(ValidationIndication.Indeterminate, ValidationSubIndication.NoCertificateChainFound, r.Reason, report, null);
             }
+        }
+
+        // A trust anchor that another certificate issued and that is revoked: a CA of the chain.
+        if (path.AnchorRevocation is { Status: RevocationStatus.Revoked } anchorStatus)
+        {
+            DateTimeOffset? at = anchorStatus.RevocationTime;
+            return contentTimeStamp is { } content && at is not null && at.Value < content
+                ? new ChainOutcome(ValidationIndication.TotalFailed, ValidationSubIndication.Revoked, $"The trust anchor's certificate was revoked at {at:u}, before the signature was proven to exist.", report, at)
+                : new ChainOutcome(ValidationIndication.Indeterminate, ValidationSubIndication.RevokedCaNoPoe, $"The trust anchor's certificate is revoked ({anchorStatus.RevocationReason}) and nothing proves the signature existed before the revocation.", report, at);
         }
 
         // Revoked: §5.2.6.4 4b and 4d.
@@ -119,6 +138,11 @@ internal static class ChainChecker
             }
         }
 
+        if (path.AnchorRevocation is { Contradicted: true } unsettled)
+        {
+            return new ChainOutcome(ValidationIndication.Indeterminate, ValidationSubIndication.TryLater, unsettled.Reason, report, null);
+        }
+
         foreach (var f in failures)
         {
             if (f.Result.Rule == ValidationRule.Revocation)
@@ -140,7 +164,11 @@ internal static class ChainChecker
         {
             if (f.Index == targetIndex && f.Result.Rule is ValidationRule.KeyUsage or ValidationRule.ExtendedKeyUsage)
             {
-                return new ChainOutcome(ValidationIndication.Indeterminate, ValidationSubIndication.ChainConstraintsFailure, f.Result.Reason, report, null);
+                // The path rule names the one usage asked of it; either of the two would have done.
+                string reason = f.Result.Rule == ValidationRule.KeyUsage && usage is not null && (usage.Usages & (KeyUsages.DigitalSignature | KeyUsages.NonRepudiation)) == 0
+                    ? $"The certificate's keyUsage ({usage.Usages}) allows neither digitalSignature nor nonRepudiation (RFC 5280 §4.2.1.3)."
+                    : f.Result.Reason;
+                return new ChainOutcome(ValidationIndication.Indeterminate, ValidationSubIndication.ChainConstraintsFailure, reason, report, null);
             }
         }
 

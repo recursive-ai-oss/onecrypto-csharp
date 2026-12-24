@@ -17,9 +17,11 @@ SHA-224 (as a PBKDF2 PRF, MAC hash or PKCS#12 derivation hash) is not read becau
 
 Not read, with a typed answer (`PkcsStatus.UnsupportedAlgorithm`, `SshError.Unsupported`): the RC4 PKCS#12 PBEs and the PKCS#5 v1.5 password schemes (obsolete; the platform has no RC4), PKCS#12 public-key integrity and privacy modes (signedData, envelopedData), `chacha20-poly1305@openssh.com` and `3des-cbc` private key files, files with more than one OpenSSH key, SLH-DSA private keys, `ssh-dss`.
 
+Writing keeps the protection a bag was read with: a key bag or secret bag read out of an encryptedData safe (RFC 7292 §4.1) is written encrypted again, the key as a shrouded key bag and the secret into the encrypted safe. A secret read that way is refused when `EncryptCertificates` is off. A bag the caller builds with `shrouded: false` is written unencrypted, as asked.
+
 ## Losslessness
 
-A `PrivateKeyInfo` keeps its encoding as received in a pinned buffer and returns it unchanged. Certificates inside a PKCS#12 file keep their bytes. OpenSSH blobs and certificates keep the received bytes; the signed part of a certificate is a slice of them.
+A `PrivateKeyInfo` keeps its encoding as received in a pinned buffer and returns it unchanged. The one exception is an EC private key that writes its curve out as explicit parameters (RFC 3279 §2.3.5), as `ssh-keygen -m PEM` and `-m PKCS8` of some systems do: when the field, a, b, generator (uncompressed), order and cofactor are exactly those of P-256, P-384 or P-521, it is read as that named curve and held with the curve's identifier. Other explicit parameters are refused (`PkcsError.Unsupported`): a SEC 1 key when read, a PKCS#8 key when it is used. Public keys and certificates are not read this way. Certificates inside a PKCS#12 file keep their bytes. OpenSSH blobs and certificates keep the received bytes; the signed part of a certificate is a slice of them.
 
 ## Secrets
 

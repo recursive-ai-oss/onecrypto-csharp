@@ -167,7 +167,7 @@ public sealed class Umac : IDisposable
         Reset();
     }
 
-    /// <summary>Compares the tag of the appended data with an expected one in constant time, and starts a new message.</summary>
+    /// <summary>Compares the tag of the appended data with an expected one using <c>CryptographicOperations.FixedTimeEquals</c>, and starts a new message.</summary>
     /// <param name="nonce">The nonce the message was authenticated with.</param>
     /// <param name="expectedTag">The tag received with the message; exactly <see cref="TagSizeInBytes"/> long.</param>
     /// <returns>True when the tags are equal. Do not use the message when this is false.</returns>

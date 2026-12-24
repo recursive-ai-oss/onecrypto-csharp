@@ -106,7 +106,8 @@ internal static class SignatureEngine
 
         byte[] r = new byte[3 + body.Length];
         r[0] = 0x99;
-        BinaryPrimitives.WriteUInt16BigEndian(r.AsSpan(1), checked((ushort)body.Length));
+        // Only a version 6 key can be longer than the field, and a version 4 signature over it has no defined framing: it is checked like any other.
+        BinaryPrimitives.WriteUInt16BigEndian(r.AsSpan(1), (ushort)Math.Min(body.Length, ushort.MaxValue));
         body.CopyTo(r.AsSpan(3));
         return r;
     }
@@ -138,6 +139,19 @@ internal static class SignatureEngine
     /// throws <see cref="PgpException"/> with <see cref="PgpFailure.Unsupported"/> for an algorithm that is not available.
     /// </summary>
     internal static bool VerifyDigest(KeyPacket key, SignaturePacket sig, ReadOnlySpan<byte> digest)
+    {
+        // Not every platform imports every key (large RSA and DSA sizes, some curves): the signature then cannot be checked there.
+        try
+        {
+            return VerifyValue(key, sig, digest);
+        }
+        catch (Exception e) when (e is CryptographicException or NotSupportedException or ArgumentException)
+        {
+            throw new PgpException(PgpFailure.Unsupported, "The platform cannot check a signature with this key: " + e.Message, e);
+        }
+    }
+
+    private static bool VerifyValue(KeyPacket key, SignaturePacket sig, ReadOnlySpan<byte> digest)
     {
         // RFC 9580 §5.2.3: the two octets after the hashed area are the leftmost 16 bits of the digest; a mismatch is a bad signature without any public-key work.
         if (sig.HashPrefix.Length != 2 || digest.Length < 2 || !digest[..2].SequenceEqual(sig.HashPrefix.Span))

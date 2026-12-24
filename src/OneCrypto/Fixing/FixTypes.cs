@@ -245,6 +245,17 @@ public sealed class FixResult
         return this;
     }
 
+    internal void Redescribe(string artefact, string was, string now)
+    {
+        for (int i = 0; i < _items.Count; i++)
+        {
+            if (_items[i].Artefact == artefact)
+            {
+                _items[i] = _items[i] with { Description = _items[i].Description.Replace(was, now, StringComparison.Ordinal) };
+            }
+        }
+    }
+
     internal void AddFile2(string role, byte[] bytes) => _files[role] = bytes;
 
     internal void ReplaceFile(string role, byte[] bytes) => _files[role] = bytes;

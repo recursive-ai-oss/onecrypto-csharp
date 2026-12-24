@@ -119,11 +119,14 @@ public sealed class SshKrlBuilder
         return this;
     }
 
-    /// <summary>Revokes every certificate with this key id.</summary>
-    /// <exception cref="ArgumentException">The key id holds a NUL or is not valid UTF-16.</exception>
+    /// <summary>Revokes every certificate with this key id. A <see cref="SshCertificate.KeyId"/> that was not UTF-8 is taken as it
+    /// was read, and the list holds its original bytes.</summary>
+    /// <exception cref="ArgumentException">The key id holds a NUL, or is neither valid UTF-16 nor a key id as read from a certificate.</exception>
     public SshKrlBuilder RevokeKeyId(SshPublicKey? ca, string keyId)
     {
-        byte[] id = Loadable(keyId, nameof(keyId));
+        ArgumentNullException.ThrowIfNull(keyId);
+        byte[] id = (keyId.Contains('\0', StringComparison.Ordinal) ? null : SshKeyId.Encode(keyId))
+            ?? throw new ArgumentException("The key id holds a NUL or is not text.", nameof(keyId));
         Section(ca).KeyIds.Add(Encoding.Latin1.GetString(id));
         return this;
     }

@@ -41,7 +41,7 @@ public sealed class ReSignContentTests
     private static (int Code, string Out) Tool(params string[] args)
     {
         var o = new StringWriter();
-        int code = FixCommand.Run([.. args, "--at", Now.ToString("O")], o, new StringWriter());
+        int code = FixCommand.Run([.. args, "--at", Now.ToString("O"), "--unencrypted-key"], o, new StringWriter());
         return (code, o.ToString());
     }
 
@@ -141,7 +141,7 @@ public sealed class ReSignContentTests
         Assert.False(File.Exists(w.File("m.pq.asc")));
 
         FixOutcome o = Fixing.Fix.Run(
-            new FixRequest { Verb = FixVerb.ReSign, Path = w.File("m.asc"), Now = Now, Apply = true, SignerKey = w.File("me.key"), DetachedContent = w.File("mine") },
+            new FixRequest { AllowUnencryptedKey = true, Verb = FixVerb.ReSign, Path = w.File("m.asc"), Now = Now, Apply = true, SignerKey = w.File("me.key"), DetachedContent = w.File("mine") },
             new PgpFixHandler());
         Assert.Equal(FixFailure.InvalidOriginal, o.Failure);
 
@@ -156,7 +156,7 @@ public sealed class ReSignContentTests
         File.WriteAllText(w.File("a.pdf"), "%PDF-1.7\n%%EOF\n");
         File.WriteAllText(w.File("mine"), "MY FILE");
         FixOutcome o = Fixing.Fix.Run(
-            new FixRequest { Verb = FixVerb.ReSign, Path = w.File("a.pdf"), Now = Now, DetachedContent = w.File("mine") },
+            new FixRequest { AllowUnencryptedKey = true, Verb = FixVerb.ReSign, Path = w.File("a.pdf"), Now = Now, DetachedContent = w.File("mine") },
             new PdfFixHandler());
         Assert.Equal(FixFailure.InvalidOriginal, o.Failure);
         Assert.Contains("--content", o.Refusal!, StringComparison.Ordinal);

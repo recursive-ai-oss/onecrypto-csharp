@@ -14,7 +14,9 @@ namespace RecursiveAI.OneCrypto.Primitives;
 /// depends on the password. That is how scrypt is defined (RFC 7914 §5); it is documented, not worked around. Nothing else
 /// branches or indexes on secret data.</para>
 /// <para>The cost is checked against <see cref="KdfLimits"/> before any memory is allocated. Lanes (the parameter p) run one after
-/// another and share one working buffer, so memory does not grow with p.</para>
+/// another and share one working buffer, so V does not grow with p. The working memory lies outside the garbage-collected heap
+/// and is wiped before the method returns or throws. It may be kept for the next derivation of the same size, and is freed within
+/// about two seconds of the last one.</para>
 /// </remarks>
 public static class Scrypt
 {
@@ -28,6 +30,8 @@ public static class Scrypt
     /// <param name="limits">Cost bounds; <see cref="KdfLimits.Default"/> when <see langword="null"/>.</param>
     /// <exception cref="ArgumentException">A parameter is outside the range RFC 7914 §2 allows.</exception>
     /// <exception cref="KdfLimitExceededException">The parameters exceed <paramref name="limits"/>.</exception>
+    /// <exception cref="OutOfMemoryException">The working memory cannot be had: the system refuses it, or the derivations running at
+    /// once would need more than the runtime may use.</exception>
     public static void DeriveKey(
         ReadOnlySpan<byte> password,
         ReadOnlySpan<byte> salt,
@@ -63,39 +67,36 @@ public static class Scrypt
 
         limits.RequireMemory("scrypt", 128L * blockSize * parallelism, sizeof(byte));
         int blockBytes = 128 * blockSize;
-        byte[] b = GC.AllocateUninitializedArray<byte>(parallelism * blockBytes, pinned: true);
-        uint[] v = GC.AllocateUninitializedArray<uint>((int)(wordsPerBlock * cost), pinned: true);
-        uint[] x = GC.AllocateUninitializedArray<uint>((int)wordsPerBlock, pinned: true);
-        uint[] t = GC.AllocateUninitializedArray<uint>((int)wordsPerBlock, pinned: true);
-        try
-        {
-            // RFC 7914 §6 steps 1-2: B = PBKDF2-HMAC-SHA256(P, S, 1, p * 128 * r).
-            Rfc2898DeriveBytes.Pbkdf2(password, salt, b, 1, HashAlgorithmName.SHA256);
-            for (int i = 0; i < parallelism; i++)
-            {
-                Span<byte> lane = b.AsSpan(i * blockBytes, blockBytes);
-                for (int w = 0; w < x.Length; w++)
-                {
-                    x[w] = BinaryPrimitives.ReadUInt32LittleEndian(lane[(4 * w)..]);
-                }
+        // One block for B, V, X and T, wiped and handed back when this method is left, however it is left.
+        long bBytes = (long)parallelism * blockBytes;
+        int vWords = (int)(wordsPerBlock * cost);
+        long wordBytes = wordsPerBlock * sizeof(uint);
+        using var memory = WorkMemory.Allocate(bBytes + (vWords * (long)sizeof(uint)) + (2 * wordBytes));
+        Span<byte> b = memory.Slice<byte>(0, (int)bBytes);
+        Span<uint> v = memory.Slice<uint>(bBytes, vWords);
+        Span<uint> x = memory.Slice<uint>(bBytes + (vWords * (long)sizeof(uint)), (int)wordsPerBlock);
+        Span<uint> t = memory.Slice<uint>(bBytes + (vWords * (long)sizeof(uint)) + wordBytes, (int)wordsPerBlock);
 
-                RoMix(x, t, v, cost, blockSize);
-                for (int w = 0; w < x.Length; w++)
-                {
-                    BinaryPrimitives.WriteUInt32LittleEndian(lane[(4 * w)..], x[w]);
-                }
+        // RFC 7914 §6 steps 1-2: B = PBKDF2-HMAC-SHA256(P, S, 1, p * 128 * r).
+        Rfc2898DeriveBytes.Pbkdf2(password, salt, b, 1, HashAlgorithmName.SHA256);
+        for (int i = 0; i < parallelism; i++)
+        {
+            Span<byte> lane = b.Slice(i * blockBytes, blockBytes);
+            for (int w = 0; w < x.Length; w++)
+            {
+                x[w] = BinaryPrimitives.ReadUInt32LittleEndian(lane[(4 * w)..]);
             }
 
-            // Step 3: DK = PBKDF2-HMAC-SHA256(P, B, 1, dkLen).
-            Rfc2898DeriveBytes.Pbkdf2(password, b, destination, 1, HashAlgorithmName.SHA256);
+            RoMix(x, t, v, cost, blockSize);
+            memory.MarkFilled(); // the first lane writes all of V
+            for (int w = 0; w < x.Length; w++)
+            {
+                BinaryPrimitives.WriteUInt32LittleEndian(lane[(4 * w)..], x[w]);
+            }
         }
-        finally
-        {
-            CryptographicOperations.ZeroMemory(b);
-            Wipe.Array(v);
-            Wipe.Array(x);
-            Wipe.Array(t);
-        }
+
+        // Step 3: DK = PBKDF2-HMAC-SHA256(P, B, 1, dkLen).
+        Rfc2898DeriveBytes.Pbkdf2(password, b, destination, 1, HashAlgorithmName.SHA256);
     }
 
     /// <summary>Derives a key of <paramref name="length"/> bytes; see the span overload for the parameters.</summary>
@@ -108,35 +109,37 @@ public static class Scrypt
     }
 
     // RFC 7914 §5: ROMix. x holds B on entry and the result on exit; t is a second block-sized buffer.
-    private static void RoMix(uint[] x, uint[] t, uint[] v, int n, int r)
+    private static void RoMix(Span<uint> x, Span<uint> t, Span<uint> v, int n, int r)
     {
         int words = 32 * r;
 
         // V[0] = B, V[i + 1] = BlockMix(V[i]); the final BlockMix result is X.
-        x.AsSpan().CopyTo(v);
+        x.CopyTo(v);
         for (int i = 0; i < n - 1; i++)
         {
-            BlockMix(v.AsSpan(i * words, words), v.AsSpan((i + 1) * words, words), r);
+            BlockMix(v.Slice(i * words, words), v.Slice((i + 1) * words, words), r);
         }
 
-        BlockMix(v.AsSpan((n - 1) * words, words), x, r);
+        BlockMix(v.Slice((n - 1) * words, words), x, r);
 
-        uint[] cur = x;
-        uint[] other = t;
+        Span<uint> cur = x;
+        Span<uint> other = t;
         for (int i = 0; i < n; i++)
         {
             // Integerify: the first word of the last 64-byte block, reduced mod N (a power of two no larger than 2^30, so
             // the low 32 bits are enough). The address depends on the data by design.
             int j = (int)(cur[words - 16] & (uint)(n - 1));
-            XorInto(cur, v.AsSpan(j * words, words));
+            XorInto(cur, v.Slice(j * words, words));
 
             BlockMix(cur, other, r);
-            (cur, other) = (other, cur);
+            Span<uint> swap = cur;
+            cur = other;
+            other = swap;
         }
 
-        if (!ReferenceEquals(cur, x))
+        if (cur != x)
         {
-            cur.AsSpan().CopyTo(x);
+            cur.CopyTo(x);
         }
     }
 

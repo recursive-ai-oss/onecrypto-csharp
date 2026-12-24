@@ -5,7 +5,8 @@ namespace RecursiveAI.OneCrypto.OpenPgp.CertD;
 /// <summary>
 /// The merge the shared certificate directory applies on insert: the union of two copies of one certificate. Components and signatures that
 /// the stored copy already has stay exactly as stored; those only the new copy has are appended in the new copy's order. Nothing is
-/// re-encoded, so every kept packet keeps its original bytes and a copy that adds nothing leaves the stored certificate unchanged.
+/// re-encoded, so every kept packet keeps its original bytes and a copy that adds nothing leaves the stored certificate unchanged. Where the
+/// stored copy repeats a User ID or subkey, a signature that any of the copies has counts as present.
 /// </summary>
 public static class CertMerge
 {
@@ -51,10 +52,16 @@ public static class CertMerge
             }
         }
 
+        // The stored copies of each component and what they hold, gathered once, so that repeated copies cost no more than the first.
+        static string UserKey(UserComponent u) => u.Identity.TagId + ":" + Convert.ToBase64String(u.Identity.Body.Span);
+        Dictionary<string, (UserComponent First, HashSet<string> Held)> users = existing.Users.GroupBy(UserKey, StringComparer.Ordinal)
+            .ToDictionary(static g => g.Key, static g => (g.First(), g.SelectMany(static u => u.Signatures).Select(Identity).ToHashSet(StringComparer.Ordinal)), StringComparer.Ordinal);
+        Dictionary<string, (SubkeyComponent First, HashSet<string> Held)> subkeys = existing.Subkeys.GroupBy(static k => k.Key.FingerprintHex, StringComparer.Ordinal)
+            .ToDictionary(static g => g.Key, static g => (g.First(), g.SelectMany(static k => k.Signatures).Select(Identity).ToHashSet(StringComparer.Ordinal)), StringComparer.Ordinal);
+
         foreach (UserComponent u in incoming.Users)
         {
-            UserComponent? have = existing.Users.FirstOrDefault(x => SameBody(x.Identity, u.Identity));
-            if (have is null)
+            if (!users.TryGetValue(UserKey(u), out (UserComponent First, HashSet<string> Held) stored))
             {
                 // RFC 9580 §10.1: user IDs come before the first subkey.
                 int userAt = packets.FindIndex(p => p.TagId is (byte)PacketTag.PublicSubkey or (byte)PacketTag.SecretSubkey);
@@ -69,7 +76,7 @@ public static class CertMerge
                 continue;
             }
 
-            if (AddSignatures(packets, have.Identity, have.Signatures, u.Signatures))
+            if (AddSignatures(packets, stored.First.Identity, stored.First.Signatures, stored.Held, u.Signatures))
             {
                 changed = true;
             }
@@ -77,8 +84,7 @@ public static class CertMerge
 
         foreach (SubkeyComponent sk in incoming.Subkeys)
         {
-            SubkeyComponent? have = existing.Subkeys.FirstOrDefault(x => x.Key.GetFingerprint().AsSpan().SequenceEqual(sk.Key.GetFingerprint())); // public data
-            if (have is null)
+            if (!subkeys.TryGetValue(sk.Key.FingerprintHex, out (SubkeyComponent First, HashSet<string> Held) stored))
             {
                 packets.Add(sk.Key);
                 packets.AddRange(sk.Signatures);
@@ -86,7 +92,7 @@ public static class CertMerge
                 continue;
             }
 
-            if (AddSignatures(packets, have.Key, have.Signatures, sk.Signatures))
+            if (AddSignatures(packets, stored.First.Key, stored.First.Signatures, stored.Held, sk.Signatures))
             {
                 changed = true;
             }
@@ -108,10 +114,12 @@ public static class CertMerge
         return TransferableKey.Parse(key.Packets.Where(p => p.TagId != (byte)PacketTag.Trust).ToList());
     }
 
-    // Adds the signatures of the incoming component that the stored component lacks, right after the stored component's last signature.
-    private static bool AddSignatures(List<Packet> packets, Packet owner, IReadOnlyList<SignaturePacket> have, IReadOnlyList<SignaturePacket> add)
+    // Adds the signatures of the incoming component that no copy of the stored component (held) has, right after the last signature of the copy
+    // they go to (have).
+    private static bool AddSignatures(List<Packet> packets, Packet owner, IReadOnlyList<SignaturePacket> have, HashSet<string> held,
+        IReadOnlyList<SignaturePacket> add)
     {
-        var seen = new HashSet<string>(have.Select(Identity), StringComparer.Ordinal);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
         int at = packets.IndexOf(owner) + 1;
         foreach (SignaturePacket s in have)
         {
@@ -125,7 +133,8 @@ public static class CertMerge
         bool any = false;
         foreach (SignaturePacket s in add)
         {
-            if (seen.Add(Identity(s)))
+            string id = Identity(s);
+            if (!held.Contains(id) && seen.Add(id))
             {
                 packets.Insert(at++, s);
                 any = true;
@@ -145,8 +154,6 @@ public static class CertMerge
 
         return at;
     }
-
-    private static bool SameBody(Packet a, Packet b) => a.TagId == b.TagId && a.Body.Span.SequenceEqual(b.Body.Span); // public data
 
     // A signature is the same signature when everything it covers and its values agree; the unhashed subpackets are not part of that, since
     // anyone may add to them without invalidating it.

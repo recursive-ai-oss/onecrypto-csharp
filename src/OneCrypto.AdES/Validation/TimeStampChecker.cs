@@ -110,6 +110,15 @@ internal static class TimeStampChecker
             return result;
         }
 
+        // RFC 3161 §4: a hold or a withdrawal reported after the token does not count in the past-time model above, and does for a time-stamp authority.
+        if (TimeStampRevocation.Find(chain.Report?.SelectedPath, chainPool, policy.TrustSource.GetAnchors(controlTime), info.GenTime, revocation, controlTime < validationTime ? controlTime : null, policy.Crypto, policy.Limits) is { } revoked)
+        {
+            result.Indication = ValidationIndication.Indeterminate;
+            result.SubIndication = revoked.OfAuthority ? ValidationSubIndication.RevokedNoPoe : ValidationSubIndication.RevokedCaNoPoe;
+            result.Reason = revoked.Reason;
+            return result;
+        }
+
         result.Indication = ValidationIndication.TotalPassed;
         result.SubIndication = ValidationSubIndication.None;
         return result;

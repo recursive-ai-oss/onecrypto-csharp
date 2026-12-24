@@ -17,12 +17,14 @@ Exit status: 0 done, 1 a finding at or above `--fail-on`, 2 bad usage. The libra
 | PKCS | PKCS #8 plain and encrypted (algorithm and KDF only, no password needed), PKCS #1 and SEC1 keys, legacy `DEK-Info` PEM, PKCS #12 outer algorithms without a password and contents with `--password-file` |
 | OpenSSH | private and public keys, certificates, `authorized_keys`, `known_hosts` (hashed hosts included), `allowed_signers`, SSHSIG |
 | OpenPGP | keys and keyrings, GnuPG keybox, `private-keys-v1.d`, `trustdb.gpg`, signatures, encrypted messages (recipient key algorithms from the public-key encrypted session key packets, nothing decrypted) |
-| CMS | signed, enveloped and authenticated-enveloped data (`.p7m`, `.p7s`, S/MIME in mail), RFC 3161 tokens; signer certificates, recipient key types, KEMRecipientInfo |
+| CMS | signed, enveloped and authenticated-enveloped data (`.p7m`, `.p7s`, S/MIME in mail), RFC 3161 tokens; signer certificates, countersigners' algorithms, recipient key types, KEMRecipientInfo |
 | PDF | signature algorithms, signer chain, PAdES level |
 | Mail | `.eml`, mbox, PST/OST and MSG through OneMail: S/MIME and OpenPGP (PGP/MIME and inline) in bodies and attachments |
 | Archives | zip, tar, gz, 7z and the other OneArchive formats, recursively; ZipCrypto, WinZip AES and 7z AES are reported as findings of their own |
 | OS stores | `--os-stores`: anchors and personal certificates, key algorithm only |
 | TLS | `--tls`: protocol, cipher suite, certificate chain, and hybrid post-quantum key exchange (below) |
+
+A binary ASN.1 file is read as DER, whatever text stands in one of its fields: a BEGIN line inside it is not a PEM or armor block.
 
 Post-quantum assets that exist in the wild are recognised: ML-DSA, SLH-DSA and composite ML-DSA certificates, ML-KEM keys and KEMRecipientInfo, RFC 9980 OpenPGP keys, LMS/HSS and XMSS/XMSS^MT keys. Anything unparseable that looks cryptographic by name or header is listed as an issue with its reason (`Malformed`, `Encrypted`, `LimitExceeded`, `Unreadable`); the scan never stops on it.
 
@@ -64,6 +66,8 @@ On macOS the platform's `SslStream` cannot negotiate TLS 1.3 (the handshake fail
 ## Limits (on by default)
 
 Archive nesting 8, whole-file read 32 MiB, 2 GiB expanded in total, 2 million items, 200,000 members per container, 64 MiB per member (a larger member is reported as `LimitExceeded` and not opened), symbolic links skipped. The first three can be changed with `--max-depth` and `--max-expanded` or `ScanOptions`; reaching a limit is a typed issue on that item and the scan carries on.
+
+**Password work.** With a password, the key derivation is bounded over the whole scan, archive members included: 2^26 units, where one PBKDF2 or PKCS #12 iteration counts as 1 and so does one unit of scrypt's N·r·p, charged before the work is done. A PKCS #12 file is charged for its MAC, each encrypted safe and each shrouded key; a PKCS #8 key once. An item that does not fit in what is left is listed without its contents, with a `LimitExceeded` issue ("not opened: the scan's work limit is reached"); cheaper items after it are still opened. The limits on each item stay. The total cannot be changed; scan a large store of protected files in parts.
 
 ## Corpus
 

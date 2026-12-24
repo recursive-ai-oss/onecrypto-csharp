@@ -234,17 +234,17 @@ internal static class Pbe
     /// <summary>
     /// Decrypts <paramref name="data"/> as described by the PBES2 or PKCS#12 PBE algorithm identifier. On failure nothing is returned.
     /// </summary>
-    public static PkcsStatus Decrypt(AlgorithmIdentifier alg, ReadOnlySpan<char> password, bool nullPassword, ReadOnlySpan<byte> data, PkcsLimits limits, out PinnedSecret? plaintext)
+    public static PkcsStatus Decrypt(AlgorithmIdentifier alg, ReadOnlySpan<char> password, bool nullPassword, ReadOnlySpan<byte> data, PkcsLimits limits, out PinnedSecret? plaintext, KdfBudget? work = null)
     {
         plaintext = null;
         try
         {
             if (alg.Oid == Pbes2)
             {
-                return DecryptPbes2(alg, password, data, limits, out plaintext);
+                return DecryptPbes2(alg, password, data, limits, work, out plaintext);
             }
 
-            return DecryptPkcs12Pbe(alg, password, nullPassword, data, limits, out plaintext);
+            return DecryptPkcs12Pbe(alg, password, nullPassword, data, limits, work, out plaintext);
         }
         catch (Asn1ParseException)
         {
@@ -273,7 +273,7 @@ internal static class Pbe
         }
     }
 
-    private static PkcsStatus DecryptPbes2(AlgorithmIdentifier alg, ReadOnlySpan<char> password, ReadOnlySpan<byte> data, PkcsLimits limits, out PinnedSecret? plaintext)
+    private static PkcsStatus DecryptPbes2(AlgorithmIdentifier alg, ReadOnlySpan<char> password, ReadOnlySpan<byte> data, PkcsLimits limits, KdfBudget? work, out PinnedSecret? plaintext)
     {
         plaintext = null;
         const string what = "PBES2-params";
@@ -328,7 +328,7 @@ internal static class Pbe
         }
 
         using var key = new PinnedSecret(keyLen);
-        PkcsStatus ks = DeriveKey(kdf, password, keyLen, limits, key.Span);
+        PkcsStatus ks = DeriveKey(kdf, password, keyLen, limits, work, key.Span);
         if (ks != PkcsStatus.Ok)
         {
             return ks;
@@ -337,7 +337,7 @@ internal static class Pbe
         return gcm ? DecryptGcm(key.ReadOnlySpan, iv, data, tagLen, out plaintext) : DecryptCbc(des3, key.ReadOnlySpan, iv, data, out plaintext);
     }
 
-    private static PkcsStatus DeriveKey(AlgorithmIdentifier kdf, ReadOnlySpan<char> password, int keyLen, PkcsLimits limits, Span<byte> key)
+    private static PkcsStatus DeriveKey(AlgorithmIdentifier kdf, ReadOnlySpan<char> password, int keyLen, PkcsLimits limits, KdfBudget? work, Span<byte> key)
     {
         const string what = "PBES2 key derivation";
         var r = new Asn1Reader(kdf.Parameters.Span, Asn1Rules.Ber, limits.Asn1);
@@ -377,6 +377,11 @@ internal static class Pbe
             }
 
             p.ThrowIfNotEmpty();
+            if (work?.TrySpend(iterations) == false)
+            {
+                return PkcsStatus.LimitExceeded;
+            }
+
             Rfc2898DeriveBytes.Pbkdf2(pw.ReadOnlySpan, salt, key, (int)iterations, new HashAlgorithmName(hash));
             return PkcsStatus.Ok;
         }
@@ -401,6 +406,12 @@ internal static class Pbe
             if (n < 2 || n > int.MaxValue || (n & (n - 1)) != 0 || blockSize < 1 || blockSize > 1024 || par < 1 || par > 1024)
             {
                 throw PkcsFail.Invalid(what, "The scrypt parameters are out of range.");
+            }
+
+            // Only what the item's own limits let through is charged; anything else is refused by scrypt before it does any work.
+            if (n * blockSize * par <= limits.Kdf.MaxScryptWork && 128 * blockSize * (n + 3) <= limits.Kdf.MaxMemoryBytes && work?.TrySpend(n * blockSize * par) == false)
+            {
+                return PkcsStatus.LimitExceeded;
             }
 
             Scrypt.DeriveKey(pw.ReadOnlySpan, salt, (int)n, (int)blockSize, (int)par, key, limits.Kdf);
@@ -480,7 +491,7 @@ internal static class Pbe
         return PkcsStatus.Ok;
     }
 
-    private static PkcsStatus DecryptPkcs12Pbe(AlgorithmIdentifier alg, ReadOnlySpan<char> password, bool nullPassword, ReadOnlySpan<byte> data, PkcsLimits limits, out PinnedSecret? plaintext)
+    private static PkcsStatus DecryptPkcs12Pbe(AlgorithmIdentifier alg, ReadOnlySpan<char> password, bool nullPassword, ReadOnlySpan<byte> data, PkcsLimits limits, KdfBudget? work, out PinnedSecret? plaintext)
     {
         plaintext = null;
         (int keyLen, string kind) = alg.Oid switch
@@ -508,6 +519,12 @@ internal static class Pbe
         }
 
         if (iterations > limits.MaxIterations || salt.Length > limits.MaxSaltLength)
+        {
+            return PkcsStatus.LimitExceeded;
+        }
+
+        // Key and IV are two derivations of one declared count, charged once (RFC 7292 Appendix B).
+        if (work?.TrySpend(iterations) == false)
         {
             return PkcsStatus.LimitExceeded;
         }

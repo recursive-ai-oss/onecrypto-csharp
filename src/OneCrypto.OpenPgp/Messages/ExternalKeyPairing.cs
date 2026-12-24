@@ -6,7 +6,7 @@ namespace RecursiveAI.OneCrypto.OpenPgp;
 
 /// <summary>
 /// Compares the public key of a key that lives elsewhere with an OpenPGP key packet, so a message is never signed or opened with a key that belongs to another certificate.
-/// Only public values are compared, so the comparison need not be constant time.
+/// Only public values are compared, so the comparison may stop at the first difference.
 /// </summary>
 internal static class ExternalKeyPairing
 {

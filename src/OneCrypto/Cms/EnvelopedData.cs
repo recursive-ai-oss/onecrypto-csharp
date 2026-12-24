@@ -41,8 +41,21 @@ public sealed class CmsDecryptOptions
     /// <summary>Accept Triple-DES content (legacy, default false).</summary>
     public bool AllowLegacyCiphers { get; init; }
 
-    /// <summary>Accept RSA PKCS #1 v1.5 key transport (default true; its failures are made indistinguishable, RFC 3218 §2.3).</summary>
-    public bool AllowPkcs1V15KeyTransport { get; init; } = true;
+    /// <summary>
+    /// Accept RSA PKCS #1 v1.5 key transport; its failures are made indistinguishable (RFC 3218 §2.3). Default true, except when <see cref="Policy"/> is in FIPS
+    /// mode, where NIST SP 800-131A Rev. 2 no longer approves it: then a message that only such a recipient info could open throws
+    /// <see cref="Policy.PolicyViolationException"/>, before any private-key operation. Set it to true to read such messages in FIPS mode all the same.
+    /// </summary>
+    public bool AllowPkcs1V15KeyTransport
+    {
+        get => _allowPkcs1V15 ?? Policy?.FipsMode != true;
+        init => _allowPkcs1V15 = value;
+    }
+
+    private readonly bool? _allowPkcs1V15;
+
+    // The policy, not the caller, is what keeps v1.5 out: the refusal is then reported as the policy's.
+    internal bool Pkcs1V15RefusedByPolicy => _allowPkcs1V15 is null && Policy?.FipsMode == true;
 
     /// <summary>
     /// The position in <c>RecipientInfos</c> (from 0, in the order received) of the recipient info that is the caller's. Null (default) picks by the
@@ -132,6 +145,7 @@ internal static class RecipientOpener
     {
         bool matched = false;
         bool transportFailed = false;
+        bool refused = false;
         var pkcs1 = new List<KeyTransRecipientInfo>();
         // One PBKDF2 budget for the whole call: each PasswordRecipientInfo asks for its own iteration count, so without it a message with many
         // recipients multiplies the work a wrong password costs (RFC 8018 §5.2 leaves the count to the sender).
@@ -158,6 +172,10 @@ internal static class RecipientOpener
                             {
                                 matched = true;
                                 pkcs1.Add(kt);
+                            }
+                            else
+                            {
+                                refused |= options.Pkcs1V15RefusedByPolicy && key.CanUnwrapPkcs1;
                             }
 
                             break;
@@ -232,6 +250,17 @@ internal static class RecipientOpener
         if (transportFailed)
         {
             return new OpenedKeys([RandomNumberGenerator.GetBytes(standInLength)], true, true);
+        }
+
+        // Decided by the algorithm identifiers alone: no recipient info meant for this key was opened or tried.
+        if (refused && !matched)
+        {
+            throw new Policy.PolicyViolationException(new Policy.PolicyReport(
+            [
+                new Policy.PolicyDecision(Policy.PolicyVerdict.Rejected, Policy.CryptoUse.Decrypt, "RSAES-PKCS1-v1_5", "cms.key-transport.pkcs1-v1_5.fips",
+                    "RSA PKCS #1 v1.5 key transport is not approved in FIPS mode; set CmsDecryptOptions.AllowPkcs1V15KeyTransport to read the message all the same.",
+                    "NIST SP 800-131A Rev. 2 §6"),
+            ]));
         }
 
         if (budgetExceeded)
@@ -647,7 +676,7 @@ public sealed partial class EnvelopedData
         var infos = new List<byte[]>();
         foreach (CmsRecipient r in recipients)
         {
-            infos.Add(r.Build(cek));
+            infos.Add(r.Build(cek, options.Policy));
         }
 
         CryptographicOperations.ZeroMemory(cek);

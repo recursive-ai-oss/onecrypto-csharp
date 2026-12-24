@@ -55,7 +55,12 @@ public sealed class ValidationLimits
     /// <summary>The most search steps over the whole validation (default 20,000).</summary>
     public int MaxSearchSteps { get; init; } = 20_000;
 
-    /// <summary>The most signature verifications over the whole validation (default 1,024). Results are cached per certificate and key; CRL signers validated along the way draw on the same budget.</summary>
+    /// <summary>
+    /// The most work spent on signature verifications over the whole validation, in units (default 1,024). A verification is one unit; with an RSA key it is
+    /// <c>ceil(bits² × (bitlen(e) + popcount(e) − 2) / (4096² × 17))</c> units when that is more, and each full 256 KiB of signed data adds one. Results are
+    /// cached per object and key; CRL signers validated along the way draw on the same budget. A verification call that runs several validations (CMS, AdES,
+    /// PDF, time-stamp) shares twice this number among them.
+    /// </summary>
     public int MaxSignatureChecks { get; init; } = 1024;
 
     /// <summary>The most paths that are fully validated (default 32).</summary>
@@ -161,7 +166,8 @@ public sealed class ValidationOptions
     /// <summary>
     /// Whether missing revocation data for a certificate that <see cref="RevocationRequired"/> covers makes the verdict <see cref="ValidationVerdict.Indeterminate"/>
     /// (default true: when you ask for revocation checking, a path nothing has shown to be unrevoked is not reported valid). Set false to report the
-    /// <see cref="RevocationStatus.Unknown"/> status and keep the verdict valid.
+    /// <see cref="RevocationStatus.Unknown"/> status and keep the verdict valid. Supplied data that says, or may say, that a certificate is revoked and cannot be used
+    /// makes the verdict <see cref="ValidationVerdict.Indeterminate"/> whatever this and <see cref="RevocationRequired"/> say.
     /// </summary>
     public bool UnknownRevocationIsFatal { get; init; } = true;
 

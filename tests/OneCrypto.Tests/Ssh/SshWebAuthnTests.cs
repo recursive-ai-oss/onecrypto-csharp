@@ -130,4 +130,35 @@ public class SshWebAuthnTests
         (int code, string output) = ToolRunner.Run("/bin/sh", dir, "-c", $"'{Keygen}' -Y check-novalidate -n file -s sig < msg");
         Assert.True(code == 0, output);
     }
+
+    // An assertion carries no attested credential data (WebAuthn §6.1), and ssh-keygen refuses a WebAuthn signature that claims to.
+    // A plain security-key signature with that bit is accepted by both.
+    [Theory]
+    [InlineData(true, 0x01, true)]
+    [InlineData(true, 0x1D, true)]
+    [InlineData(true, 0x22, true)]
+    [InlineData(true, 0x81, true)]
+    [InlineData(true, 0x40, false)]
+    [InlineData(true, 0x41, false)]
+    [InlineData(true, 0xC1, false)]
+    [InlineData(false, 0x41, true)]
+    public void AttestedCredentialDataFlagAsSshKeygenTakesIt(bool web, int flags, bool accepted)
+    {
+        using var a = new Authenticator();
+        string dir = ToolRunner.TempDir("webauthn-flags");
+        byte[] signed = [.. "SSHSIG"u8, .. Wire("file", "", "sha512", SHA512.HashData(s_message))];
+        byte[] extensions = (flags & 0x80) != 0 ? [0xA0] : [];
+        byte[] sig = a.Sign(web ? WebAuthn : "sk-ecdsa-sha2-nistp256@openssh.com", signed, (byte)flags, extensions: extensions);
+        Assert.Equal(accepted ? SshSignatureStatus.Valid : SshSignatureStatus.Invalid, a.Public.VerifySignature(signed, sig, s_allowed).Status);
+        if (Keygen is null)
+        {
+            return;
+        }
+
+        byte[] blob = [.. "SSHSIG"u8, .. Wire(1U, a.Public.Blob.ToArray(), "file", "", "sha512", sig)];
+        Write(dir, "sig", "-----BEGIN SSH SIGNATURE-----\n" + Convert.ToBase64String(blob) + "\n-----END SSH SIGNATURE-----\n");
+        File.WriteAllBytes(Path.Combine(dir, "msg"), s_message);
+        (int code, string output) = ToolRunner.Run("/bin/sh", dir, "-c", $"'{Keygen}' -Y check-novalidate -n file -s sig < msg");
+        Assert.True(accepted == (code == 0), output);
+    }
 }

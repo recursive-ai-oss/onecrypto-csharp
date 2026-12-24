@@ -21,6 +21,9 @@ internal static class Shadow
     /// <summary>Verifications compared.</summary>
     public static int Compared;
 
+    // The fixtures play someone who writes what a certification or a lock forbids, which OnePDF refuses unless told otherwise.
+    public static readonly PdfSaveOptions Forging = new() { AllowBreakingCertification = true };
+
     public static PdfDocument Open(byte[] file, PdfOpenOptions? options = null)
     {
         PdfDocument doc = PdfDocument.Open(file, options);

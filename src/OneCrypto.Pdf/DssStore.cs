@@ -26,6 +26,10 @@ internal sealed class DssStore
     /// <summary>The /VRI entries by upper-case hex key.</summary>
     public Dictionary<string, DssStore> Vri { get; } = new(StringComparer.Ordinal);
 
+    /// <summary>The /VRI entry of the signature with these /Contents, or null. The spec words the hashed bytes loosely, so it is found under the hash of the DER structure or of the whole padded string.</summary>
+    public DssStore? VriFor(ReadOnlySpan<byte> contents) =>
+        Vri.TryGetValue(PdfLayout.VriKey(contents), out DssStore? v) || Vri.TryGetValue(PdfLayout.VriKey(contents, trim: false), out v) ? v : null;
+
     /// <summary>True when the document has a /DSS dictionary.</summary>
     public bool Present { get; private set; }
 

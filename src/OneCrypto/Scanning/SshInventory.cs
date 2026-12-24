@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using RecursiveAI.OneCrypto.Wire.Ssh;
@@ -8,10 +9,41 @@ namespace RecursiveAI.OneCrypto.Scanning;
 /// <summary>Inventories OpenSSH material: public keys and certificates, private key files, <c>authorized_keys</c>, <c>known_hosts</c> (hashed host names included), <c>allowed_signers</c> and SSHSIG signatures.</summary>
 public static partial class SshInventory
 {
-    private static readonly Regex s_keyAndBlob = KeyAndBlobPattern();
+    [GeneratedRegex(@"^(?:sk-)?(?:ssh-[A-Za-z0-9@.\-]+|ecdsa-sha2-[A-Za-z0-9\-]+(?:@openssh\.com)?)$", RegexOptions.CultureInvariant)]
+    private static partial Regex KeyTypePattern();
 
-    [GeneratedRegex(@"(?:^|[\s,])((?:sk-)?(?:ssh-[A-Za-z0-9@.\-]+|ecdsa-sha2-[A-Za-z0-9\-]+(?:@openssh\.com)?))\s+([A-Za-z0-9+/]+={0,2})", RegexOptions.CultureInvariant)]
-    private static partial Regex KeyAndBlobPattern();
+    // One option of a comma-separated list; a quoted value, in which \" is a quote, is consumed whole (sshd(8)).
+    [GeneratedRegex("""(?<name>[A-Za-z0-9\-]+)(?:="(?<value>(?:\\"|\\(?!")|[^"\\])*)")?""", RegexOptions.CultureInvariant)]
+    private static partial Regex OptionPattern();
+
+    // The key type and blob are two whole fields, so text inside a quoted option or principal is never taken for them. Every blob starts with the
+    // four-octet length of its type name (RFC 4253 §6.6), so its base64 starts "AAAA".
+    private static List<string>? Fields(string line, out bool unterminated)
+    {
+        var fields = new List<string>();
+        int pos = 0;
+        unterminated = false;
+        try
+        {
+            while (SshPublicKey.Token(line, ref pos) is { Length: > 0 } field)
+            {
+                if (fields.Count > 0 && field.StartsWith("AAAA", StringComparison.Ordinal) && KeyTypePattern().IsMatch(fields[^1]))
+                {
+                    fields.Add(field);
+                    fields.Add(line[pos..].Trim());
+                    return fields;
+                }
+
+                fields.Add(field);
+            }
+        }
+        catch (SshParseException)
+        {
+            unterminated = true;
+        }
+
+        return null;
+    }
 
     /// <summary>The classified key algorithm of an OpenSSH public key (PROTOCOL §3 and RFC 5656 for the curves).</summary>
     public static AlgorithmUse KeyAlgorithm(ScanContext ctx, SshPublicKey key)
@@ -125,14 +157,21 @@ public static partial class SshInventory
                 continue;
             }
 
-            Match m = s_keyAndBlob.Match(line);
-            if (!m.Success)
+            if (Fields(line, out bool unterminated) is not { } fields)
             {
+                if (unterminated)
+                {
+                    ctx.Issue(where.AtLine(lineNo), ScanIssueKind.Malformed, "A line with an unterminated quote.");
+                }
+
                 continue;
             }
 
-            string type = m.Groups[1].Value;
-            string b64 = m.Groups[2].Value;
+            // [marker or principals] [options] type blob [comment]
+            string type = fields[^3];
+            string b64 = fields[^2];
+            string comment = fields[^1];
+            List<string> before = fields[..^3];
             ScanLocation at = where.AtLine(lineNo);
             byte[] blob;
             try
@@ -145,9 +184,7 @@ public static partial class SshInventory
                 continue;
             }
 
-            string prefix = line[..m.Groups[1].Index].Trim(' ', '\t', ',');
-            string? host = kind == "ssh-known-host" ? FirstToken(prefix, skipMarker: true) : null;
-            string? comment = line[(m.Groups[2].Index + m.Groups[2].Length)..].Trim();
+            string? host = kind == "ssh-known-host" ? before.FirstOrDefault(static f => !f.StartsWith('@')) : null;
 
             if (type.Contains("-cert-v01@openssh.com", StringComparison.Ordinal))
             {
@@ -174,10 +211,12 @@ public static partial class SshInventory
 
                 if (kind == "ssh-allowed-signer")
                 {
-                    added.With("principals", FirstToken(prefix, skipMarker: false));
-                    if (prefix.Contains("namespaces=", StringComparison.Ordinal))
+                    added.With("principals", before.Count > 0 ? before[0].Trim('"') : null);
+                    Match? namespaces = before.Skip(1).SelectMany(static f => OptionPattern().Matches(f))
+                        .FirstOrDefault(static o => o.Groups["name"].Value.Equals("namespaces", StringComparison.OrdinalIgnoreCase));
+                    if (namespaces is not null)
                     {
-                        added.With("namespaces", Regex.Match(prefix, "namespaces=\"([^\"]*)\"").Groups[1].Value);
+                        added.With("namespaces", namespaces.Groups["value"].Value.Replace("\\\"", "\"", StringComparison.Ordinal));
                     }
                 }
 
@@ -200,18 +239,6 @@ public static partial class SshInventory
         }
 
         return any;
-    }
-
-    private static string? FirstToken(string prefix, bool skipMarker)
-    {
-        string[] parts = prefix.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
-        int i = 0;
-        if (skipMarker && parts.Length > 0 && parts[0].StartsWith('@'))
-        {
-            i = 1;
-        }
-
-        return i < parts.Length ? parts[i] : null;
     }
 
     /// <summary>Reads an SSHSIG signature (PROTOCOL.sshsig) from its decoded blob: the signing public key, the namespace and the hash.</summary>

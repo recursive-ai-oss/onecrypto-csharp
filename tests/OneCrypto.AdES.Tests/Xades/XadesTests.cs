@@ -2,6 +2,8 @@ using System.Text;
 using AdesValidation = RecursiveAI.OneCrypto.AdES.Validation;
 
 using RecursiveAI.OneCrypto.AdES.Xades;
+using RecursiveAI.OneCrypto.Issuance;
+using RecursiveAI.OneCrypto.Keys;
 using RecursiveAI.OneCrypto.Validation;
 using RecursiveAI.OneCrypto.Wire.Xml;
 using RecursiveAI.OneCrypto.X509;
@@ -27,6 +29,23 @@ public class XadesTests
         string.Join("; ", r.Checks.Concat(r.Signature.Checks).Where(c => c.Status == XmlCheckStatus.Failed).Select(c => c.Rule + ": " + c.Reason)) + " | status " + r.Status + " chain " + r.Chain?.Verdict + " " + r.Chain?.DecidingRule?.Reason;
 
     private static byte[] SignEnveloped(TestIdentity id) => XadesSigner.Sign(XadesSignRequest.Enveloped(XmlTree.Parse(s_doc)), SignOptions(id), id.Key);
+
+    // RFC 5280 §4.2.1.3: signing needs digitalSignature or nonRepudiation where the certificate states its key usage.
+    [Theory]
+    [InlineData(KeyUsages.DigitalSignature, true)]
+    [InlineData(KeyUsages.NonRepudiation, true)]
+    [InlineData(KeyUsages.None, true)]
+    [InlineData(KeyUsages.KeyAgreement, false)]
+    public void ASignerNeedsAKeyUsageThatAllowsSigning(KeyUsages usage, bool passes)
+    {
+        using var key = PrivateKey.FromECDsa(System.Security.Cryptography.ECDsa.Create(System.Security.Cryptography.ECCurve.NamedCurves.nistP256), ownsKey: true);
+        CertificateProfile profile = new() { Name = "usage " + usage, KeyUsages = usage, MaxValidity = TimeSpan.FromDays(800) };
+        Certificate cert = s_kit.Intermediate.Issue(key.PublicKey, DistinguishedName.Create((KnownOids.CommonName, "Usage")), new CertificateIssueOptions { Profile = profile, NotBefore = s_kit.Now.AddDays(-400), Validity = TimeSpan.FromDays(700) });
+        byte[] signed = XadesSigner.Sign(XadesSignRequest.Enveloped(XmlTree.Parse(s_doc)), new XadesSignOptions { SigningTime = s_kit.Now, SignerCertificate = cert, Chain = s_kit.Chain }, key);
+        XadesReport r = Assert.Single(XadesVerifier.VerifyAll(signed, VerifyOptions()));
+        Assert.Equal(passes ? XadesStatus.Valid : XadesStatus.Invalid, r.Status);
+        Assert.Equal(passes, r.Find("key-usage") is null);
+    }
 
     [Theory]
     [InlineData("p256")]

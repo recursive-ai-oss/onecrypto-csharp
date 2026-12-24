@@ -58,7 +58,7 @@ public enum PadesError
     /// <summary>The reserved space of a signature cannot hold the addition.</summary>
     NoRoom,
 
-    /// <summary>The file cannot be augmented: it has no signature, or one cannot be read.</summary>
+    /// <summary>The file cannot be augmented: it has no signature, one cannot be read, or a certification or field lock forbids the addition.</summary>
     UnsupportedFile,
 
     /// <summary>The file changed on disk after the document was opened, so its original bytes are no longer available to verify.</summary>

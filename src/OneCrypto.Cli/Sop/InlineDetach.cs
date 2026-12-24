@@ -1,4 +1,5 @@
 using System.Text;
+using RecursiveAI.OneCrypto.OpenPgp;
 using RecursiveAI.OneCrypto.OpenPgp.Packets;
 
 namespace RecursiveAI.OneCrypto.Cli.Sop;
@@ -9,6 +10,7 @@ namespace RecursiveAI.OneCrypto.Cli.Sop;
 /// </summary>
 internal static class InlineDetach
 {
+    private const int MaxNesting = 8;
     private const string CleartextHeader = "-----BEGIN PGP SIGNED MESSAGE-----";
     private const string SignatureHeader = "-----BEGIN PGP SIGNATURE-----";
 
@@ -68,22 +70,36 @@ internal static class InlineDetach
 
     private static void Packets(Stream binary, Stream data, MemoryStream signatures)
     {
-        // Draft section 7.5: either signatures then one literal, or one-pass signatures, one literal and as many signatures.
-        using var reader = new PacketReader(binary);
-        int ops = 0, before = 0, after = 0;
-        bool literal = false;
+        if (Message(binary, data, signatures, 0) == 0)
+        {
+            throw NotInlineSigned();
+        }
+    }
+
+    // One message (RFC 9580 section 10.3): signature packets that stand before it, then literal or compressed data, or the one-pass form of either with
+    // as many signatures after it. Returns the number of signatures at this level and below.
+    private static int Message(Stream binary, Stream data, MemoryStream signatures, int depth)
+    {
+        if (depth > MaxNesting)
+        {
+            throw new SopException(SopExit.BadData, "the message nests too deeply");
+        }
+
+        using var reader = new PacketReader(binary, leaveOpen: true);
+        int ops = 0, before = 0, after = 0, inner = 0;
+        bool body = false;
         PacketFrame? f;
         while ((f = reader.ReadFrame()) is not null)
         {
             switch (f.Tag)
             {
-                case PacketTag.OnePassSignature when !literal && before == 0:
+                case PacketTag.OnePassSignature when !body:
                     ops++;
                     f.ReadPacket();
                     break;
-                case PacketTag.Signature:
+                case PacketTag.Signature when body || ops == 0:
                     f.CopyRawTo(signatures);
-                    if (literal)
+                    if (body)
                     {
                         after++;
                     }
@@ -93,25 +109,31 @@ internal static class InlineDetach
                     }
 
                     break;
-                case PacketTag.LiteralData when !literal:
-                    literal = true;
+                case PacketTag.LiteralData when !body:
+                    body = true;
                     LiteralDataHeader.Read(f.Body);
                     f.Body.CopyTo(data);
+                    break;
+                case PacketTag.CompressedData when !body:
+                    body = true;
+                    using (Stream plain = MessageProcessor.OpenCompressed(f))
+                    {
+                        inner = Message(plain, data, signatures, depth + 1);
+                    }
+
                     break;
                 case PacketTag.Marker or PacketTag.Padding:
                     f.ReadPacket();
                     break;
                 default:
-                    throw new SopException(SopExit.BadData, "the input is not an inline-signed message");
+                    throw NotInlineSigned();
             }
         }
 
-        bool shape = literal && (ops > 0 ? before == 0 && after == ops : before > 0 && after == 0);
-        if (!shape)
-        {
-            throw new SopException(SopExit.BadData, "the input is not an inline-signed message");
-        }
+        return body && after == ops ? before + after + inner : throw NotInlineSigned();
     }
+
+    private static SopException NotInlineSigned() => new(SopExit.BadData, "the input is not an inline-signed message");
 
     private static void Cleartext(Stream input, Stream data, MemoryStream signatures)
     {

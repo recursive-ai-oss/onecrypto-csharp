@@ -636,6 +636,15 @@ public class DiscoveryClientTests
     }
 
     [Fact]
+    public void AnOverlongLineIsDroppedAndSaidSo()
+    {
+        string text = "pub:AAAAAAAAAAAAAAAA\nuid:kept\nuid:" + new string('x', 70_000) + "\n";
+        Assert.True(HkpIndex.TryParse(Encoding.UTF8.GetBytes(text), out HkpIndex? i));
+        Assert.True(i!.Truncated);
+        Assert.Single(Assert.Single(i.Entries).UserIds);
+    }
+
+    [Fact]
     public void IndexBoundsWhatAHostileServerCanInflate()
     {
         var sb = new StringBuilder("info:1:99999\n");

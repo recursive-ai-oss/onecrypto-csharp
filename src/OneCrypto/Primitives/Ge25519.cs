@@ -230,7 +230,7 @@ internal static class Ge25519Ops
     }
 
     /// <summary>
-    /// [scalar]B for a 32-byte little-endian scalar below 2^255, constant time: the scalar is recoded into 64 signed 4-bit
+    /// [scalar]B for a 32-byte little-endian scalar below 2^255: the scalar is recoded into 64 signed 4-bit
     /// digits, each digit selects its table entry by scanning every entry with masks, and the sequence of group operations
     /// is the same for every scalar.
     /// </summary>

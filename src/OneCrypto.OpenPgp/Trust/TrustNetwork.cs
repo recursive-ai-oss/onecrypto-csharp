@@ -258,9 +258,11 @@ public sealed class TrustNetwork
         private readonly TrustLimits _limits;
         private readonly Dictionary<string, PgpCertificate> _certs = new(StringComparer.Ordinal);
         private readonly Dictionary<string, string> _byKeyId = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, List<PgpCertificate>> _given = new(StringComparer.Ordinal);
         private readonly List<TrustRejection> _rejections = [];
         private readonly List<TrustCertification> _edges = [];
         private int _examined;
+        private PgpCertificateSet _set = new();
 
         internal Builder(DateTimeOffset at, CryptoPolicy policy, TrustLimits limits)
         {
@@ -275,6 +277,12 @@ public sealed class TrustNetwork
             foreach (PgpCertificate c in input)
             {
                 string id = Convert.ToHexString(c.Fingerprint);
+                if (!_given.TryGetValue(id, out List<PgpCertificate>? given))
+                {
+                    _given[id] = given = [];
+                }
+
+                given.Add(c);
                 if (_certs.TryGetValue(id, out PgpCertificate? have))
                 {
                     TransferableKey merged = TransferableKey.Parse(CombinedPackets(have.Transferable, c.Transferable));
@@ -296,9 +304,10 @@ public sealed class TrustNetwork
             }
 
             var nodes = new Dictionary<string, TrustNode>(StringComparer.Ordinal);
+            _set = new PgpCertificateSet(_given.Values.SelectMany(static c => c));
             foreach ((string id, PgpCertificate c) in _certs)
             {
-                PgpKeyState st = c.Primary.Evaluate(_at, out _, [.. _certs.Values]);
+                PgpKeyState st = State(id, _at);
                 nodes[id] = new TrustNode(id, c, st.IsValid, st.IsValid ? null : st.Reason);
             }
 
@@ -323,6 +332,9 @@ public sealed class TrustNetwork
             TransferableKey merged = CertD.CertMerge.Merge(a, b, out _);
             return merged.Packets;
         }
+
+        // Copies of one certificate are judged as one (see PgpCertificateSet); the node keeps the merged certificate.
+        private PgpKeyState State(string id, DateTimeOffset at) => _set.Judged(_given[id][0]).Primary.Evaluate(at, out _, _set);
 
         private void Reject(string? issuer, string target, string? uid, string reason)
         {
@@ -434,7 +446,7 @@ public sealed class TrustNetwork
 
             // Web-of-trust draft §4.2: the issuer must be valid when it certified. A soft revocation made later does not undo the certification.
             // A self-certification is what binds the key in the first place, so it is not judged by the key's own state.
-            PgpKeyState st = self ? new PgpKeyState(true, null, PgpKeyUsage.None, null) : issuer.Primary.Evaluate(DateTimeOffset.FromUnixTimeSeconds(created), out _, [.. _certs.Values]);
+            PgpKeyState st = self ? new PgpKeyState(true, null, PgpKeyUsage.None, null) : State(Convert.ToHexString(issuer.Fingerprint), DateTimeOffset.FromUnixTimeSeconds(created));
             if (!st.IsValid)
             {
                 return "The issuing certificate was not valid when it certified: " + st.Reason;
@@ -446,7 +458,7 @@ public sealed class TrustNetwork
         private void Collect(string targetId, PgpCertificate target, HashSet<(string, string)> revokedIds)
         {
             byte[] keyInput = SignatureEngine.KeyInput(target.Primary.Packet);
-            foreach (UserComponent u in target.Transferable.Users)
+            foreach (UserComponent u in target.Users)
             {
                 if (u.Identity is not UserIdPacket uidPacket)
                 {

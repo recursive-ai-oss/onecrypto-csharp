@@ -30,6 +30,9 @@ public sealed class PadesSignatureView
 
     /// <summary>The change check of the parser that made the view; null when the view carries none. Null is not a pass: the result then warns that changes made after signing were not checked.</summary>
     internal Func<PadesTrust, PadesChange>? CheckChanges { get; init; }
+
+    /// <summary>The validation data the document keeps for this signature alone (its /VRI entry, EN 319 142-1 §5.4.2); null when there is none.</summary>
+    internal ValidationMaterial? OwnMaterial { get; init; }
 }
 
 /// <summary>
@@ -143,6 +146,12 @@ public static class PadesMapper
             }
         }
 
+        // A document time-stamp that cannot be read is no evidence for any signature, and every signature's result says that it was not checked.
+        FormatFinding[] unread =
+        [
+            .. signatures.Where(v => v.SubFilter == "ETSI.RFC3161" && !stamps.Any(s => ReferenceEquals(s.View, v)))
+                .Select(static v => new FormatFinding("pades.document-time-stamp", $"The document time-stamp {v.FieldName ?? "(unnamed)"} cannot be read, so it was not checked.", "ISO 32000-2 §12.8.5", Fatal: false)),
+        ];
         var inputs = new List<(SignatureValidationInput, PadesChange?)>();
         // One check per view and call: the answer depends on what this caller trusts.
         var changes = new Dictionary<PadesSignatureView, PadesChange?>(ReferenceEqualityComparer.Instance);
@@ -159,6 +168,11 @@ public static class PadesMapper
                 input = input.CloneWith(input.Format, input.Id,
                     [.. input.FormatFindings, new FormatFinding("pades.changes", "What was added to the file after this signature has not been checked.", "ISO 32000-2 §12.8", Fatal: false)],
                     input.TimeStamps, input.ValidationData);
+            }
+
+            if (unread.Length > 0)
+            {
+                input = input.CloneWith(input.Format, input.Id, [.. input.FormatFindings, .. unread], input.TimeStamps, input.ValidationData);
             }
 
             inputs.Add((input, worst));
@@ -237,7 +251,7 @@ public static class PadesMapper
             });
         }
 
-        return basis.CloneWith(SignatureFormat.PAdES, id, [.. basis.FormatFindings, .. findings], stamps, Merge(basis.ValidationData, material));
+        return basis.CloneWith(SignatureFormat.PAdES, id, [.. basis.FormatFindings, .. findings], stamps, Merge(basis.ValidationData, view.OwnMaterial is { } own ? Merge(material, own) : material));
     }
 
     private static SignatureValidationInput Broken(string id, string reason) => new()
@@ -262,37 +276,43 @@ public static class PadesMapper
     private static byte[] HashOne(PadesSignatureView view, HashAlgorithmName algorithm)
     {
         using Stream? s = view.OpenSignedData();
-        return s is null ? [] : HashOnce(s, [algorithm])[algorithm];
+        if (s is null)
+        {
+            return [];
+        }
+
+        if (HashOnce(s, [algorithm]).TryGetValue(algorithm, out byte[]? digest))
+        {
+            return digest;
+        }
+
+        // SHA-3 where the platform lacks it cannot be fed in pieces, so the covered octets are gathered first.
+        using Stream? again = view.OpenSignedData();
+        using var buffered = new MemoryStream();
+        again!.CopyTo(buffered);
+        return AdesDigest.Hash(algorithm, buffered.GetBuffer().AsSpan(0, (int)buffered.Length));
     }
 
     private static Dictionary<HashAlgorithmName, byte[]> HashOnce(Stream content, IEnumerable<HashAlgorithmName> algorithms)
     {
-        var hashes = new Dictionary<HashAlgorithmName, IncrementalHash>();
+        Dictionary<HashAlgorithmName, CmsDigest> hashes = AdesDigest.Incremental(algorithms);
         try
         {
-            foreach (HashAlgorithmName a in algorithms)
-            {
-                if (!hashes.ContainsKey(a))
-                {
-                    hashes[a] = IncrementalHash.CreateHash(a);
-                }
-            }
-
             byte[] buffer = new byte[1 << 16];
             int n;
             while ((n = content.Read(buffer, 0, buffer.Length)) > 0)
             {
-                foreach (IncrementalHash h in hashes.Values)
+                foreach (CmsDigest h in hashes.Values)
                 {
-                    h.AppendData(buffer, 0, n);
+                    h.Append(buffer.AsSpan(0, n));
                 }
             }
 
-            return hashes.ToDictionary(static p => p.Key, static p => p.Value.GetHashAndReset());
+            return hashes.ToDictionary(static p => p.Key, static p => p.Value.Finish());
         }
         finally
         {
-            foreach (IncrementalHash h in hashes.Values)
+            foreach (CmsDigest h in hashes.Values)
             {
                 h.Dispose();
             }
@@ -326,17 +346,22 @@ public static class PadesValidator
     private static PadesTrust TrustOf(ValidationPolicy policy, DateTimeOffset at) =>
         new([.. policy.TrustSource.GetAnchors(at).Select(static a => a.Certificate).OfType<Certificate>()], [.. policy.ExtraCertificates], at);
 
-    internal static SignatureValidationResult[] Validate(IReadOnlyList<PadesSignatureView> signatures, ValidationMaterial? material, ValidationPolicy policy, DateTimeOffset validationTime, ValidationProcess process = ValidationProcess.Auto) =>
-    [
-        .. PadesMapper.Map(signatures, material, TrustOf(policy, validationTime)).Select(m =>
-        {
-            SignatureValidationResult result = SignatureValidator.Validate(m.Input, policy, validationTime, process);
-            if (m.Change is { } change)
+    internal static SignatureValidationResult[] Validate(IReadOnlyList<PadesSignatureView> signatures, ValidationMaterial? material, ValidationPolicy policy, DateTimeOffset validationTime, ValidationProcess process = ValidationProcess.Auto)
+    {
+        // One budget for every signature of the document.
+        using CallBudget.Scope call = CallBudget.Enter(policy.Limits);
+        return
+        [
+            .. PadesMapper.Map(signatures, material, TrustOf(policy, validationTime)).Select(m =>
             {
-                PadesChanges.Apply(result, change);
-            }
+                SignatureValidationResult result = SignatureValidator.Validate(m.Input, policy, validationTime, process);
+                if (m.Change is { } change)
+                {
+                    PadesChanges.Apply(result, change);
+                }
 
-            return result;
-        }),
-    ];
+                return result;
+            }),
+        ];
+    }
 }

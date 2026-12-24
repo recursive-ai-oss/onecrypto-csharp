@@ -4,7 +4,7 @@ namespace RecursiveAI.OneCrypto.Internal;
 
 /// <summary>
 /// A write-only stream in front of a CBC decryptor that runs without padding: it passes everything on except the last block, which it holds back
-/// until <see cref="Complete"/> checks the PKCS #7 padding (RFC 5652 §6.3) in constant time and writes what is left of it. Doing the unpadding here
+/// until <see cref="Complete"/> checks the PKCS #7 padding (RFC 5652 §6.3) without branching on it and writes what is left of it. Doing the unpadding here
 /// instead of in the platform keeps the bad-padding path from costing more than the good one (see <see cref="Pkcs7Padding"/>).
 /// </summary>
 internal sealed class Pkcs7UnpadSink : Stream

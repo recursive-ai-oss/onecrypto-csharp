@@ -8,7 +8,7 @@ namespace RecursiveAI.OneCrypto.OpenPgp;
 
 /// <summary>
 /// A running hash for signature and string-to-key work. SHA-224 and RIPEMD-160 are not offered by the platform, and old OpenPGP data still uses them, so
-/// they are computed here, for verification and key reading only: the public inputs make constant-time coding unnecessary, and no signing path
+/// they are computed here, for verification and key reading only: the public inputs leave no secret to protect, and no signing path
 /// reaches them. Every other algorithm is the platform's.
 /// </summary>
 internal sealed class PgpHash : IDisposable

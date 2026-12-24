@@ -8,7 +8,7 @@ namespace RecursiveAI.OneCrypto.Primitives;
 /// u-coordinate of the peer's key has its top bit ignored.
 /// </summary>
 /// <remarks>
-/// <b>Constant time.</b> The Montgomery ladder performs the same 255 steps for every scalar and swaps its two working points
+/// <b>How secrets are handled.</b> The Montgomery ladder performs the same 255 steps for every scalar and swaps its two working points
 /// with a mask taken from the scalar bit, never a branch or an index. The field arithmetic is straight-line code on fixed-width
 /// limbs, and the final inversion is a fixed exponentiation chain.
 /// </remarks>
@@ -82,7 +82,7 @@ public static class X25519
     {
         Ed25519.CheckLength(privateKey, KeySize, nameof(privateKey));
         Ed25519.CheckLength(publicKey, KeySize, nameof(publicKey));
-        // Same result as ScalarMult with u = 9, but through the constant-time fixed-base table: Curve25519's base point is the
+        // Same result as ScalarMult with u = 9, but through the fixed-base table, scanned whole: Curve25519's base point is the
         // image of the Ed25519 base point under u = (1 + y) / (1 - y) (RFC 7748 section 4.1), so [k]B on the Edwards curve
         // maps to the u-coordinate of the public key. A clamped scalar is never a multiple of the group order (it has bit 254
         // set, is divisible by 8 and is below 8 times the order), so the result is never the identity and 1 - y is invertible.

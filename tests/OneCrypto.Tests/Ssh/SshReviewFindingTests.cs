@@ -146,7 +146,6 @@ public class SshReviewFindingTests
     [Theory]
     [InlineData("explicit key under another name")]
     [InlineData("explicit key that is no key")]
-    [InlineData("key id that is not UTF-8")]
     [InlineData("key id with a NUL inside")]
     [InlineData("comment with a NUL inside")]
     [InlineData("extension name with a NUL")]
@@ -158,7 +157,6 @@ public class SshReviewFindingTests
         {
             "explicit key under another name" => List(Section(2, Wire(Renamed(SshFixtures.Public("rsa"), "rsa-sha2-256")))),
             "explicit key that is no key" => List(Section(2, Wire("garbage"u8.ToArray()))),
-            "key id that is not UTF-8" => List(CaSection(blob, 0x23, Wire(new byte[] { 0xe9 }))),
             "key id with a NUL inside" => List(CaSection(blob, 0x23, Wire("a\0b"))),
             "comment with a NUL inside" =>
                 Raw("SSHKRL\n\0"u8.ToArray(), [0, 0, 0, 1], new byte[24], Wire(Array.Empty<byte>(), "a\0b"u8.ToArray())),

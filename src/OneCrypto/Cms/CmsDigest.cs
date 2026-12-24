@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using RecursiveAI.OneCrypto.Asn1;
 using RecursiveAI.OneCrypto.Primitives;
+using RecursiveAI.OneCrypto.Primitives.Fallback;
 using RecursiveAI.OneCrypto.Wire.Cms;
 
 namespace RecursiveAI.OneCrypto;
@@ -14,6 +15,8 @@ internal sealed class CmsDigest : IDisposable
     private readonly IncrementalHash? _hash;
     private readonly Shake256? _shake;
     private MemoryStream? _shakeFallback;
+    private KeccakXof _sponge;
+    private int _spongeLength;
 
     private CmsDigest(IncrementalHash? hash, Shake256? shake, MemoryStream? fallback)
     {
@@ -50,6 +53,25 @@ internal sealed class CmsDigest : IDisposable
         return true;
     }
 
+    /// <summary>As <see cref="TryCreate"/>, computing SHA-3 with the library's own sponge where the platform has none (macOS, older Windows).</summary>
+    public static bool TryCreateAnywhere(string oid, out CmsDigest? digest)
+    {
+        if (TryCreate(oid, out digest))
+        {
+            return true;
+        }
+
+        digest = Sponge(oid);
+        return digest is not null;
+    }
+
+    // FIPS 202 §6.1: SHA-3 is the sponge with domain suffix 0x06 and a capacity of twice the output. Null for any other algorithm.
+    internal static CmsDigest? Sponge(string oid)
+    {
+        int length = oid switch { KnownOids.Sha3256 => 32, KnownOids.Sha3384 => 48, KnownOids.Sha3512 => 64, _ => 0 };
+        return length == 0 ? null : new CmsDigest(null, null, null) { _sponge = new KeccakXof(200 - (2 * length), 0x06), _spongeLength = length };
+    }
+
     public static bool TryHash(string oid, ReadOnlySpan<byte> data, out byte[] hash)
     {
         hash = [];
@@ -73,6 +95,10 @@ internal sealed class CmsDigest : IDisposable
         {
             _hash.AppendData(data);
         }
+        else if (_spongeLength > 0)
+        {
+            _sponge.Absorb(data);
+        }
         else if (_shake is not null)
         {
             _shake.AppendData(data);
@@ -94,6 +120,14 @@ internal sealed class CmsDigest : IDisposable
         if (_hash is not null)
         {
             return _hash.GetHashAndReset();
+        }
+
+        if (_spongeLength > 0)
+        {
+            var digest = new byte[_spongeLength];
+            _sponge.Squeeze(digest);
+            _sponge = new KeccakXof(200 - (2 * _spongeLength), 0x06);
+            return digest;
         }
 
         if (_shake is not null)

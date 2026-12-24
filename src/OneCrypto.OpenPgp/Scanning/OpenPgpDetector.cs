@@ -39,7 +39,7 @@ public sealed class OpenPgpDetector : IAssetDetector
 
         byte[] data;
         string armorLabel = string.Empty;
-        if (head.IndexOf("-----BEGIN PGP "u8) is int at and >= 0 && at < 2048)
+        if (!Fixing.SignerVouching.IsBinaryAsn1(head) && head.IndexOf("-----BEGIN PGP "u8) is int at and >= 0 && at < 2048)
         {
             if (!item.TryRead(context.Options.MaxReadBytes, out byte[] text))
             {

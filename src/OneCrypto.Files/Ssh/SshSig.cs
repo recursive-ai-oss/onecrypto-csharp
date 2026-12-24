@@ -83,6 +83,11 @@ public sealed class SshSignature
 
         SshPublicKey key = SshPublicKey.Parse(r.ReadString());
         string ns = Encoding.UTF8.GetString(r.ReadString());
+        if (ns.Length == 0)
+        {
+            throw new SshParseException("SSH signature", SshError.InvalidValue, "the namespace is empty (PROTOCOL.sshsig §2)");
+        }
+
         byte[] reserved = r.ReadString().ToArray();
         string hash = r.ReadAscii();
         byte[] sig = r.ReadString().ToArray();

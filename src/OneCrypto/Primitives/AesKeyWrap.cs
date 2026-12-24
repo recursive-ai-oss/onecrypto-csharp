@@ -146,7 +146,7 @@ public sealed class AesKeyWrap : IDisposable
             }
         }
 
-        // RFC 3394 §2.2.2: the integrity check is that A equals the initial value; the comparison is constant-time.
+        // RFC 3394 §2.2.2: the integrity check is that A equals the initial value; the comparison is CryptographicOperations.FixedTimeEquals.
         bool valid = CryptographicOperations.FixedTimeEquals(a, DefaultIv);
         CryptographicOperations.ZeroMemory(a);
         CryptographicOperations.ZeroMemory(block);

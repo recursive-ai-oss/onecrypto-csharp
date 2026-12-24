@@ -91,10 +91,13 @@ public class QualificationTests
     private static TrustedListSet Lists(string provider, params (string Status, string Start, string Extensions)[] states) =>
         Lists(provider, "2027-01-01", states);
 
-    private static TrustedListSet Lists(string provider, string lotlNextUpdate, params (string Status, string Start, string Extensions)[] states)
+    private static TrustedListSet Lists(string provider, string lotlNextUpdate, params (string Status, string Start, string Extensions)[] states) =>
+        Load(SyntheticTl.List(provider, QcCa.Value.Certificate, states), lotlNextUpdate);
+
+    private static TrustedListSet Load(string list, string lotlNextUpdate = "2027-01-01")
     {
         byte[] lotl = System.Text.Encoding.UTF8.GetBytes(SyntheticTl.Lotl("https://tl.example.test/xx.xml", Kit.Root.Certificate).Replace("2027-01-01", lotlNextUpdate, StringComparison.Ordinal));
-        byte[] tl = System.Text.Encoding.UTF8.GetBytes(SyntheticTl.List(provider, QcCa.Value.Certificate, states));
+        byte[] tl = System.Text.Encoding.UTF8.GetBytes(list);
         var pins = new PinnedHashVerifier();
         pins.Pin(lotl);
         pins.Pin(tl);
@@ -167,7 +170,7 @@ public class QualificationTests
         string policy = policyOid is null ? string.Empty : $"<q:PolicySet><q:PolicyIdentifier><Identifier xmlns=\"http://uri.etsi.org/01903/v1.3.2#\">urn:oid:{policyOid}</Identifier></q:PolicyIdentifier></q:PolicySet>";
         return $"""
             <Extension Critical="false"><q:Qualifications><q:QualificationElement><q:Qualifiers><q:Qualifier uri="{qualifier}"/></q:Qualifiers>
-            <q:CriteriaList assert="{assert}">{policy}<q:otherCriteriaList><CertSubjectDNAttribute><AttributeOID><Identifier>urn:oid:2.5.4.65</Identifier></AttributeOID></CertSubjectDNAttribute></q:otherCriteriaList></q:CriteriaList>
+            <q:CriteriaList assert="{assert}">{policy}<q:otherCriteriaList><LaterCriterion/></q:otherCriteriaList></q:CriteriaList>
             </q:QualificationElement></q:Qualifications></Extension>
             """;
     }
@@ -448,5 +451,76 @@ public class QualificationTests
 
         SignatureValidationInput broken = Signature(cert, key, "doc"u8.ToArray(), [QcCa.Value.Certificate]);
         Assert.Equal(SignatureQualificationLevel.NotValid, Qualifier.Conclude(SignatureValidator.Validate(broken, policy, At(2025, 12, 5)), lists).Level);
+    }
+
+    private static string AllThree => SyntheticTl.Asi(TrustedListUris.ForESignatures) + SyntheticTl.Asi(TrustedListUris.ForESeals) + SyntheticTl.Asi(TrustedListUris.ForWebSiteAuthentication);
+
+    // TS 119 615 PRO-4.4.4-33 a and b.
+    [Theory]
+    [InlineData(QcStatements.QcTypeEseal)]
+    [InlineData(QcStatements.QcTypeWeb)]
+    public void BeforeJuly2016ThereIsNoQualifiedSealOrWebsiteCertificate(string type)
+    {
+        TrustedListSet lists = Lists("Test Trust Services", ("granted", "2010-01-01T00:00:00Z", AllThree));
+        Certificate old = EndEntity(true, [type], false, notBefore: At(2015, 6, 1));
+        CertificateQualification q = Qualifier.Determine(old, lists, At(2016, 1, 1));
+        Assert.Equal(QualificationStatus.NotQualified, q.ForESeal);
+        Assert.Equal(QualificationStatus.NotQualified, q.ForWebSiteAuthentication);
+        Assert.Contains("not qualified", q.QscdBasis, StringComparison.Ordinal);
+    }
+
+    // TS 119 615 PRO-4.5.4-04: the qualifiers of the services for the purpose confirmed.
+    [Fact]
+    public void AWebsiteServiceSaysNothingAboutTheDeviceOfASignatureCertificate()
+    {
+        // Two services of one provider for the same CA: the signature one is silent about the device, the website one claims it.
+        static string Service(string asi, string qualifiers) => SyntheticTl.List("Test Trust Services", QcCa.Value.Certificate, ("granted", "2016-07-01T00:00:00Z", Granted(asi, qualifiers)));
+        string web = Service(TrustedListUris.ForWebSiteAuthentication, SyntheticTl.Qual(QcPolicy, TrustedListUris.QcWithQscd));
+        int from = web.IndexOf("<TSPService>", StringComparison.Ordinal), to = web.IndexOf("</TSPServices>", StringComparison.Ordinal);
+        TrustedListSet lists = Load(Service(TrustedListUris.ForESignatures, string.Empty).Replace("</TSPServices>", web[from..to] + "</TSPServices>", StringComparison.Ordinal));
+        CertificateQualification q = Judged(lists);
+        Assert.Equal(QualificationStatus.Qualified, q.ForESignature);
+        Assert.False(q.IsQscd, q.QscdBasis);
+    }
+
+    private static CertificateQualification Judged(TrustedListSet lists) => Qualifier.Determine(EndEntity(true, [QcStatements.QcTypeEsign], false), lists, T);
+
+    [Theory]
+    [InlineData("false", true)]
+    [InlineData("true", false)]
+    public void AnUnknownQualifierIsNamedAndACriticalOneLeavesTheDeviceUnconfirmed(string critical, bool qscd)
+    {
+        string element = SyntheticTl.Qual(QcPolicy, TrustedListUris.QcWithQscd, "http://uri.etsi.org/TrstSvc/TrustedList/SvcInfoExt/QCLater")
+            .Replace("Critical=\"false\"", "Critical=\"" + critical + "\"", StringComparison.Ordinal);
+        CertificateQualification q = Judged(Lists("Test Trust Services", ("granted", "2016-07-01T00:00:00Z", Granted(TrustedListUris.ForESignatures, element))));
+        Assert.Equal(qscd, q.IsQscd);
+        Assert.Contains(q.Notes, static n => n.Contains("Unknown", StringComparison.Ordinal));
+    }
+
+    private static string OtherCriterion(string body) => Criteria("all", "<q:otherCriteriaList>" + body + "</q:otherCriteriaList>");
+
+    // TS 119 612 §5.5.9.2.2.3; the element carries NotQualified, so NotQualified means its criterion was met.
+    [Theory]
+    [InlineData("CertSubjectDNAttribute", "AttributeOID", "2.5.4.3", QualificationStatus.NotQualified)]
+    [InlineData("CertSubjectDNAttribute", "AttributeOID", "2.5.4.65", QualificationStatus.Qualified)]
+    [InlineData("ExtendedKeyUsage", "KeyPurposeId", "1.3.6.1.5.5.7.3.4", QualificationStatus.NotQualified)]
+    [InlineData("ExtendedKeyUsage", "KeyPurposeId", "1.3.6.1.5.5.7.3.1", QualificationStatus.Qualified)]
+    public void SubjectAttributeAndKeyPurposeCriteriaAreEvaluated(string element, string item, string oid, QualificationStatus expected)
+    {
+        CertificateQualification q = Judged(Lists("Test Trust Services", ("granted", "2016-07-01T00:00:00Z", Granted(TrustedListUris.ForESignatures,
+            OtherCriterion($"<{element}><{item}><Identifier>urn:oid:{oid}</Identifier></{item}></{element}>")))));
+        Assert.Equal(expected, q.ForESignature);
+    }
+
+    [Fact]
+    public void AListBeyondTheLimitIsNamedAsLeftOut()
+    {
+        byte[] lotl = System.Text.Encoding.UTF8.GetBytes(SyntheticTl.Lotl("https://tl.example.test/xx.xml", Kit.Root.Certificate));
+        var pins = new PinnedHashVerifier();
+        pins.Pin(lotl);
+        TrustedListSet lists = TrustedListSet.Load(lotl, new Dictionary<string, ReadOnlyMemory<byte>>(), new TrustedListOptions { ListOfListsSigners = [Kit.Root.Certificate], Verifier = pins, MaxLists = 0 });
+        TrustedListEntry left = Assert.Single(lists.MemberLists);
+        Assert.False(left.Used);
+        Assert.Contains("MaxLists", left.Problem, StringComparison.Ordinal);
     }
 }

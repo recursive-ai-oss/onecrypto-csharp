@@ -92,8 +92,12 @@ internal static class SignatureChecker
         }
     }
 
-    internal static PgpSignatureResult Check(SignaturePacket sig, byte[]? digest, IReadOnlyList<PgpCertificate> certificates, CryptoPolicy policy, DateTimeOffset now)
+    internal static PgpSignatureResult Check(SignaturePacket sig, byte[]? digest, IReadOnlyList<PgpCertificate> certificates, CryptoPolicy policy, DateTimeOffset now,
+        IReadOnlyList<byte[]>? openedFor = null, bool acceptUnintended = false,
+        PgpCertificateSet? given = null)
     {
+        // Keys are found in the certificates to verify with, and judged with every certificate the call was given.
+        given ??= new PgpCertificateSet(certificates);
         var reasons = new List<string>();
         List<PgpKey> candidates = Find(sig, certificates);
         bool hinted = candidates.Count > 0;
@@ -154,7 +158,7 @@ internal static class SignatureChecker
         foreach (PgpKey k in candidates)
         {
             tried = k;
-            PgpKeyState state = k.Evaluate(at, out _, certificates);
+            PgpKeyState state = given.Judged(k).Evaluate(at, out _, given);
             if (!state.IsValid)
             {
                 reasons.Add(state.Reason ?? "The key was not valid when the signature was made.");
@@ -220,13 +224,25 @@ internal static class SignatureChecker
                 return new PgpSignatureResult(sig, PgpSignatureStatus.KeyNotValid, k, hashDecision, reasons);
             }
 
+            bool unintended = !MeantFor(sig, openedFor);
+            if (unintended)
+            {
+                reasons.Add(openedFor is null
+                    ? "The signature verifies, but it names its intended recipients and was not read from a message encrypted to one of them (RFC 9580 §5.2.3.36)."
+                    : "The signature verifies, but it was made for someone else: the key that opened this message is not among the intended recipients it names (RFC 9580 §5.2.3.36).");
+                if (!acceptUnintended)
+                {
+                    return new PgpSignatureResult(sig, PgpSignatureStatus.Rejected, k, hashDecision, reasons) { NotIntendedRecipient = true };
+                }
+            }
+
             if (policy.PostQuantum != PostQuantumMode.Off && policy.FlagQuantumVulnerable && !IsPostQuantumSignature(k.Algorithm))
             {
                 // The verdict stays valid: the note says a large quantum computer could forge this kind of signature (NIST IR 8547 §4; rule key.quantum-vulnerable).
                 reasons.Add("key.quantum-vulnerable: the signing key's algorithm is broken by a large quantum computer; a post-quantum or hybrid signature is not.");
             }
 
-            return new PgpSignatureResult(sig, PgpSignatureStatus.Valid, k, hashDecision, reasons);
+            return new PgpSignatureResult(sig, PgpSignatureStatus.Valid, k, hashDecision, reasons) { NotIntendedRecipient = unintended };
         }
 
         if (!hinted)
@@ -242,6 +258,15 @@ internal static class SignatureChecker
         }
 
         return new PgpSignatureResult(sig, worst, tried, hashDecision, reasons);
+    }
+
+    // RFC 9580 §5.2.3.36: with Intended Recipient Fingerprint subpackets, the signature holds only inside encryption to one of the named primary keys or their
+    // subkeys. Only the hashed area counts: what is outside it is not the signer's statement.
+    internal static bool MeantFor(SignaturePacket sig, IReadOnlyList<byte[]>? openedFor)
+    {
+        var named = sig.HashedSubpackets.FindAll(SubpacketType.IntendedRecipientFingerprint).ToList();
+        return named.Count == 0
+            || (openedFor is not null && named.Any(s => s.Data.Length > 1 && openedFor.Any(f => s.Data.Span[1..].SequenceEqual(f))));
     }
 
     /// <summary>The RFC 9980 signature algorithms: the ML-DSA composites hold a post-quantum component, SLH-DSA is post-quantum alone.</summary>

@@ -8,7 +8,7 @@ namespace RecursiveAI.OneCrypto.Primitives.Fallback;
 /// RSA signature verification (RFC 8017 section 8: RSASSA-PKCS1-v1_5 and RSASSA-PSS) for platforms whose cryptography cannot do it
 /// (the browser) and for PSS parameter sets the platform cannot express (a salt length other than the digest size, or a mask
 /// function hash that differs from the message hash). Verify-only: the modulus, the exponent, the digest and the signature are all
-/// public, so it uses <see cref="BigInteger"/> and makes no constant-time claim. There is no signing or decryption here, and
+/// public, so it uses <see cref="BigInteger"/> and makes no claim about its timing. There is no signing or decryption here, and
 /// none will be.
 /// </summary>
 internal static class RsaVerifier

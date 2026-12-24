@@ -167,10 +167,24 @@ public class AsicCoverageTests
         {
             AsicReport report = await Check(c, CadesVerdict.Indeterminate, uncovered);
             Assert.Contains(report.Findings, static f => f.Issue == AsicIssue.NoSignatureFile && !f.Fatal);
-            Assert.Empty(report.UncoveredDataObjects);
+            // Nobody has signed the file, so it is listed.
+            Assert.Equal(["a.txt"], report.UncoveredDataObjects);
         }
 
-        await Check(c, CadesVerdict.Valid, stampOnly: true);
+        Assert.Empty((await Check(c, CadesVerdict.Valid, stampOnly: true)).UncoveredDataObjects);
+    }
+
+    [Fact]
+    public async Task AcceptedTimeStampsLeaveOnlyTheFilesTheyDoNotCoverListed()
+    {
+        AsicContainer c = await Stamp(new AsicContainer([new("mimetype", System.Text.Encoding.ASCII.GetBytes(AsicContainer.ExtendedMimeType)), new("a.txt", s_a), new("b.txt", s_b)]), "a.txt");
+        Assert.Equal(["a.txt", "b.txt"], (await Check(c, CadesVerdict.Indeterminate)).UncoveredDataObjects);
+        Assert.Equal(["b.txt"], (await Check(c, CadesVerdict.Indeterminate, stampOnly: true)).UncoveredDataObjects);
+
+        // A time-stamp that is not found valid (here its authority is not trusted) covers nothing.
+        AsicReport untrusted = await AsicVerifier.VerifyAsync(c.Write(), new AsicVerifyOptions { ReferenceTime = s_cades.Now.AddDays(1), AllowTimeStampOnly = true });
+        Assert.NotEqual(CadesVerdict.Valid, untrusted.Verdict);
+        Assert.Equal(["a.txt", "b.txt"], untrusted.UncoveredDataObjects);
     }
 
     [Fact]

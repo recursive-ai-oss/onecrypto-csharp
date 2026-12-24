@@ -343,7 +343,7 @@ public sealed class HkpIndex
     /// <summary>The number of certificates the <c>info</c> record claims, if any. It is the server's claim and may not match <see cref="Entries"/>.</summary>
     public int? DeclaredCount { get; }
 
-    /// <summary>True when records were dropped because of <see cref="MaxEntries"/> or <see cref="MaxUserIdsPerEntry"/>.</summary>
+    /// <summary>True when records were dropped because of <see cref="MaxEntries"/> or <see cref="MaxUserIdsPerEntry"/>, or a line was longer than 65,536 characters.</summary>
     public bool Truncated { get; }
 
     /// <summary>Reads an index. Never throws.</summary>
@@ -395,6 +395,13 @@ public sealed class HkpIndex
         {
             if (raw.Length > MaxLineLength)
             {
+                truncated = true;
+                if (raw.StartsWith("pub:", StringComparison.Ordinal))
+                {
+                    // The user ids that follow belong to the dropped record, not to the one before.
+                    Flush();
+                }
+
                 continue;
             }
 

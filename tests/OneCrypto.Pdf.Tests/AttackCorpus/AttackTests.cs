@@ -315,7 +315,7 @@ public class AttackTests
         using var editable = Shadow.Open(file, new PdfOpenOptions { AllowEditing = true });
         ((PdfDictionary)editable.GetObject(11)!).SetEntry("BaseFont", new PdfName("Symbol"));
         using var ms = new MemoryStream();
-        editable.SaveIncremental(ms);
+        editable.SaveIncremental(ms, Shadow.Forging);
         PdfSignatureVerification v = AssertModified(ms.ToArray());
         Assert.Contains(v.Changes, static c => c.ObjectNumber == 11 && !c.Allowed);
     }
@@ -526,7 +526,7 @@ public class AttackTests
         using var editable = Shadow.Open(file, new PdfOpenOptions { AllowEditing = true });
         editable.Form!.FindField("Name")!.SetValue("Pay 9999");
         using var ms = new MemoryStream();
-        editable.SaveIncremental(ms);
+        editable.SaveIncremental(ms, Shadow.Forging);
         PdfSignatureVerification v = Check(ms.ToArray());
         AssertNotChecked(v, PdfChangeCategory.FormFieldValue);
 
@@ -542,7 +542,7 @@ public class AttackTests
         using var editable = Shadow.Open(file, new PdfOpenOptions { AllowEditing = true });
         editable.Form!.FindField("Name")!.SetValue("Pay 9999");
         using var ms = new MemoryStream();
-        editable.SaveIncremental(ms);
+        editable.SaveIncremental(ms, Shadow.Forging);
         PdfSignatureVerification v = Check(ms.ToArray());
         AssertRejected(v);
         Assert.Contains(v.Changes, static c => c.Category == PdfChangeCategory.FormFieldValue && !c.Allowed);

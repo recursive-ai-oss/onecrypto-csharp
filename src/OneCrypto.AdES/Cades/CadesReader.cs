@@ -66,7 +66,7 @@ public static class CadesReader
     /// A detached signature without its content gets a reference with <see cref="SignedDataReference.UnresolvedReason"/> set, never a guessed digest.
     /// </summary>
     /// <param name="cms">The message.</param>
-    /// <param name="detachedContent">The signed data of a detached signature, or empty.</param>
+    /// <param name="detachedContent">The signed data of a detached signature. The default value means none; an empty array is an empty file.</param>
     public static IReadOnlyList<SignatureValidationInput> ToValidationInputs(SignedData cms, ReadOnlyMemory<byte> detachedContent = default) =>
         ToValidationInputs(cms, new DetachedContent(detachedContent, null));
 
@@ -222,6 +222,8 @@ public static class CadesReader
             AddTimeStamps(cms, si, detached, stamps, candidates, findings);
         }
 
+        NoteUnchecked(si, counter, findings);
+
         var attributes = new List<SignatureProperty>();
         foreach (CmsAttributeEntry a in si.SignedAttributes ?? [])
         {
@@ -275,6 +277,27 @@ public static class CadesReader
             CounterSignatures = counters,
             FormatFindings = findings,
         };
+    }
+
+    // The unsigned attributes that are read and evaluated. Any other, older archive time-stamps among them (RFC 5126 §6.4), is named in the result as not checked,
+    // as are the time-stamps of a countersignature.
+    private static void NoteUnchecked(SignerInfo si, bool counter, List<FormatFinding> findings)
+    {
+        foreach (string oid in (si.UnsignedAttributes ?? []).Select(static a => a.Oid).Distinct())
+        {
+            bool read = oid is CmsOids.Countersignature or CadesOids.CertificateValues or CadesOids.RevocationValues
+                || (!counter && oid is CmsOids.SignatureTimeStampToken or CadesOids.ArchiveTimeStampV3);
+            if (!read)
+            {
+                string what = oid switch
+                {
+                    "1.2.840.113549.1.9.16.2.27" or "1.2.840.113549.1.9.16.2.48" => "an older form of archive time-stamp",
+                    CmsOids.SignatureTimeStampToken or CadesOids.ArchiveTimeStampV3 => "a time-stamp on a countersignature",
+                    _ => "an unsigned attribute",
+                };
+                findings.Add(new FormatFinding("not-checked", $"The signature carries {what} ({oid}) that was not checked.", "ETSI EN 319 122-1 §5", Fatal: false));
+            }
+        }
     }
 
     // Stands for a countersignature that cannot be read, so that the report lists it as not passed.
@@ -588,8 +611,8 @@ internal readonly struct DetachedContent(ReadOnlyMemory<byte> bytes, IReadOnlyDi
 
     internal const string Differs = "The message carries content of its own, which differs from the content supplied (RFC 5652 §5.2).";
 
-    // No bytes and no digests reads as nothing supplied, unless the caller knows it supplied an empty file.
-    internal bool Supplied => supplied || !Bytes.IsEmpty || Digests is not null;
+    // The default value reads as nothing supplied; anything else, an empty array included, is content: an empty file.
+    internal bool Supplied => supplied || !Bytes.Equals(default(ReadOnlyMemory<byte>)) || Digests is not null;
 
     /// <summary>Whether <paramref name="embedded"/> is the content supplied.</summary>
     internal bool Matches(ReadOnlyMemory<byte> embedded) => Digests is null

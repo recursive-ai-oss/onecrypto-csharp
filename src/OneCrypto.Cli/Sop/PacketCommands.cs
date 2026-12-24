@@ -1,3 +1,4 @@
+using RecursiveAI.OneCrypto.OpenPgp;
 using RecursiveAI.OneCrypto.OpenPgp.Packets;
 
 namespace RecursiveAI.OneCrypto.Cli.Sop;
@@ -130,7 +131,7 @@ internal static class PacketCommands
             Stream target = armor ?? output;
             foreach (TransferableKey key in keys)
             {
-                key.ToPublic().WriteTo(target);
+                target.Write(PgpCertificate.FromTransferable(key).ExportPublic());
             }
 
             armor?.Complete();

@@ -96,7 +96,7 @@ internal sealed class ScalarField
         CondSubtract(t, carry, r);
     }
 
-    /// <summary>r = t - N when the (n+1)-limb value (top:t) is at least N, else t. Constant time.</summary>
+    /// <summary>r = t - N when the (n+1)-limb value (top:t) is at least N, else t. Selects with a mask, without a branch.</summary>
     private void CondSubtract(ReadOnlySpan<ulong> t, ulong top, Span<ulong> r)
     {
         int n = _n;

@@ -73,6 +73,71 @@ public class Pkcs12Tests
         }
     }
 
+    // RFC 7292 §4.1 and §4.2: a plain keyBag inside an EncryptedData safe is protected by that safe.
+    private static Pkcs12File PlainBagInEncryptedSafe(PrivateKeyInfo key, string password)
+    {
+        var bags = new Asn1Writer();
+        bags.PushSequence();
+        bags.PushSequence();
+        bags.WriteObjectIdentifier("1.2.840.113549.1.12.10.1.1");
+        bags.PushConstructed(Asn1Tag.Context(0, true));
+        bags.WriteEncodedValue(key.Encoded);
+        bags.Pop();
+        bags.Pop();
+        bags.Pop();
+        byte[] encrypted = Pbe.EncryptPbes2(bags.Encode(), password, Fast.Encryption, out byte[] algorithm);
+
+        var safe = new Asn1Writer();
+        safe.PushSequence();
+        safe.PushSequence();
+        safe.WriteObjectIdentifier("1.2.840.113549.1.7.6");
+        safe.PushConstructed(Asn1Tag.Context(0, true));
+        safe.PushSequence();
+        safe.WriteInteger(0);
+        safe.PushSequence();
+        safe.WriteObjectIdentifier("1.2.840.113549.1.7.1");
+        safe.WriteEncodedValue(algorithm);
+        safe.WriteOctetString(encrypted, Asn1Tag.Context(0));
+        safe.Pop();
+        safe.Pop();
+        safe.Pop();
+        safe.Pop();
+        safe.Pop();
+
+        var pfx = new Asn1Writer();
+        pfx.PushSequence();
+        pfx.WriteInteger(3);
+        pfx.PushSequence();
+        pfx.WriteObjectIdentifier("1.2.840.113549.1.7.1");
+        pfx.PushConstructed(Asn1Tag.Context(0, true));
+        pfx.WriteOctetString(safe.Encode());
+        pfx.Pop();
+        pfx.Pop();
+        pfx.Pop();
+        return Pkcs12File.Parse(pfx.Encode());
+    }
+
+    [Fact]
+    public void AKeyProtectedByItsSafeIsSavedEncrypted()
+    {
+        (PrivateKeyInfo key, _, X509Certificate2 bcl) = Pki(true);
+        using (key)
+        using (bcl)
+        {
+            using Pkcs12Contents loaded = PlainBagInEncryptedSafe(key, "pw").Open("pw", requireMac: false);
+            Assert.Equal(Pkcs12BagKind.Key, Assert.Single(loaded.Bags).Kind);
+            Pkcs12File saved = Pkcs12File.Create(loaded.Bags, "pw", Fast);
+            Assert.Equal(-1, saved.Encoded.Span.IndexOf(key.Encoded));
+            using Pkcs12Contents back = saved.Open("pw");
+            Assert.Equal(Pkcs12BagKind.ShroudedKey, Assert.Single(back.Bags).Kind);
+            Assert.True(key.Encoded.SequenceEqual(back.PrivateKeys[0].Encoded));
+
+            // A bag the caller asks to have written unencrypted still is.
+            Pkcs12File plain = Pkcs12File.Create([Pkcs12Bag.ForPrivateKey(key, shrouded: false)], "pw", Fast);
+            Assert.NotEqual(-1, plain.Encoded.Span.IndexOf(key.Encoded));
+        }
+    }
+
     [Fact]
     public void TamperingFailsClosed()
     {

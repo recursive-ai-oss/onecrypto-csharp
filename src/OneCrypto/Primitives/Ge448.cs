@@ -203,7 +203,7 @@ internal static class Ge448Ops
     }
 
     /// <summary>
-    /// [scalar]B for a 56-byte little-endian scalar below the group order, constant time: 112 signed 4-bit digits, each
+    /// [scalar]B for a 56-byte little-endian scalar below the group order: 112 signed 4-bit digits, each
     /// selecting its table entry by scanning every entry with masks; the sequence of group operations is the same for every scalar.
     /// </summary>
     public static Ge448 ScalarMultBase(ReadOnlySpan<byte> scalar)

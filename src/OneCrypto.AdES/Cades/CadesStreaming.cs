@@ -9,32 +9,24 @@ internal static class CadesStreaming
 
     internal static async ValueTask<Dictionary<HashAlgorithmName, byte[]>> HashAsync(Stream content, IEnumerable<HashAlgorithmName> algorithms, CancellationToken ct)
     {
-        var hashes = new Dictionary<HashAlgorithmName, IncrementalHash>();
+        Dictionary<HashAlgorithmName, CmsDigest> hashes = AdesDigest.Incremental(algorithms);
         try
         {
-            foreach (HashAlgorithmName a in algorithms)
-            {
-                if (!hashes.ContainsKey(a))
-                {
-                    hashes[a] = IncrementalHash.CreateHash(a);
-                }
-            }
-
             byte[] buffer = new byte[Chunk];
             int n;
             while ((n = await content.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
             {
-                foreach (IncrementalHash h in hashes.Values)
+                foreach (CmsDigest h in hashes.Values)
                 {
-                    h.AppendData(buffer, 0, n);
+                    h.Append(buffer.AsSpan(0, n));
                 }
             }
 
-            return hashes.ToDictionary(static p => p.Key, static p => p.Value.GetHashAndReset());
+            return hashes.ToDictionary(static p => p.Key, static p => p.Value.Finish());
         }
         finally
         {
-            foreach (IncrementalHash h in hashes.Values)
+            foreach (CmsDigest h in hashes.Values)
             {
                 h.Dispose();
             }

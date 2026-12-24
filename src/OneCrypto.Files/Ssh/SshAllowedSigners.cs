@@ -104,13 +104,19 @@ public sealed class SshAllowedSigners
 
     private static List<string> SplitFields(string line)
     {
-        // Whitespace separates fields except inside double quotes.
+        // Whitespace separates fields except inside double quotes. After the principals, \" is a quote inside a value and
+        // does not start or end a quoted string; in the principals field a backslash has no such meaning.
         var fields = new List<string>();
         var cur = new System.Text.StringBuilder();
         bool quote = false;
-        foreach (char c in line)
+        for (int n = 0; n < line.Length; n++)
         {
-            if (c == '"')
+            char c = line[n];
+            if (fields.Count > 0 && IsEscapedQuote(line, n))
+            {
+                cur.Append(c).Append(line[++n]);
+            }
+            else if (c == '"')
             {
                 quote = !quote;
                 cur.Append(c);
@@ -121,6 +127,13 @@ public sealed class SshAllowedSigners
                 {
                     fields.Add(cur.ToString());
                     cur.Clear();
+
+                    // What follows the key is a comment, in which a quote is an ordinary character (ssh-keygen(1) ALLOWED SIGNERS).
+                    if (fields.Count >= 3 && IsKeyType(fields[^2]))
+                    {
+                        fields.AddRange(line[(n + 1)..].Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries));
+                        return fields;
+                    }
                 }
             }
             else
@@ -147,9 +160,14 @@ public sealed class SshAllowedSigners
         var parts = new List<string>();
         var cur = new System.Text.StringBuilder();
         bool quote = false;
-        foreach (char c in s)
+        for (int n = 0; n < s.Length; n++)
         {
-            if (c == '"')
+            char c = s[n];
+            if (IsEscapedQuote(s, n))
+            {
+                cur.Append(c).Append(s[++n]);
+            }
+            else if (c == '"')
             {
                 quote = !quote;
                 cur.Append(c);
@@ -167,6 +185,35 @@ public sealed class SshAllowedSigners
 
         parts.Add(cur.ToString());
         return parts;
+    }
+
+    private static bool IsEscapedQuote(string s, int i) => s[i] == '\\' && i + 1 < s.Length && s[i + 1] == '"';
+
+    // A value is either quoted as a whole, with any quote inside it escaped, or holds no quote at all.
+    private static string Unquote(string value)
+    {
+        if (!value.Contains('"', StringComparison.Ordinal))
+        {
+            return value;
+        }
+
+        bool quoted = value.Length >= 2 && value[0] == '"' && value[^1] == '"';
+        for (int i = 1; quoted && i < value.Length - 1; i++)
+        {
+            if (IsEscapedQuote(value, i))
+            {
+                i++;
+                quoted = i < value.Length - 1;
+            }
+            else
+            {
+                quoted = value[i] != '"';
+            }
+        }
+
+        return quoted
+            ? value[1..^1].Replace("\\\"", "\"", StringComparison.Ordinal)
+            : throw new SshParseException("allowed_signers", SshError.InvalidValue, "an option value is not one quoted string");
     }
 
     private static SshAllowedSignersEntry ParseLine(string line, TimeZoneInfo zone)
@@ -194,7 +241,7 @@ public sealed class SshAllowedSigners
             {
                 int eq = opt.IndexOf('=', StringComparison.Ordinal);
                 string name = (eq < 0 ? opt : opt[..eq]).ToLowerInvariant();
-                string value = eq < 0 ? string.Empty : opt[(eq + 1)..].Trim('"');
+                string value = eq < 0 ? string.Empty : Unquote(opt[(eq + 1)..]);
                 switch (name)
                 {
                     case "cert-authority":

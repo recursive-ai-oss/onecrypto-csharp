@@ -103,6 +103,7 @@ public static class PdfEtsiValidation
             .. document.GetSignatures().Select(s => new PadesSignatureView
             {
                 FieldName = s.FieldName,
+                OwnMaterial = dss.VriFor(s.Contents.ToArray()) is { } vri ? Material(vri) : null,
                 SubFilter = s.SubFilter ?? string.Empty,
                 Contents = s.Contents,
                 OpenSignedData = s.OpenSignedData,
@@ -121,6 +122,12 @@ public static class PdfEtsiValidation
             }),
         ];
     }
+
+    private static ValidationMaterial Material(DssStore store) => new()
+    {
+        Certificates = [.. store.Certificates.Select(static c => c.Value)],
+        Revocation = new RevocationData { Crls = [.. store.Crls.Select(static c => c.Value)], OcspResponses = [.. store.Ocsp.Select(static o => o.Value)] },
+    };
 
     private static PdfEtsiReport Validate(PdfDocument document, IEnumerable<Certificate> trusted, TrustedListSet? lists, CryptoPolicy? policy, DateTimeOffset at)
     {

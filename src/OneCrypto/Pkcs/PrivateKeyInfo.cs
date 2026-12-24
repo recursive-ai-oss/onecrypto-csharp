@@ -23,6 +23,8 @@ public sealed partial class PrivateKeyInfo : IDisposable
     private readonly byte[] _publicKeyBits;
     private readonly byte[][] _attributes;
 
+    private bool _unknownCurve;
+
     private PrivateKeyInfo(PinnedSecret encoded, int version, AlgorithmIdentifier algorithm, int keyOffset, int keyLength, byte[] publicKeyBits, byte[][] attributes)
     {
         _encoded = encoded;
@@ -69,7 +71,11 @@ public sealed partial class PrivateKeyInfo : IDisposable
 
     // ---- parsing ----
 
-    /// <summary>Reads a PrivateKeyInfo or OneAsymmetricKey (BER is accepted; the bytes are kept as received).</summary>
+    /// <summary>Reads a PrivateKeyInfo or OneAsymmetricKey (BER is accepted; the bytes are kept as received).
+    /// An EC key whose curve is written as explicit parameters (RFC 3279 §2.3.5) that are exactly those of P-256, P-384 or P-521
+    /// is the exception: it is read as that named curve, and <see cref="Encoded"/> holds it with the curve's identifier. With any
+    /// other explicit parameters the key is read, <see cref="CurveOid"/> does not name it from them, and the methods that would
+    /// use it throw <see cref="PkcsParseException"/> (<see cref="PkcsError.Unsupported"/>).</summary>
     /// <param name="encoded">The encoding. The caller keeps ownership of the span and should zero it if it holds a secret.</param>
     /// <param name="limits">Limits; null for <see cref="PkcsLimits.Default"/>.</param>
     /// <exception cref="PkcsParseException">The input is not a PrivateKeyInfo.</exception>
@@ -142,7 +148,22 @@ public sealed partial class PrivateKeyInfo : IDisposable
             }
 
             s.ThrowIfNotEmpty();
-            return new PrivateKeyInfo(secret, version, alg, offset, key.Length, pub, [.. attrs]);
+            bool unknownCurve = false;
+            if (alg.Oid == KnownOids.EcPublicKey && ExplicitEcParameters.Inspect(alg.Parameters.Span, key, out string? curve))
+            {
+                if (curve is not null)
+                {
+                    byte[] named = ExplicitEcParameters.Name(all, curve);
+                    var renamed = new PinnedSecret(named);
+                    CryptographicOperations.ZeroMemory(named);
+                    secret.Dispose();
+                    return Adopt(renamed, limits);
+                }
+
+                unknownCurve = true;
+            }
+
+            return new PrivateKeyInfo(secret, version, alg, offset, key.Length, pub, [.. attrs]) { _unknownCurve = unknownCurve };
         }
         catch (Asn1ParseException ex)
         {
@@ -215,8 +236,9 @@ public sealed partial class PrivateKeyInfo : IDisposable
         return Wrap(w);
     }
 
-    /// <summary>Wraps a SEC 1 <c>ECPrivateKey</c> (RFC 5915) as PKCS#8. The curve comes from the structure's <c>parameters</c> field.</summary>
-    /// <exception cref="PkcsParseException">The structure names no curve or is malformed.</exception>
+    /// <summary>Wraps a SEC 1 <c>ECPrivateKey</c> (RFC 5915) as PKCS#8. The curve comes from the structure's <c>parameters</c> field,
+    /// which names it or writes it out as <see cref="Parse"/> describes.</summary>
+    /// <exception cref="PkcsParseException">The structure names no curve, writes out one that is not read, or is malformed.</exception>
     public static PrivateKeyInfo FromEcPrivateKey(ReadOnlySpan<byte> ecPrivateKey)
     {
         string? curve = null;
@@ -229,7 +251,9 @@ public sealed partial class PrivateKeyInfo : IDisposable
             if (s.HasData && s.PeekTag() == Asn1Tag.Context(0, true))
             {
                 Asn1Reader p = s.ReadSequence(Asn1Tag.Context(0, true));
-                curve = p.ReadObjectIdentifier();
+                curve = p.PeekTag() == Asn1Tag.Sequence
+                    ? ExplicitEcParameters.Match(p.ReadEncodedValue()) ?? throw PkcsFail.Unsupported("ECPrivateKey", ExplicitEcParameters.Unknown)
+                    : p.ReadObjectIdentifier();
             }
         }
         catch (Asn1ParseException ex)
@@ -344,6 +368,7 @@ public sealed partial class PrivateKeyInfo : IDisposable
     public ECDsa ToECDsa()
     {
         Require(KeyAlgorithm.EllipticCurve);
+        RequireKnownCurve();
         ECDsa k = Platform.CreateEcdsa("EC private key");
         try
         {
@@ -366,6 +391,7 @@ public sealed partial class PrivateKeyInfo : IDisposable
     public ECDiffieHellman ToECDiffieHellman()
     {
         Require(KeyAlgorithm.EllipticCurve);
+        RequireKnownCurve();
         ECDiffieHellman k = Platform.CreateEcdh("EC private key");
         try
         {
@@ -413,6 +439,15 @@ public sealed partial class PrivateKeyInfo : IDisposable
 
     /// <summary>The key as this library's X448 private key.</summary>
     public X448PrivateKey ToX448() => X448PrivateKey.FromBytes(Curve(KeyAlgorithm.X448, 56));
+
+    // Explicit parameters that are not exactly a curve we read are not handed to the platform, which might take them.
+    private void RequireKnownCurve()
+    {
+        if (_unknownCurve)
+        {
+            throw PkcsFail.Unsupported("ECPrivateKey", ExplicitEcParameters.Unknown);
+        }
+    }
 
     private void Require(KeyAlgorithm expected)
     {

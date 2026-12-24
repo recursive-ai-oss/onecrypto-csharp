@@ -100,16 +100,25 @@ public sealed class QualificationCriteria
     /// <summary>The policy identifiers (dotted OIDs) of one PolicySet element; a certificate matches when it asserts all of them (TS 119 612 §5.5.9.2.2.2). A list with several sets holds each in <see cref="Nested"/>, and this is empty.</summary>
     public ImmutableArray<string> PolicySets { get; init; } = [];
 
-    /// <summary>Nested criteria lists, including one for each KeyUsage or PolicySet element of a list that has several of that kind.</summary>
+    // The ExtendedKeyUsage and CertSubjectDNAttribute criteria of otherCriteriaList; each element is a nested list of its own.
+    internal ImmutableArray<string> KeyPurposes { get; init; } = [];
+
+    internal ImmutableArray<string> SubjectAttributes { get; init; } = [];
+
+    /// <summary>Nested criteria lists, including one for each KeyUsage or PolicySet element of a list that has several of that kind, and one for each
+    /// ExtendedKeyUsage or CertSubjectDNAttribute element of an <c>otherCriteriaList</c> (those show no key usage or policy of their own).</summary>
     public ImmutableArray<QualificationCriteria> Nested { get; init; } = [];
 
-    /// <summary>True when the list holds criteria this library does not evaluate (<c>otherCriteriaList</c> contents, or an unknown element, key-usage bit name or <c>assert</c> value). Unless the other criteria of the element decide it, the element cannot be applied and the qualification says so; if it carries NotQualified or another purpose's QCFor qualifier, an answer that would be Qualified is Indeterminate, and if it carries QCNoQSCD a QSCD is not confirmed.</summary>
+    /// <summary>True when the list holds criteria this library does not evaluate (<c>otherCriteriaList</c> contents other than ExtendedKeyUsage and CertSubjectDNAttribute, or an unknown element, key-usage bit name or <c>assert</c> value). Unless the other criteria of the element decide it, the element cannot be applied and the qualification says so; if it carries NotQualified or another purpose's QCFor qualifier, an answer that would be Qualified is Indeterminate, and if it carries QCNoQSCD a QSCD is not confirmed.</summary>
     public bool HasUnsupportedCriteria { get; init; }
 }
 
 /// <summary>One qualification element: if the certificate meets the criteria, the qualifiers apply (TS 119 612 §5.5.9.2; TS 119 615 §4.3).</summary>
 public sealed class QualificationElement
 {
+    // The Critical attribute of the Qualifications extension the element came from.
+    internal bool IsCritical { get; init; }
+
     /// <summary>The qualifier URIs.</summary>
     public ImmutableArray<string> Qualifiers { get; init; } = [];
 

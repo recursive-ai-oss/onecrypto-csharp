@@ -1,7 +1,6 @@
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Unicode;
 
 namespace RecursiveAI.OneCrypto.Wire.Ssh;
 
@@ -70,8 +69,9 @@ public sealed class SshKrlCertificateSection
     /// <summary>The revoked serial numbers, as sorted runs that do not touch.</summary>
     public IReadOnlyList<SshSerialRange> Serials => _serials;
 
-    /// <summary>The revoked key ids. A byte that is not UTF-8 shows as a replacement character; checks compare the bytes.</summary>
-    public IEnumerable<string> KeyIds => _keyIds.Select(k => Encoding.UTF8.GetString(Encoding.Latin1.GetBytes(k))).Order(StringComparer.Ordinal);
+    /// <summary>The revoked key ids. A byte <c>b</c> that is not UTF-8 reads as the lone surrogate U+DC00 + <c>b</c>, as in
+    /// <see cref="SshCertificate.KeyId"/>.</summary>
+    public IEnumerable<string> KeyIds => _keyIds.Select(k => SshKeyId.Decode(Encoding.Latin1.GetBytes(k))).Order(StringComparer.Ordinal);
 
     internal IEnumerable<byte[]> KeyIdBytes => _keyIds.Order(StringComparer.Ordinal).Select(Encoding.Latin1.GetBytes);
 
@@ -80,7 +80,7 @@ public sealed class SshKrlCertificateSection
 
     internal bool AppliesTo(ReadOnlySpan<byte> ca) => _caKey.Length == 0 || ca.SequenceEqual(_caKey);
 
-    internal bool HasKeyId(string keyId) => _keyIds.Contains(Encoding.Latin1.GetString(Encoding.UTF8.GetBytes(keyId)));
+    internal bool HasKeyId(string keyId) => SshKeyId.Encode(keyId) is { } id && _keyIds.Contains(Encoding.Latin1.GetString(id));
 
     internal bool HasSerial(ulong serial)
     {
@@ -426,10 +426,10 @@ public sealed class SshKrl
         }
     }
 
-    // Certificates are read only with a UTF-8 key id free of NULs, so any other could never match. OpenSSH drops one trailing NUL
+    // Certificates are read only with a key id free of NULs, so one with a NUL could never match. OpenSSH drops one trailing NUL
     // and matches the rest (observed against 10.6).
     private static ReadOnlySpan<byte> KeyIdText(ReadOnlySpan<byte> id) =>
-        !id.Contains((byte)0) && Utf8.IsValid(id) ? id : throw new SshParseException(What, SshError.InvalidValue, "a key id holds a NUL or is not UTF-8");
+        !id.Contains((byte)0) ? id : throw new SshParseException(What, SshError.InvalidValue, "a key id holds a NUL");
 
     // OpenSSH 10.6 takes a comment with one trailing NUL and refuses any other (observed).
     private static string CommentText(ReadOnlySpan<byte> comment)

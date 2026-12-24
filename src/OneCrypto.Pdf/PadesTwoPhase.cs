@@ -148,7 +148,7 @@ public static class PadesTwoPhase
     /// <param name="cancellationToken">Cancels the call.</param>
     /// <returns>The state to finish the signature with.</returns>
     /// <exception cref="PolicyViolationException">The policy refuses the signature algorithm or key.</exception>
-    /// <exception cref="PdfSigningException">OnePDF refused the field or the reserve.</exception>
+    /// <exception cref="PdfSigningException">OnePDF refused the field or the reserve, or a certification or field lock of a signature in the file forbids the signature (<see cref="PdfSigningError.CertificationForbidsChanges"/>; nothing is written).</exception>
     public static PadesPendingSignature Prepare(PdfDocument document, Stream output, Certificate certificate, IEnumerable<Certificate>? chain, DateTimeOffset at, PadesSignOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(document);

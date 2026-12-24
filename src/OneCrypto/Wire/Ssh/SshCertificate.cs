@@ -48,7 +48,10 @@ public sealed record SshCertificateOption(string Name, ReadOnlyMemory<byte> Data
         return WithText("force-command", command);
     }
 
-    /// <summary>The <c>source-address</c> critical option: the CIDR ranges the certificate is accepted from. The server checks them.</summary>
+    /// <summary>The <c>source-address</c> critical option: the CIDR ranges the certificate is accepted from. The server checks them.
+    /// Each is an IPv4 or IPv6 address with an optional prefix length, and no bit of the address may be set after the prefix.</summary>
+    /// <exception cref="ArgumentException">There is no range, or one is not of that form (a pattern, <c>*</c>, a bad prefix length or host bits);
+    /// the message names it.</exception>
     public static SshCertificateOption SourceAddress(params string[] cidrs)
     {
         ArgumentNullException.ThrowIfNull(cidrs);
@@ -57,7 +60,10 @@ public sealed record SshCertificateOption(string Name, ReadOnlyMemory<byte> Data
             throw new ArgumentException("Give one or more address ranges, each on its own.", nameof(cidrs));
         }
 
-        return WithText("source-address", string.Join(',', cidrs));
+        string list = string.Join(',', cidrs);
+        return SshSourceAddress.FindInvalid(list) is { } bad
+            ? throw new ArgumentException($"\"{bad}\" is not an address or an address range.", nameof(cidrs))
+            : WithText("source-address", list);
     }
 
     /// <summary>The <c>verify-required</c> critical option: FIDO signatures must show user verification.</summary>
@@ -66,8 +72,22 @@ public sealed record SshCertificateOption(string Name, ReadOnlyMemory<byte> Data
     /// <summary>The <c>no-touch-required</c> extension: FIDO signatures need not show user presence.</summary>
     public static SshCertificateOption NoTouchRequired { get; } = Flag("no-touch-required");
 
-    /// <summary>Reads data that is exactly one UTF-8 <c>string</c>, as <c>force-command</c> and <c>source-address</c> carry.</summary>
+    /// <summary>Reads data that is exactly one UTF-8 <c>string</c>, as <c>force-command</c> and <c>source-address</c> carry.
+    /// For <c>source-address</c> it also returns false when an entry of the list is not an address or a range as
+    /// <see cref="SourceAddress"/> describes, so that such a certificate matches no address.</summary>
     public bool TryReadText([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? value)
+    {
+        if (TryReadUtf8(out value) && (Name != "source-address" || SshSourceAddress.FindInvalid(value) is null))
+        {
+            return true;
+        }
+
+        value = null;
+        return false;
+    }
+
+    // The string as it is, whatever the option.
+    internal bool TryReadUtf8([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? value)
     {
         value = null;
         try
@@ -93,8 +113,8 @@ public sealed record SshCertificateOption(string Name, ReadOnlyMemory<byte> Data
 /// <summary>
 /// An OpenSSH certificate (<c>*-cert-v01@openssh.com</c>, format in PROTOCOL.certkeys): a public key signed by a CA key, with an
 /// identity, principals, a validity window, critical options and extensions. Reading does not check the signature; call
-/// <see cref="VerifySignature"/>. The blob is kept as received. A blob over 256 KiB, more than 256 principals, a key id or principal
-/// that is not UTF-8 or holds a NUL, and options that are repeated or out of order are refused.
+/// <see cref="VerifySignature"/>. The blob is kept as received. A blob over 256 KiB, more than 256 principals, a principal
+/// that is not UTF-8, a key id or principal that holds a NUL, and options that are repeated or out of order are refused.
 /// </summary>
 public sealed class SshCertificate
 {
@@ -145,7 +165,9 @@ public sealed class SshCertificate
     /// <summary>User or host certificate.</summary>
     public SshCertificateType CertificateType { get; }
 
-    /// <summary>The free-text key identifier that sshd logs.</summary>
+    /// <summary>The free-text key identifier that sshd logs. It need not be UTF-8 (some are Latin-1): each byte <c>b</c> that is not
+    /// reads as the lone surrogate U+DC00 + <c>b</c>, so such an id equals no id written in UTF-8 and its bytes can be had back.
+    /// The original bytes are also in <see cref="Blob"/>.</summary>
     public string KeyId { get; }
 
     /// <summary>The principals (user or host names) the certificate is valid for; empty means any.</summary>
@@ -261,7 +283,7 @@ public sealed class SshCertificate
             throw new SshParseException(what, SshError.InvalidValue, "the certificate type must be 1 (user) or 2 (host)");
         }
 
-        string keyId = Text(r.ReadString(), what);
+        string keyId = KeyIdName(r.ReadString(), what);
         var principals = new List<string>();
         var pr = new SshReader(r.ReadString(), what);
         while (pr.HasData)
@@ -286,6 +308,10 @@ public sealed class SshCertificate
         SshPublicKey ca = SshPublicKey.Parse(caBlob);
         return new SshCertificate(blob.ToArray(), name, nonce, key, serial, (SshCertificateType)type, keyId, [.. principals], after, until, critical, extensions, reserved, ca, signature, signedLength);
     }
+
+    private static string KeyIdName(ReadOnlySpan<byte> bytes, string what) => bytes.Contains((byte)0)
+        ? throw new SshParseException(what, SshError.InvalidValue, "a name holds a NUL")
+        : SshKeyId.Decode(bytes);
 
     private static string Text(ReadOnlySpan<byte> bytes, string what)
     {

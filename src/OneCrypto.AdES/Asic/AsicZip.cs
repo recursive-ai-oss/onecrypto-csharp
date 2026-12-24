@@ -50,23 +50,64 @@ internal static class AsicNames
         return null;
     }
 
-    /// <summary>A name that cannot be trusted as a path inside the container: absolute, a drive, climbing, backslashes or control characters.</summary>
-    public static bool IsUnsafe(string name)
-    {
-        if (name.Length == 0 || name[0] == '/' || name.Contains('\\') || name.Contains(':') || name.Any(static c => c < 0x20 || c == 0x7F))
-        {
-            return true;
-        }
+    /// <summary>
+    /// The form in which names are compared, without regard to case: each part without its trailing dots and spaces. A part of nothing but dots and spaces is
+    /// kept as it is, so that no part becomes empty.
+    /// </summary>
+    public static string Key(string name) =>
+        string.Join('/', name.Split('/').Select(static part => part.TrimEnd('.', ' ') is { Length: > 0 } trimmed ? trimmed : part));
 
-        foreach (string part in name.Split('/'))
+    /// <summary>The first name under another entry's file name, which unpacking would turn into a folder, or null. Names are compared as <see cref="Key"/> gives them.</summary>
+    public static string? UnderAFile(IReadOnlyList<AsicEntry> entries)
+    {
+        var files = new HashSet<string>(entries.Where(static e => !e.IsDirectory).Select(static e => Key(e.Name)), StringComparer.OrdinalIgnoreCase);
+        foreach (AsicEntry e in entries)
         {
-            if (part is ".." or ".")
+            string key = Key(e.Name);
+            for (int at = key.IndexOf('/'); at >= 0; at = key.IndexOf('/', at + 1))
             {
-                return true;
+                if (files.Contains(key[..at]))
+                {
+                    return e.Name;
+                }
             }
         }
 
-        return false;
+        return null;
+    }
+
+    /// <summary>A name that cannot be trusted as a path inside the container; a folder's name may end in one '/'.</summary>
+    public static bool IsUnsafe(string name) => Unsafe(name) is not null;
+
+    /// <summary>Why a name cannot be trusted as a path inside the container, or null when it can.</summary>
+    public static string? Unsafe(string name)
+    {
+        if (name.Length == 0 || name[0] == '/' || name.Contains('\\') || name.Contains(':'))
+        {
+            return "is empty or absolute, or holds a backslash or a colon";
+        }
+
+        if (name.Any(static c => c < 0x20 || c == 0x7F))
+        {
+            return "holds a control character";
+        }
+
+        foreach (string part in (name[^1] == '/' ? name[..^1] : name).Split('/'))
+        {
+            if (part is "" or "." or "..")
+            {
+                return "has an empty part, '.' or '..' in its path";
+            }
+
+            // Info-ZIP unzip drops a trailing ";digits" (a VMS version number), so such a name lands on another file's.
+            int semicolon = part.LastIndexOf(';');
+            if (semicolon >= 0 && !part.AsSpan(semicolon + 1).ContainsAnyExceptInRange('0', '9'))
+            {
+                return "ends in ';' and any digits, which some programs drop as a version number";
+            }
+        }
+
+        return null;
     }
 }
 
@@ -89,7 +130,8 @@ internal static class AsicZip
             };
             using var reader = new ZipReader(stream, new ZipReaderOptions { Limits = archiveLimits }, leaveOpen: true);
             long total = 0;
-            var seen = new HashSet<string>(StringComparer.Ordinal);
+            // Names that differ only in case, or in trailing dots and spaces, may be unpacked onto one another.
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var rawNames = new HashSet<string>(StringComparer.Ordinal);
             var listed = new List<ZipEntry>();
             while (reader.GetNextEntry() is { } entry)
@@ -112,14 +154,15 @@ internal static class AsicZip
                     throw new AsicParseException(AsicIssue.EncryptedEntry, $"The entry {name} is encrypted; ASiC containers are not encrypted (EN 319 162-1 §5.3.1).");
                 }
 
-                if (AsicNames.IsUnsafe(name))
+                // The reader drops a folder name's extra closing slashes, so the stored octets are asked for an empty part too.
+                if ((AsicNames.Unsafe(name) ?? (zipEntry.RawName.Span.IndexOf("//"u8) >= 0 ? "has an empty part in its path" : null)) is { } why)
                 {
-                    throw new AsicParseException(AsicIssue.UnsafeEntryName, $"The entry name {Printable(name)} is absolute, climbs out of the container or holds a control character.");
+                    throw new AsicParseException(AsicIssue.UnsafeEntryName, $"The entry name {Printable(name)} {why}.");
                 }
 
-                if (!seen.Add(name))
+                if (!seen.Add(AsicNames.Key(name)))
                 {
-                    throw new AsicParseException(AsicIssue.DuplicateEntry, $"The entry name {name} occurs twice, so what a signature covers would be ambiguous.");
+                    throw new AsicParseException(AsicIssue.DuplicateEntry, $"The entry name {Printable(name)} occurs twice, or differs from another only in case or trailing dots and spaces, so what a signature covers would be ambiguous.");
                 }
 
                 AsicZipStrict.CheckEntry(zipEntry, rawNames);
@@ -137,6 +180,10 @@ internal static class AsicZip
             }
 
             AsicZipStrict.CheckLayout(zip.Span, listed);
+            if (AsicNames.UnderAFile(entries) is { } below)
+            {
+                throw new AsicParseException(AsicIssue.DuplicateEntry, $"The entry {Printable(below)} lies under the name of a file, so unpacking would replace one with the other.");
+            }
 
             // EN 319 162-1 §A.1: the mimetype entry is first, stored, and has no extra field.
             int at = entries.FindIndex(static e => e.Name == "mimetype");
@@ -229,7 +276,7 @@ internal static class AsicZip
         {
             foreach (AsicEntry e in container.Entries)
             {
-                if (AsicNames.IsUnsafe(e.Name.TrimEnd('/')))
+                if (AsicNames.IsUnsafe(e.Name))
                 {
                     throw new ArgumentException($"The entry name {e.Name} is not a safe relative path.", nameof(container));
                 }

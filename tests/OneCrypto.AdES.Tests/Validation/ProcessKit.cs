@@ -91,6 +91,17 @@ internal sealed class ProcessKit
         return new RevocationData { Crls = [inter, root] };
     }
 
+    /// <summary><see cref="Crls"/>, the intermediate's saying that it keeps certificates that have expired (expiredCertsOnCRL).</summary>
+    internal RevocationData CrlsKeepingExpired(DateTimeOffset thisUpdate)
+    {
+        byte[] since = [0x18, 0x0F, .. System.Text.Encoding.ASCII.GetBytes(Base.AddYears(-4).ToString("yyyyMMddHHmmss'Z'", System.Globalization.CultureInfo.InvariantCulture))];
+        CertificateRevocationList inter = RevocationListBuilder.Create(
+            new RevocationListOptions { ThisUpdate = thisUpdate, NextUpdate = thisUpdate.AddDays(30), Number = 8, Extensions = [Extension.Create("2.5.29.60", false, since)] },
+            InterSigner,
+            Intermediate.Certificate);
+        return new RevocationData { Crls = [inter, Crls(thisUpdate).Crls[1]] };
+    }
+
     /// <summary>A time-stamp over <paramref name="covered"/> issued at <paramref name="at"/>.</summary>
     internal TimeStampEvidence Stamp(string name, TimeStampKind kind, byte[] covered, DateTimeOffset at, TimeStampAuthority? authority = null, bool coversSignature = true, bool coversData = false, bool coversPrevious = false, HashAlgorithmName? imprintHash = null, byte[]? stampedInstead = null)
     {

@@ -98,10 +98,12 @@ internal sealed partial class Engine
             CheckAnchor(anchorView, pathResults, n, ref maxPathLength, nc, ref explicitPolicy, ref policyMapping, ref inhibitAny, targetIsAnchor);
         }
 
+        RevocationReport? anchorRevocation = anchorView is null || targetIsAnchor ? null : CheckAnchorRevocation(anchorView, anchor, pathResults);
+
         if (targetIsAnchor)
         {
             res[0].Pass(ValidationRule.TrustAnchor, "the target is itself a trust anchor", "RFC 5937 §2");
-            StructureChecks(View(certs[0]), res[0], true, false);
+            StructureChecks(View(certs[0]), res[0], true, false, pinned: true);
             WebPkiCertificate(View(certs[0]), res[0], false);
             if (View(certs[0]).UnrecognisedCritical() is { } tc)
             {
@@ -110,6 +112,7 @@ internal sealed partial class Engine
 
             CheckRequiredEku(View(certs[0]), res[0]);
             TargetChecks(View(certs[0]), res[0], true);
+            CheckPinned(View(certs[0]), anchor, res[0]);
             return Build(res, certs, anchor, pathResults, new PolicyReport(false, false, [], true), true);
         }
 
@@ -250,7 +253,7 @@ internal sealed partial class Engine
             bool hasData = _o.Revocation is not null;
             if (required || hasData)
             {
-                r.Revocation = CheckRevocation(v, new IssuerInfo(issuerName, issuerKey, issuerCert, i == 1 ? anchorView : View(certs[i - 2])), certs, anchor, i - 1);
+                r.Revocation = CheckRevocation(v, new IssuerInfo(issuerName, issuerKey, issuerCert, i == 1 ? anchorView : View(certs[i - 2])), certs, anchor);
                 AddRevocationResult(r, r.Revocation, required);
             }
 
@@ -282,7 +285,9 @@ internal sealed partial class Engine
             }
         }
 
-        return Build(res, certs, anchor, pathResults, policyReport, false);
+        PathReport built = Build(res, certs, anchor, pathResults, policyReport, false);
+        built.AnchorRevocation = anchorRevocation;
+        return built;
     }
 
     private void CheckAnchor(CertView a, List<RuleResult> path, int n, ref int maxPathLength, NameConstraintState nc, ref int explicitPolicy, ref int policyMapping, ref int inhibitAny, bool targetIsAnchor)
@@ -512,7 +517,8 @@ internal sealed partial class Engine
                 r.Fail(ValidationRule.Revocation, rep.Reason, rep.Clause);
                 break;
             case RevocationStatus.Unknown:
-                if (required && _o.UnknownRevocationIsFatal)
+                // Data that says the certificate is revoked and cannot be used leaves the path undecided, whether or not revocation was asked for.
+                if (rep.Contradicted || (required && _o.UnknownRevocationIsFatal))
                 {
                     r.Add(ValidationRule.Revocation, RuleOutcome.Indeterminate, rep.Reason, rep.Clause);
                 }
@@ -530,8 +536,24 @@ internal sealed partial class Engine
 
     private static PathReport Build(CertResults[] res, Certificate[] certs, TrustAnchor anchor, List<RuleResult> pathResults, PolicyReport policy, bool targetIsAnchor)
     {
-        int n = certs.Length;
-        var reports = new List<CertificateReport>(n);
+        var reports = new List<CertificateReport>(certs.Length);
+        for (int i = 0; i < certs.Length; i++)
+        {
+            reports.Add(new CertificateReport(certs[i], i, targetIsAnchor, [.. res[i].List], res[i].Revocation));
+        }
+
+        return Decide([.. reports], anchor.Certificate, anchor.Name.ToString(), policy, [.. pathResults]);
+    }
+
+    private static PathReport With(PathReport path, ImmutableArray<CertificateReport> certificates, ImmutableArray<RuleResult> pathResults)
+    {
+        PathReport changed = Decide(certificates, path.AnchorCertificate, path.AnchorName, path.Policy, pathResults);
+        changed.AnchorRevocation = path.AnchorRevocation;
+        return changed;
+    }
+
+    private static PathReport Decide(ImmutableArray<CertificateReport> reports, Certificate? anchorCertificate, string? anchorName, PolicyReport policy, ImmutableArray<RuleResult> pathResults)
+    {
         RuleResult? deciding = null;
         int decidingIndex = -1;
 
@@ -544,10 +566,9 @@ internal sealed partial class Engine
             }
         }
 
-        for (int i = 0; i < n; i++)
+        for (int i = 0; i < reports.Length; i++)
         {
-            reports.Add(new CertificateReport(certs[i], i, targetIsAnchor, [.. res[i].List], res[i].Revocation));
-            foreach (RuleResult x in res[i].List)
+            foreach (RuleResult x in reports[i].Results)
             {
                 if (x.Outcome == RuleOutcome.Fail && (deciding is null || deciding.Outcome != RuleOutcome.Fail))
                 {
@@ -565,6 +586,8 @@ internal sealed partial class Engine
             }
         }
 
+        deciding ??= pathResults.FirstOrDefault(static p => p.Outcome == RuleOutcome.Indeterminate);
+
         // Path-level failures name no certificate; give them the certificate nearest the anchor.
         if (deciding is not null && deciding.Outcome == RuleOutcome.Fail && decidingIndex < 0)
         {
@@ -573,14 +596,14 @@ internal sealed partial class Engine
 
         ValidationVerdict verdict = deciding is null ? ValidationVerdict.Valid : deciding.Outcome == RuleOutcome.Fail ? ValidationVerdict.Invalid : ValidationVerdict.Indeterminate;
         return new PathReport(
-            [.. reports],
-            anchor.Certificate,
-            anchor.Name.ToString(),
+            reports,
+            anchorCertificate,
+            anchorName,
             verdict,
             deciding,
             decidingIndex,
             policy,
-            [.. pathResults]);
+            pathResults);
     }
 
 }

@@ -4,9 +4,9 @@
   </PropertyGroup>
   <ItemGroup>
     <!-- Family library the PDF bridge builds on (a published version, never a project reference). -->
-    <PackageVersion Include="RecursiveAI.OnePdf" Version="1.28.2" />
+    <PackageVersion Include="RecursiveAI.OnePdf" Version="1.29.0" />
     <!-- Family libraries the onecrypto tool reads archives and mail stores with (published versions). -->
-    <PackageVersion Include="RecursiveAI.OneArchive" Version="1.2.0" />
+    <PackageVersion Include="RecursiveAI.OneArchive" Version="1.3.1" />
     <PackageVersion Include="RecursiveAI.OneMail" Version="1.0.1" />
     <!-- Only for tests/Timing with TimingBaseline set, which overrides the version. -->
     <PackageVersion Include="RecursiveAI.OneCrypto" Version="1.0.1" />

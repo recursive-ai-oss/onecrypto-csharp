@@ -44,8 +44,9 @@ public sealed class AsicVerifyOptions
     public AsicLimits Limits { get; init; } = AsicLimits.Default;
 
     /// <summary>
-    /// Accept data files that are not covered (default false: they are reported and the verdict is Indeterminate). In a container with a signature file a data file
-    /// is covered only by a signature; in one without, by a time-stamp. It does not by itself accept a container that has only time-stamps.
+    /// Accept data files that are not covered (default false: they are reported and the verdict is Indeterminate). A data file is covered by a signature, or, in a
+    /// container without a signature file and only with <see cref="AllowTimeStampOnly"/>, by a valid time-stamp. It does not by itself accept a container that has
+    /// only time-stamps.
     /// </summary>
     public bool AllowUncoveredDataObjects { get; init; }
 
@@ -141,7 +142,10 @@ public sealed class AsicReport
     /// <summary>One report per signature or time-stamp file.</summary>
     public IReadOnlyList<AsicSignatureReport> Signatures { get; }
 
-    /// <summary>Data files outside META-INF that are not covered: by no signature when the container has a signature file, else by no time-stamp.</summary>
+    /// <summary>
+    /// Data files outside META-INF that no signature covers, all of them when the container has no signature. With <see cref="AsicVerifyOptions.AllowTimeStampOnly"/> a
+    /// container without a signature file lists only those that no valid time-stamp covers. An empty list does not say the signatures hold: see <see cref="Verdict"/>.
+    /// </summary>
     public IReadOnlyList<string> UncoveredDataObjects { get; }
 
     /// <summary>The archive time-stamps of the container's ASiCArchiveManifest chain, oldest first (EN 319 162-1 §A.7); empty when there is none.</summary>
@@ -192,6 +196,7 @@ public static class AsicVerifier
     {
         ArgumentNullException.ThrowIfNull(container);
         ArgumentNullException.ThrowIfNull(options);
+        using CallBudget.Scope call = CallBudget.Enter(null);
         var findings = new List<AsicFinding>(container.ReadFindings);
         var signatures = new List<AsicSignatureReport>();
         // EN 319 162-1 §4.3, §4.4: a signature signs files; a time-stamp only proves that they existed. The two are counted apart.
@@ -223,11 +228,12 @@ public static class AsicVerifier
         CheckManifestDigests(container, options, findings);
 
         bool hasSignatureFile = evidence.Exists(static e => IsSignature(e.Kind));
-        HashSet<string> covered = hasSignatureFile ? signed : stamped;
+        // Only a signature covers a file, unless the caller accepts time-stamps in place of one.
+        HashSet<string> covered = !hasSignatureFile && options.AllowTimeStampOnly ? stamped : signed;
         List<string> uncovered = [.. container.DataFiles.Select(static e => e.Name).Where(n => !covered.Contains(n))];
         foreach (string u in uncovered)
         {
-            string by = hasSignatureFile ? "no signature" : "no signature, time-stamp or manifest";
+            string by = !hasSignatureFile && options.AllowTimeStampOnly ? "no signature and no valid time-stamp" : "no signature";
             findings.Add(new AsicFinding(AsicIssue.UncoveredDataObject, u, $"The data file {u} is covered by {by}.", Asic + " §4.4.2", Fatal: false));
         }
 
@@ -335,7 +341,7 @@ public static class AsicVerifier
             // Revocation data is judged fresh at the time it is proven to exist: what a later token carries, at that token's time; what the caller supplies, at the
             // validation time (EN 319 102-1 §5.6.2.1). Both are tried and the best answer stands.
             DateTimeOffset? nextTime = i + 1 < chain.Steps.Count ? ArchiveGenTime(chain.Steps[i + 1]) : null;
-            CadesTimeStampReport ts = CadesVerifier.VerifyTimeStamp(evidence, [.. options.Intermediates, .. embeddedCerts], revocation, CadesOptions(options, manifest));
+            CadesTimeStampReport ts = CadesVerifier.VerifyTimeStamp(evidence, [.. options.Intermediates, .. embeddedCerts], revocation, CadesOptions(options, manifest), existedBy: nextTime);
             foreach (DateTimeOffset? at in new DateTimeOffset?[] { nextTime, options.ReferenceTime })
             {
                 if (ts.IsValid && !ts.Checks.Any(static c => c.Rule == "trust" && c.Status != CmsCheckStatus.Passed))
@@ -343,7 +349,7 @@ public static class AsicVerifier
                     break;
                 }
 
-                CadesTimeStampReport retry = CadesVerifier.VerifyTimeStamp(evidence, [.. options.Intermediates, .. embeddedCerts], revocation, CadesOptions(options, manifest), at);
+                CadesTimeStampReport retry = CadesVerifier.VerifyTimeStamp(evidence, [.. options.Intermediates, .. embeddedCerts], revocation, CadesOptions(options, manifest), at, nextTime);
                 if (retry.IsValid && !retry.Checks.Any(static c => c.Rule == "trust" && c.Status != CmsCheckStatus.Passed))
                 {
                     ts = retry;
@@ -459,7 +465,11 @@ public static class AsicVerifier
             }
 
             AsicSignatureReport report = await Evidence(container, file, kind, null, data[0].Content, [data[0].Name], [], options, ct).ConfigureAwait(false);
-            (IsSignature(kind) ? signed : stamped).UnionWith(report.CoveredDataObjects);
+            if (IsSignature(kind) || report.Verdict == CadesVerdict.Valid)
+            {
+                (IsSignature(kind) ? signed : stamped).UnionWith(report.CoveredDataObjects);
+            }
+
             signatures.Add(report);
         }
     }
@@ -550,7 +560,11 @@ public static class AsicVerifier
             }
 
             AsicSignatureReport report = await Evidence(container, sigFile, kind.Value, manifestEntry.Name, manifestEntry.Content, names, local, options, ct).ConfigureAwait(false);
-            (IsSignature(kind.Value) ? signed : stamped).UnionWith(report.CoveredDataObjects.Where(matched.Contains));
+            if (IsSignature(kind.Value) || report.Verdict == CadesVerdict.Valid)
+            {
+                (IsSignature(kind.Value) ? signed : stamped).UnionWith(report.CoveredDataObjects.Where(matched.Contains));
+            }
+
             signatures.Add(report);
         }
 
@@ -639,6 +653,7 @@ public static class AsicVerifier
         {
             AsicCoverage.None => $"The signature {input.Id} in {file} covers no data file of the container.",
             AsicCoverage.Unknown => $"Which data files the signature {input.Id} in {file} covers cannot be told, so it is not taken as signing any.",
+            AsicCoverage.Transformed => $"The signature {input.Id} in {file} references data files only through transforms that do not sign them as stored, so it is not taken as signing any.",
             AsicCoverage.Countersignature => $"The signature {input.Id} in {file} countersigns another signature of the file and covers no data file itself.",
             _ => null,
         };
@@ -703,7 +718,19 @@ public static class AsicVerifier
                 Token = file.Content,
                 ComputeImprint = alg => AdesDigest.Hash(alg, signed.Span),
             };
-            CadesTimeStampReport ts = CadesVerifier.VerifyTimeStamp(evidence, [.. options.Intermediates], options.Revocation ?? new RevocationData(), CadesOptions(options, signed));
+            RevocationData revocation = options.Revocation ?? new RevocationData();
+            CadesTimeStampReport ts = CadesVerifier.VerifyTimeStamp(evidence, [.. options.Intermediates], revocation, CadesOptions(options, signed));
+
+            // What the caller supplies is also judged fresh at the validation time, not only at the token's own (EN 319 102-1 §5.6.2.1), as for an archive time-stamp.
+            if (ts.IsValid && ts.Checks.Any(static c => c.Rule == "trust" && c.Status != CmsCheckStatus.Passed))
+            {
+                CadesTimeStampReport later = CadesVerifier.VerifyTimeStamp(evidence, [.. options.Intermediates], revocation, CadesOptions(options, signed), options.ReferenceTime);
+                if (later.IsValid && !later.Checks.Any(static c => c.Rule == "trust" && c.Status != CmsCheckStatus.Passed))
+                {
+                    ts = later;
+                }
+            }
+
             CadesVerdict verdict = fatalStructure || !ts.IsValid ? CadesVerdict.Invalid : ts.Checks.Any(static c => c.Rule == "trust" && c.Status != CmsCheckStatus.Passed) ? CadesVerdict.Indeterminate : CadesVerdict.Valid;
             return ValueTask.FromResult(new AsicSignatureReport(file.Name, kind, manifest, names, null, ts, findings, verdict, [TimeStampInput(file, signed, names, findings)]));
         }

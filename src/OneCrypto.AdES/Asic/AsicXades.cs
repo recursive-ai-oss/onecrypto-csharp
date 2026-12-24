@@ -29,9 +29,11 @@ public static class AsicXades
     internal static IReadOnlyList<SignatureValidationInput> Read(AsicContainer container, AsicEntry signatureFile, HashSet<string>? covered, List<AsicXadesCoverage>? coverage)
     {
         XmlTree tree;
+        IReadOnlyList<XmlSignature> signatures;
         try
         {
             tree = XmlTree.Parse(signatureFile.Content);
+            signatures = XmlSignature.FindAll(tree);
         }
         catch (XmlSignatureParseException e)
         {
@@ -66,7 +68,6 @@ public static class AsicXades
         };
 
         var inputs = new List<SignatureValidationInput>();
-        var signatures = XmlSignature.FindAll(tree);
         var dataFiles = new HashSet<string>(container.DataFiles.Select(static e => e.Name), StringComparer.Ordinal);
         XmlDigestBudget budget = new();
         foreach (XmlSignature signature in signatures)
@@ -88,6 +89,7 @@ public static class AsicXades
             // A data file counts as covered only when a reference to it resolved and its digest matched; the process still judges the signature as a whole.
             bool files = false;
             bool namesOther = false;
+            bool transformed = false;
             for (int i = 0; i < signature.References.Count; i++)
             {
                 string? uri = signature.References[i].Uri;
@@ -99,8 +101,15 @@ public static class AsicXades
                 string name = Uri.UnescapeDataString(uri);
                 if (Matches(input.References[i]) && dataFiles.Contains(name))
                 {
-                    files = true;
-                    covered?.Add(name);
+                    if (SignsTheFile(signature.References[i], name))
+                    {
+                        files = true;
+                        covered?.Add(name);
+                    }
+                    else
+                    {
+                        transformed = true;
+                    }
                 }
                 else if (!Matches(input.References[i]) && name != "mimetype" && !name.StartsWith("META-INF/", StringComparison.Ordinal))
                 {
@@ -110,6 +119,7 @@ public static class AsicXades
             }
 
             coverage.Add(new AsicXadesCoverage(files ? AsicCoverage.Files
+                : transformed ? AsicCoverage.Transformed
                 : input.References.Any(static r => r.Kind == SignedDataReferenceKind.Manifest) ? AsicCoverage.Unknown
                 : namesOther ? AsicCoverage.Rejected
                 : AsicCoverage.None));
@@ -158,6 +168,11 @@ public static class AsicXades
         }
     }
 
+    // XML Signature §4.4.3.4: what is digested is the result of the transforms. Canonicalisation keeps what an XML document says; after any other transform,
+    // or for a file that is not XML by its name, what was signed is not the stored file.
+    private static bool SignsTheFile(XmlReference reference, string name) => reference.Transforms.Count == 0
+        || (MediaTypes.IsXml(name) && reference.Transforms.All(static t => XmlCanonicalizer.TryFromUri(t.Algorithm, out _)));
+
     private static bool Matches(SignedDataReference r) => r.UnresolvedReason is null && r.ComputedDigest.Span.SequenceEqual(r.DeclaredDigest.Span);
 }
 
@@ -169,6 +184,9 @@ internal enum AsicCoverage
 
     /// <summary>No data file, but it countersigns a signature that covers one.</summary>
     Countersignature,
+
+    /// <summary>A data file is referenced only through transforms that leave the stored octets unsigned.</summary>
+    Transformed,
 
     /// <summary>It cannot be told.</summary>
     Unknown,

@@ -77,7 +77,11 @@ internal static class FixCommand
           --agree-tos        you have read the CA's terms of service
                              (--tsa and --acme are the network access)
           --password-file F  first line opens protected keys
-          --new-passphrase-file F  passphrase for a rotated SSH key
+          --new-passphrase-file F  first line protects a new private key
+                             (default: the old key's passphrase, when the
+                             old key was protected)
+          --unencrypted-key  write a new private key in the clear although
+                             the old one was protected
           --help             this text
 
         Exit status: 0 done, 1 something was refused, 2 bad usage.
@@ -90,12 +94,19 @@ internal static class FixCommand
         string? force = null, tsa = null, passwordFile = null, newPassFile = null, acme = null, acmeRoot = null, acmeEmail = null;
         var recipients = new List<string>();
         var verifyCerts = new List<string>();
-        bool apply = false, replace = false, agreeTos = false;
+        bool apply = false, replace = false, agreeTos = false, clearKey = false;
 
         for (int i = 0; i < args.Length; i++)
         {
             string a = args[i];
-            string? Next() => i + 1 < args.Length ? args[++i] : null;
+            bool noValue = false;
+            string? Next()
+            {
+                // Another option in the value's place is a missing value too.
+                noValue = i + 1 >= args.Length || args[i + 1].StartsWith("--", StringComparison.Ordinal);
+                return noValue ? null : args[++i];
+            }
+
             switch (a)
             {
                 case "--help" or "-h":
@@ -137,6 +148,7 @@ internal static class FixCommand
                     break;
                 case "--apply": apply = true; break;
                 case "--replace": replace = true; break;
+                case "--unencrypted-key": clearKey = true; break;
                 default:
                     if (a.StartsWith('-'))
                     {
@@ -157,6 +169,11 @@ internal static class FixCommand
                     }
 
                     break;
+            }
+
+            if (noValue)
+            {
+                return Usage(stderr, $"'{a}' needs a value");
             }
         }
 
@@ -235,6 +252,7 @@ internal static class FixCommand
             ForceReason = force,
             Password = _ => password,
             NewPassphrase = ReadFirstLine(newPassFile),
+            AllowUnencryptedKey = clearKey,
             SignatureTimestamp = stamp,
         };
 

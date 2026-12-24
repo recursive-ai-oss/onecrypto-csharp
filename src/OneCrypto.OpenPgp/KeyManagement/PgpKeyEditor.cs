@@ -29,8 +29,24 @@ internal sealed class KeyWork
 
         internal Packet Identity { get; }
 
+        // For a joined view: the component of the certificate that new signatures go after.
+        internal UserWork? Target { get; init; }
+
         internal List<Packet> Items { get; } = [];
     }
+
+    // A subkey packet that cannot be used, with what follows it. It belongs to no component and is only carried along.
+    internal sealed class SkippedWork(Packet head)
+    {
+        internal Packet Head { get; } = head;
+
+        internal List<Packet> Items { get; } = [];
+    }
+
+    // Those that come before the first subkey; the others follow their SubWork.
+    internal List<SkippedWork> LeadingSkipped { get; } = [];
+
+    internal IEnumerable<SkippedWork> Skipped => LeadingSkipped.Concat(Subs.SelectMany(static s => s.Skipped));
 
     internal sealed class SubWork
     {
@@ -39,6 +55,8 @@ internal sealed class KeyWork
         internal KeyPacket Key { get; set; }
 
         internal List<Packet> Items { get; } = [];
+
+        internal List<SkippedWork> Skipped { get; } = [];
     }
 
     internal static KeyWork From(TransferableKey key)
@@ -46,6 +64,7 @@ internal sealed class KeyWork
         var w = new KeyWork(key.Primary);
         UserWork? user = null;
         SubWork? sub = null;
+        SkippedWork? skipped = null;
         for (int i = 1; i < key.Packets.Count; i++)
         {
             Packet p = key.Packets[i];
@@ -59,16 +78,30 @@ internal sealed class KeyWork
                 case KeyPacket { IsSubkey: true } k:
                     sub = new SubWork(k);
                     user = null;
+                    skipped = null;
                     w.Subs.Add(sub);
                     break;
+                case UnrecognizedPacket { TagId: (byte)PacketTag.PublicSubkey or (byte)PacketTag.SecretSubkey }:
+                    skipped = new SkippedWork(p);
+                    (sub is not null ? sub.Skipped : w.LeadingSkipped).Add(skipped);
+                    break;
                 default:
-                    (sub is not null ? sub.Items : user is not null ? user.Items : w.PrimaryItems).Add(p);
+                    (skipped is not null ? skipped.Items : sub is not null ? sub.Items : user is not null ? user.Items : w.PrimaryItems).Add(p);
                     break;
             }
         }
 
         return w;
     }
+
+    // Each User ID once, with the signatures of all its copies; Target is the first copy.
+    internal IEnumerable<UserWork> JoinedUsers() => Users.GroupBy(static u => u.Identity.TagId + ":" + Convert.ToBase64String(u.Identity.Body.Span), StringComparer.Ordinal)
+        .Select(static g =>
+        {
+            var joined = new UserWork(g.First().Identity) { Target = g.First() };
+            joined.Items.AddRange(g.SelectMany(static u => u.Items));
+            return joined;
+        });
 
     internal TransferableKey ToKey()
     {
@@ -80,10 +113,21 @@ internal sealed class KeyWork
             list.AddRange(u.Items);
         }
 
+        void Carry(IEnumerable<SkippedWork> skipped)
+        {
+            foreach (SkippedWork s in skipped)
+            {
+                list.Add(s.Head);
+                list.AddRange(s.Items);
+            }
+        }
+
+        Carry(LeadingSkipped);
         foreach (SubWork s in Subs)
         {
             list.Add(s.Key);
             list.AddRange(s.Items);
+            Carry(s.Skipped);
         }
 
         return TransferableKey.Parse(list);
@@ -276,11 +320,10 @@ public static class PgpKeyEditor
         ArgumentNullException.ThrowIfNull(oldPasswords);
         CryptoPolicy pol = P(policy);
         KeyWork w = KeyWork.From(cert.Transferable);
-        PgpKey[] keys = [.. cert.Keys];
-        w.Primary = Reprotect(keys[0], w.Primary, oldPasswords, newPassword, pol);
-        for (int i = 0; i < w.Subs.Count; i++)
+        w.Primary = Reprotect(cert.Primary, w.Primary, oldPasswords, newPassword, pol);
+        foreach (KeyWork.SubWork sub in w.Subs)
         {
-            w.Subs[i].Key = Reprotect(keys[i + 1], w.Subs[i].Key, oldPasswords, newPassword, pol);
+            sub.Key = Reprotect(cert.Copy(sub.Key), sub.Key, oldPasswords, newPassword, pol);
         }
 
         return w.ToCertificate();
@@ -341,7 +384,7 @@ public static class PgpKeyEditor
             candidates.Add(d);
         }
 
-        foreach (KeyWork.UserWork u in w.Users)
+        foreach (KeyWork.UserWork u in w.JoinedUsers())
         {
             if (NewestSelf(w, u.Items, IsCertification, pk, SignatureEngine.UserIdInput(u.Identity)) is { } c)
             {
@@ -358,7 +401,8 @@ public static class PgpKeyEditor
     {
         ArgumentNullException.ThrowIfNull(cert);
         KeyWork w = KeyWork.From(cert.Transferable);
-        w.Users.Remove(FindUser(w, userId));
+        byte[] body = FindUser(w, userId).Identity.Body.ToArray();
+        w.Users.RemoveAll(u => u.Identity is UserIdPacket && u.Identity.Body.Span.SequenceEqual(body));
         return w.ToCertificate();
     }
 
@@ -373,18 +417,18 @@ public static class PgpKeyEditor
         KeyWork w = KeyWork.From(cert.Transferable);
         KeyWork.UserWork chosen = FindUser(w, userId);
         byte[] pk = SignatureEngine.KeyInput(w.Primary);
-        foreach (KeyWork.UserWork u in w.Users)
+        foreach (KeyWork.UserWork u in w.JoinedUsers())
         {
             byte[] uidInput = SignatureEngine.UserIdInput(u.Identity);
             SignaturePacket? latest = NewestSelf(w, u.Items, IsCertification, pk, uidInput);
-            if (latest is null && u != chosen)
+            if (latest is null && !u.Identity.Body.Span.SequenceEqual(chosen.Identity.Body.Span))
             {
                 continue;
             }
 
             List<SignatureSubpacket> hashed = latest is null ? KeyProperties(w) : Inherit(latest);
-            hashed.Add(Subpackets.PrimaryUserId(u == chosen));
-            u.Items.Add(KeySignatures.Make(primary, SignatureType.PositiveCertification, hashed, now, pol, pk, uidInput));
+            hashed.Add(Subpackets.PrimaryUserId(u.Identity.Body.Span.SequenceEqual(chosen.Identity.Body.Span)));
+            u.Target!.Items.Add(KeySignatures.Make(primary, SignatureType.PositiveCertification, hashed, now, pol, pk, uidInput));
         }
 
         return w.ToCertificate();
@@ -408,7 +452,7 @@ public static class PgpKeyEditor
             KeyWork.SubWork sub = w.Subs.FirstOrDefault(s => s.Key.GetFingerprint().AsSpan().SequenceEqual(subkeyFingerprint))
                 ?? throw new PgpException(PgpFailure.KeyCannotPerform, "The certificate has no such subkey.");
             byte[] sk = SignatureEngine.KeyInput(sub.Key);
-            SignaturePacket? latest = NewestSelf(w, sub.Items, s => s.Type == SignatureType.SubkeyBinding, pk, sk)
+            SignaturePacket? latest = NewestSelf(w, [.. w.Subs.Where(s => s.Key.GetFingerprint().AsSpan().SequenceEqual(subkeyFingerprint)).SelectMany(s => s.Items)], s => s.Type == SignatureType.SubkeyBinding, pk, sk)
                 ?? throw new PgpException(PgpFailure.KeyCannotPerform, "The subkey has no valid binding signature to renew.");
             List<SignatureSubpacket> hashed = Inherit(latest);
             change(hashed);
@@ -428,7 +472,7 @@ public static class PgpKeyEditor
             w.PrimaryItems.Insert(at, KeySignatures.Make(primary, SignatureType.DirectKey, hashed, now, pol, pk));
         }
 
-        foreach (KeyWork.UserWork u in w.Users)
+        foreach (KeyWork.UserWork u in w.JoinedUsers())
         {
             byte[] uidInput = SignatureEngine.UserIdInput(u.Identity);
             SignaturePacket? latest = NewestSelf(w, u.Items, IsCertification, pk, uidInput);
@@ -444,7 +488,7 @@ public static class PgpKeyEditor
             }
 
             change(hashed);
-            u.Items.Add(KeySignatures.Make(primary, SignatureType.PositiveCertification, hashed, now, pol, pk, uidInput));
+            u.Target!.Items.Add(KeySignatures.Make(primary, SignatureType.PositiveCertification, hashed, now, pol, pk, uidInput));
         }
 
         return w.ToCertificate();
@@ -542,7 +586,7 @@ public static class PgpKeyEditor
             }
         }, null);
 
-        if (!signingOnly && cert.Keys.Skip(1).All(k => !k.StateAt(now).IsValid || (k.StateAt(now).Usage & (PgpKeyUsage.EncryptCommunications | PgpKeyUsage.EncryptStorage)) == 0))
+        if (!signingOnly && cert.JudgeKeys(now, [], new PgpJudgement(cert.CheckLimit)).Skip(1).All(static k => !k.State.IsValid || (k.State.Usage & (PgpKeyUsage.EncryptCommunications | PgpKeyUsage.EncryptStorage)) == 0))
         {
             result = AddSubkey(result, primary, PgpSubkeyKind.Encryption, now, null, policy: pol);
         }
@@ -578,6 +622,21 @@ public static class PgpKeyEditor
         CryptoPolicy pol = P(policy);
         KeyWork w = KeyWork.From(cert.Transferable);
         PgpKeyGenerator.KeyKind generated = SubkeyKind(w.Primary, kind);
+        if (pol.PostQuantum == PostQuantumMode.PostQuantumOnly)
+        {
+            // RFC 9980: ML-KEM-1024 + X448 goes on version 6 keys only, so a version 4 key has nothing such a policy takes.
+            if (kind == PgpSubkeyKind.PostQuantumEncryption)
+            {
+                generated = PgpKeyGenerator.KeyKind.MlKem1024X448;
+            }
+
+            if (w.Primary.Version != 6 || generated is not (PgpKeyGenerator.KeyKind.MlKem1024X448 or PgpKeyGenerator.KeyKind.MlDsa87Ed448))
+            {
+                throw new PgpException(PgpFailure.PolicyViolation,
+                    $"The policy {pol.Name} takes ML-DSA-87 and ML-KEM-1024 only, on version 6 keys: this key cannot get such a subkey.");
+            }
+        }
+
         PgpKeyGenerator.NewKey sub = PgpKeyGenerator.NewKey.Create(generated, w.Primary.Version, PgpTime.ToSeconds(now), subkey: true);
         byte[] pk = SignatureEngine.KeyInput(w.Primary);
         byte[] sk = SignatureEngine.KeyInput(sub.Public);
@@ -671,7 +730,16 @@ public static class PgpKeyEditor
             throw new PgpException(PgpFailure.KeyCannotPerform, "The certificate has no such subkey.");
         }
 
-        w.Subs.RemoveAt(i);
+        // The carried packets that followed a removed subkey stay, with the subkey before it.
+        for (int k = w.Subs.Count - 1; k >= 0; k--)
+        {
+            if (w.Subs[k].Key.GetFingerprint().AsSpan().SequenceEqual(fp))
+            {
+                (k > 0 ? w.Subs[k - 1].Skipped : w.LeadingSkipped).AddRange(w.Subs[k].Skipped);
+                w.Subs.RemoveAt(k);
+            }
+        }
+
         return w.ToCertificate();
     }
 
@@ -809,7 +877,9 @@ public static class PgpKeyEditor
     /// <summary>
     /// Merges two copies of the same certificate: User IDs and subkeys the first lacks are added, and signatures the first lacks are added after the ones it has.
     /// Packets already present are kept as they are and nothing is dropped. Trust packets are local to one keyring and are not copied.
-    /// A signature whose issuer is the primary key and that does not verify is left out.
+    /// Where the first repeats a User ID or subkey, a signature that any of the copies has counts as present.
+    /// A signature whose issuer is the primary key and that does not verify is left out. After 8,192 units of checks (see <see cref="PgpKey.StateAt(DateTimeOffset)"/>)
+    /// the rest are kept unchecked, and judging the certificate checks them.
     /// </summary>
     /// <exception cref="PgpException">The certificates have different primary keys.</exception>
     public static PgpCertificate Merge(PgpCertificate a, PgpCertificate b)
@@ -824,35 +894,74 @@ public static class PgpKeyEditor
         KeyWork w = KeyWork.From(a.Transferable);
         KeyWork o = KeyWork.From(b.Transferable);
         byte[] pk = SignatureEngine.KeyInput(w.Primary);
+        var judgement = new PgpJudgement(a.CheckLimit);
+        int cost = a.Primary.CheckCost;
 
         // A secret copy that the other side only has as a certificate stays secret; a certificate merged into by a secret key gains no secrets.
-        MergeItems(w.PrimaryItems, o.PrimaryItems, w.Primary, pk);
+        MergeItems(w.PrimaryItems, o.PrimaryItems, [.. w.PrimaryItems.Select(PacketIdentity)], w.Primary, pk, null, () => judgement.TryCharge(cost));
+        // Components are found by identity in tables, so that the work stays in proportion to the two certificates.
+        static string UserKey(KeyWork.UserWork u) => u.Identity.TagId + ":" + Convert.ToBase64String(u.Identity.Body.Span);
+        Dictionary<string, List<KeyWork.UserWork>> users = w.Users.GroupBy(UserKey, StringComparer.Ordinal).ToDictionary(static g => g.Key, static g => g.ToList(), StringComparer.Ordinal);
+        var seenUsers = new Dictionary<string, int>(StringComparer.Ordinal);
+        // What the copies of each component hold between them, filled when first asked for and added to as packets are appended.
+        var heldByUsers = new Dictionary<string, HashSet<(byte, string)>>(StringComparer.Ordinal);
         foreach (KeyWork.UserWork ou in o.Users)
         {
             // A certificate may carry the same User ID packet twice; the n-th copy on one side pairs with the n-th copy on the other, so that
             // merging a certificate with itself adds nothing.
-            int copy = o.Users.TakeWhile(x => !ReferenceEquals(x, ou)).Count(x => x.Identity.TagId == ou.Identity.TagId && x.Identity.Body.Span.SequenceEqual(ou.Identity.Body.Span));
-            KeyWork.UserWork? mine = w.Users.Where(u => u.Identity.Body.Span.SequenceEqual(ou.Identity.Body.Span) && u.Identity.TagId == ou.Identity.TagId).Skip(copy).FirstOrDefault();
+            string id = UserKey(ou);
+            int copy = seenUsers.GetValueOrDefault(id);
+            seenUsers[id] = copy + 1;
+            if (!users.TryGetValue(id, out List<KeyWork.UserWork>? same))
+            {
+                users[id] = same = [];
+            }
+
+            KeyWork.UserWork? mine = copy < same.Count ? same[copy] : null;
             if (mine is null)
             {
                 mine = new KeyWork.UserWork(ou.Identity);
                 w.Users.Add(mine);
+                same.Add(mine);
             }
 
-            MergeItems(mine.Items, ou.Items, w.Primary, pk, SignatureEngine.UserIdInput(ou.Identity));
+            if (!heldByUsers.TryGetValue(id, out HashSet<(byte, string)>? have))
+            {
+                heldByUsers[id] = have = [.. same.SelectMany(static u => u.Items).Select(PacketIdentity)];
+            }
+
+            MergeItems(mine.Items, ou.Items, have, w.Primary, pk, SignatureEngine.UserIdInput(ou.Identity), () => judgement.TryCharge(cost));
         }
 
+        Dictionary<string, List<KeyWork.SubWork>> subs = w.Subs.GroupBy(static s => Convert.ToHexString(s.Key.GetFingerprint()), StringComparer.Ordinal)
+            .ToDictionary(static g => g.Key, static g => g.ToList(), StringComparer.Ordinal);
+        var heldBySubs = new Dictionary<string, HashSet<(byte, string)>>(StringComparer.Ordinal);
         foreach (KeyWork.SubWork os in o.Subs)
         {
-            KeyWork.SubWork? mine = w.Subs.FirstOrDefault(s => s.Key.GetFingerprint().AsSpan().SequenceEqual(os.Key.GetFingerprint()));
+            string id = Convert.ToHexString(os.Key.GetFingerprint());
+            if (!subs.TryGetValue(id, out List<KeyWork.SubWork>? same))
+            {
+                subs[id] = same = [];
+            }
+
+            KeyWork.SubWork? mine = same.Count > 0 ? same[0] : null;
             if (mine is null)
             {
                 mine = new KeyWork.SubWork(os.Key is SecretKeyPacket sp ? sp.ToPublic() : os.Key);
                 w.Subs.Add(mine);
+                same.Add(mine);
             }
 
-            MergeItems(mine.Items, os.Items, w.Primary, pk, SignatureEngine.KeyInput(os.Key));
+            // A certificate may carry the same subkey more than once, with different signatures after each copy.
+            if (!heldBySubs.TryGetValue(id, out HashSet<(byte, string)>? have))
+            {
+                heldBySubs[id] = have = [.. same.SelectMany(static s => s.Items).Select(PacketIdentity)];
+            }
+
+            MergeItems(mine.Items, os.Items, have, w.Primary, pk, SignatureEngine.KeyInput(os.Key), () => judgement.TryCharge(cost));
         }
+
+        MergeSkipped(w, o);
 
         return w.ToCertificate();
     }
@@ -893,7 +1002,38 @@ public static class PgpKeyEditor
         return w.ToCertificate();
     }
 
-    private static void MergeItems(List<Packet> mine, List<Packet> theirs, KeyPacket primary, byte[] pk, byte[]? extra = null)
+    // Subkeys that cannot be used are carried without being judged: each packet of theirs that mine does not have is kept with its subkey.
+    private static void MergeSkipped(KeyWork w, KeyWork o)
+    {
+        static string Id(Packet p) => p.TagId + ":" + Convert.ToBase64String(p.Body.Span);
+        var mine = new Dictionary<string, (KeyWork.SkippedWork Work, HashSet<string> Have)>(StringComparer.Ordinal);
+        foreach (KeyWork.SkippedWork s in w.Skipped)
+        {
+            if (!mine.TryGetValue(Id(s.Head), out (KeyWork.SkippedWork Work, HashSet<string> Have) first))
+            {
+                mine[Id(s.Head)] = first = (s, new HashSet<string>(StringComparer.Ordinal));
+            }
+
+            first.Have.UnionWith(s.Items.Select(Id));
+        }
+
+        foreach (KeyWork.SkippedWork theirs in o.Skipped)
+        {
+            if (!mine.TryGetValue(Id(theirs.Head), out (KeyWork.SkippedWork Work, HashSet<string> Have) found))
+            {
+                found = (new KeyWork.SkippedWork(theirs.Head), new HashSet<string>(StringComparer.Ordinal));
+                mine[Id(theirs.Head)] = found;
+                (w.Subs.Count > 0 ? w.Subs[^1].Skipped : w.LeadingSkipped).Add(found.Work);
+            }
+
+            found.Work.Items.AddRange(theirs.Items.Where(p => p is not TrustPacket && found.Have.Add(Id(p))));
+        }
+    }
+
+    private static (byte, string) PacketIdentity(Packet p) => (p.TagId, Convert.ToBase64String(p.Body.Span));
+
+    // Appends to mine what have does not name. have is what mine and the other copies of the same component hold, and takes in what is appended.
+    private static void MergeItems(List<Packet> mine, List<Packet> theirs, HashSet<(byte, string)> have, KeyPacket primary, byte[] pk, byte[]? extra, Func<bool> charge)
     {
         foreach (Packet p in theirs)
         {
@@ -902,18 +1042,19 @@ public static class PgpKeyEditor
                 continue;
             }
 
-            bool have = mine.Any(m => m.TagId == p.TagId && m.Body.Span.SequenceEqual(p.Body.Span));
-            if (have)
+            (byte, string) id = PacketIdentity(p);
+            if (have.Contains(id))
             {
                 continue;
             }
 
-            if (p is SignaturePacket s && IssuedBy(s, primary) && !Verifies(s, primary, extra is null ? new ReadOnlyMemory<byte>[] { pk } : new ReadOnlyMemory<byte>[] { pk, extra }))
+            if (p is SignaturePacket s && IssuedBy(s, primary) && charge() && !Verifies(s, primary, extra is null ? new ReadOnlyMemory<byte>[] { pk } : new ReadOnlyMemory<byte>[] { pk, extra }))
             {
                 continue;
             }
 
             mine.Add(p);
+            have.Add(id);
         }
     }
 

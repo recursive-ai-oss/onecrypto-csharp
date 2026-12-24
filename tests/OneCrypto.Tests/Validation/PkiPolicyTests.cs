@@ -243,7 +243,7 @@ public class PkiPolicyTests
     [Theory]
     [InlineData(false, true, "CRL")]
     [InlineData(false, false, "OCSP")]
-    [InlineData(true, true, "OCSP")]
+    [InlineData(true, true, "CRL")] // without the check it is not asked for, but data that revokes the responder counts
     public void ADelegatedResponderIsCheckedForRevocationUnlessItHasNoCheck(bool noCheck, bool responderRevoked, string answeredBy)
     {
         using var pki = new Pki(Y2026);

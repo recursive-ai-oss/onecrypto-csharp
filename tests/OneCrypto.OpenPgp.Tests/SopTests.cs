@@ -234,6 +234,50 @@ public class SopTests
     }
 
     [Fact]
+    public void InlineDetachTakesSignaturesThatStandBeforeTheData()
+    {
+        PgpCertificate signer = Crafted.Generate("detach", PgpKeyProfile.Rfc4880Curve25519);
+        SignaturePacket s = Crafted.Sign(signer, SignatureType.Binary, Crafted.Signed, null, [], [], Crafted.Data);
+        Packet literal = Packet.Create((byte)PacketTag.LiteralData, (byte[])[(byte)'b', 0, 0, 0, 0, 0, .. Crafted.Data]);
+        static byte[] Bytes(params Packet[] packets)
+        {
+            using var ms = new MemoryStream();
+            PacketParser.Write(packets.ToList(), ms, false);
+            return ms.ToArray();
+        }
+
+        static Packet Compressed(byte[] inner)
+        {
+            using var ms = new MemoryStream();
+            using (var z = new System.IO.Compression.ZLibStream(ms, System.IO.Compression.CompressionMode.Compress, leaveOpen: true))
+            {
+                z.Write(inner);
+            }
+
+            return Packet.Create((byte)PacketTag.CompressedData, (byte[])[2, .. ms.ToArray()]);
+        }
+
+        string path = Path.Combine(Path.GetTempPath(), "sop-sigs-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            foreach (byte[] message in new[] { Bytes(s, literal), Bytes(s, Compressed(Bytes(literal))) })
+            {
+                Result r = Sop(message, "inline-detach", "--no-armor", "--signatures-out=" + path);
+                Assert.Equal(0, r.Code);
+                Assert.Equal(Crafted.Data, r.Out);
+                Assert.Single(PacketParser.ParseAll(File.ReadAllBytes(path)).OfType<SignaturePacket>());
+                File.Delete(path);
+            }
+
+            Assert.Equal(41, Sop(Bytes(Compressed(Bytes(literal))), "inline-detach", "--signatures-out=" + path).Code);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
     public void InlineDetachReadsTheCleartextSignatureFramework()
     {
         string path = Path.Combine(Path.GetTempPath(), "sop-sigs-" + Guid.NewGuid().ToString("N"));

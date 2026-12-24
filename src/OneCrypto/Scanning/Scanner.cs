@@ -1,5 +1,7 @@
 using System.Diagnostics;
 
+using RecursiveAI.OneCrypto.Pkcs;
+
 namespace RecursiveAI.OneCrypto.Scanning;
 
 /// <summary>What a scan reads and where it stops. Every limit is on by default; a limit that stops an item is reported as a <see cref="ScanIssueKind.LimitExceeded"/> issue, never silently.</summary>
@@ -40,7 +42,9 @@ public sealed class ScanOptions
 
     /// <summary>
     /// Passwords for PKCS #12 files and encrypted keys, asked by the file's name. When it returns a password the contents are opened and their
-    /// certificates and keys inventoried; otherwise only the outer algorithms are read. Default: none.
+    /// certificates and keys inventoried; otherwise only the outer algorithms are read. Default: none. The key derivation these passwords cost is bounded over
+    /// the whole scan: 2^26 units, one PBKDF2 or PKCS #12 iteration or one unit of scrypt's N * r * p each. An item that does not fit in what is left is not
+    /// opened and is reported as <see cref="ScanIssueKind.LimitExceeded"/>; cheaper items after it still are.
     /// </summary>
     public Func<string, string?>? Password { get; init; }
 
@@ -149,6 +153,8 @@ public sealed class ScanContext
     /// <summary>The instant against which dates are judged.</summary>
     public DateTimeOffset ReferenceTime { get; }
 
+    internal KdfBudget PasswordWork => _scanner.PasswordWork;
+
     /// <summary>The cancellation token of the scan.</summary>
     public CancellationToken CancellationToken { get; }
 
@@ -202,6 +208,9 @@ public sealed class InventoryScanner
     private readonly ScanStatistics _stats = new();
     private readonly Stopwatch _clock = Stopwatch.StartNew();
     private long _expanded;
+
+    // The key derivation the passwords of this scan may cost, over all items together.
+    internal KdfBudget PasswordWork { get; } = new(1L << 26);
     private bool _itemLimitReported;
     private bool _expandedLimitReported;
     private int _nextId;

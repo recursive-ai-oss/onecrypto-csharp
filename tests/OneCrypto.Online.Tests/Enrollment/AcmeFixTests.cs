@@ -39,7 +39,7 @@ public sealed class AcmeFixTests
         string path = await WriteOldCertificateAsync(h, fetcher, dir);
         var dead = new NoNetwork();
         var handler = new AcmeFixHandler(new AcmeFixOptions { Directory = h.Directory, Fetcher = new Fetcher(dead, new FetchOptions { Cache = null }) });
-        FixOutcome o = Fix.Run(new FixRequest { Verb = FixVerb.Reissue, Path = path, Now = DateTimeOffset.UtcNow, Apply = false }, handler);
+        FixOutcome o = Fix.Run(new FixRequest { AllowUnencryptedKey = true, Verb = FixVerb.Reissue, Path = path, Now = DateTimeOffset.UtcNow, Apply = false }, handler);
         Assert.True(o.Ran, o.Refusal);
         Assert.Contains(o.Result!.Items, static i => i.Description.Contains("fix.example.test", StringComparison.Ordinal));
         Assert.Equal(0, dead.Calls);
@@ -55,7 +55,7 @@ public sealed class AcmeFixTests
         var fetcher = new Fetcher(h.Transport(), new FetchOptions { Cache = null });
         string path = await WriteOldCertificateAsync(h, fetcher, dir);
         var handler = new AcmeFixHandler(new AcmeFixOptions { Directory = h.Directory, WebRoot = web, AgreeToTerms = true, Fetcher = fetcher });
-        FixOutcome o = Fix.Run(new FixRequest { Verb = FixVerb.Reissue, Path = path, Now = DateTimeOffset.UtcNow, Apply = true, Policy = RecursiveAI.OneCrypto.Policy.CryptoPolicy.Standard }, handler);
+        FixOutcome o = Fix.Run(new FixRequest { AllowUnencryptedKey = true, Verb = FixVerb.Reissue, Path = path, Now = DateTimeOffset.UtcNow, Apply = true, Policy = RecursiveAI.OneCrypto.Policy.CryptoPolicy.Standard }, handler);
         Assert.True(o.Ran, o.Refusal);
         Assert.Equal(2, o.WrittenPaths.Count);
         string chain = File.ReadAllText(o.WrittenPaths.First(static p => !p.Contains(".key", StringComparison.Ordinal)));
@@ -71,7 +71,7 @@ public sealed class AcmeFixTests
         using PebbleHarness h = PebbleHarness.Start(alwaysValid: true);
         var fetcher = new Fetcher(h.Transport(), new FetchOptions { Cache = null });
         string path = await WriteOldCertificateAsync(h, fetcher, dir);
-        FixOutcome o = Fix.Run(new FixRequest { Verb = FixVerb.Reissue, Path = path, Now = DateTimeOffset.UtcNow, Apply = true }, new AcmeFixHandler(new AcmeFixOptions { Directory = h.Directory, Fetcher = fetcher }));
+        FixOutcome o = Fix.Run(new FixRequest { AllowUnencryptedKey = true, Verb = FixVerb.Reissue, Path = path, Now = DateTimeOffset.UtcNow, Apply = true }, new AcmeFixHandler(new AcmeFixOptions { Directory = h.Directory, Fetcher = fetcher }));
         Assert.False(o.Ran);
         Assert.Equal(FixFailure.MissingInput, o.Failure);
     }

@@ -208,7 +208,7 @@ public sealed partial class AuthEnvelopedData
         var infos = new List<byte[]>();
         foreach (CmsRecipient r in recipients)
         {
-            infos.Add(r.Build(cek));
+            infos.Add(r.Build(cek, options.Policy));
         }
 
         CryptographicOperations.ZeroMemory(cek);
@@ -568,17 +568,19 @@ public sealed class AuthenticatedData
 
     /// <summary>
     /// Recovers the MAC key with <paramref name="key"/> and checks the MAC, and with attributes the content type and message digest too
-    /// (RFC 5652 §9.2, §9.3). The MAC is compared in constant time.
+    /// (RFC 5652 §9.2, §9.3). The MAC is compared with <c>CryptographicOperations.FixedTimeEquals</c>.
     /// </summary>
     /// <param name="key">The recipient's key.</param>
-    /// <param name="detachedContent">The content when the message does not carry it. A message that carries content has to carry the same, or the check fails; an empty span counts as not supplied.</param>
+    /// <param name="detachedContent">The content when the message does not carry it. A message that carries content has to carry the same, or the check fails. The default span means not supplied; an empty array is an empty file.</param>
     /// <param name="options">Decryption options for recipient handling (the limits and v1.5 acceptance).</param>
     public CmsIntegrityReport Verify(CmsDecryptionKey key, ReadOnlySpan<byte> detachedContent = default, CmsDecryptOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(key);
         options ??= new CmsDecryptOptions { Limits = Limits };
         var checks = new List<CmsCheck>();
-        if (HasContent && !detachedContent.IsEmpty && !detachedContent.SequenceEqual(Content.Span))
+        // The default span is no content; an empty array converts to a different span and is an empty file.
+        bool supplied = detachedContent != ReadOnlySpan<byte>.Empty;
+        if (HasContent && supplied && !detachedContent.SequenceEqual(Content.Span))
         {
             checks.Add(new CmsCheck("content", CmsCheckStatus.Failed, "The message carries content of its own, which differs from the content supplied.", "RFC 5652 §9.1"));
             return new CmsIntegrityReport(checks);
@@ -605,7 +607,7 @@ public sealed class AuthenticatedData
         }
 
         ReadOnlySpan<byte> data = HasContent ? Content.Span : detachedContent;
-        if (!HasContent && detachedContent.IsEmpty)
+        if (!HasContent && !supplied)
         {
             checks.Add(new CmsCheck("content", CmsCheckStatus.Failed, "The message has no content; supply the detached content.", "RFC 5652 §9.1"));
             return new CmsIntegrityReport(checks);
@@ -753,17 +755,19 @@ public sealed class DigestedData
     }
 
     /// <summary>
-    /// Recomputes the digest over the content (or <paramref name="detachedContent"/>) and compares it in constant time. A message that carries content and is given
-    /// other content fails; an empty span counts as not supplied.
+    /// Recomputes the digest over the content (or <paramref name="detachedContent"/>) and compares it with <c>CryptographicOperations.FixedTimeEquals</c>. A message that carries content and is given
+    /// other content fails; the default span means not supplied; an empty array is an empty file.
     /// </summary>
     public CmsIntegrityReport Verify(ReadOnlySpan<byte> detachedContent = default)
     {
-        if (HasContent && !detachedContent.IsEmpty && !detachedContent.SequenceEqual(Content.Span))
+        // The default span is no content; an empty array converts to a different span and is an empty file.
+        bool supplied = detachedContent != ReadOnlySpan<byte>.Empty;
+        if (HasContent && supplied && !detachedContent.SequenceEqual(Content.Span))
         {
             return new CmsIntegrityReport([new CmsCheck("content", CmsCheckStatus.Failed, "The message carries content of its own, which differs from the content supplied.", "RFC 5652 §7")]);
         }
 
-        if (!HasContent && detachedContent.IsEmpty)
+        if (!HasContent && !supplied)
         {
             return new CmsIntegrityReport([new CmsCheck("content", CmsCheckStatus.Failed, "The message has no content; supply the detached content.", "RFC 5652 §7")]);
         }
