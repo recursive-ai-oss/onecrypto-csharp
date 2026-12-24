@@ -49,9 +49,9 @@ jobs:
         with:
           global-json-file: global.json
       - name: Short temporary folder (macOS)
-        # gpg-agent's socket path has to fit in 104 bytes; under the default temporary folder a test's own gpg home is too long.
+        # gpg-agent's socket path has to fit in 104 bytes; under the default temporary folder a test's own gpg home is too long. /tmp itself is a link there, which the .NET SDK refuses.
         if: runner.os == 'macOS'
-        run: echo "TMPDIR=/tmp" >> "$GITHUB_ENV"
+        run: echo "TMPDIR=/private/tmp" >> "$GITHUB_ENV"
       - name: Build
         run: dotnet build -c Release
       - name: Test
