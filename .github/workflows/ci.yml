@@ -48,6 +48,10 @@ jobs:
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:
           global-json-file: global.json
+      - name: Short temporary folder (macOS)
+        # gpg-agent's socket path has to fit in 104 bytes; under the default temporary folder a test's own gpg home is too long.
+        if: runner.os == 'macOS'
+        run: echo "TMPDIR=/tmp" >> "$GITHUB_ENV"
       - name: Build
         run: dotnet build -c Release
       - name: Test
