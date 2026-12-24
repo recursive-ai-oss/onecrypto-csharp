@@ -245,6 +245,9 @@ public sealed class SignatureValidationInput
     /// <summary>What the adapter found wrong while reading.</summary>
     public IReadOnlyList<FormatFinding> FormatFindings { get; init; } = [];
 
+    /// <summary>Set by a container when it cannot be told which of its data files this signature covers: the process then does not pass it (EN 319 102-1 §5.2.7).</summary>
+    internal string? CoverageUnknown { get; init; }
+
     /// <summary>A copy with the format, identifier, findings, time-stamps and validation material replaced; everything else is carried over as it is.</summary>
     internal SignatureValidationInput CloneWith(SignatureFormat format, string id, IReadOnlyList<FormatFinding> findings, IReadOnlyList<TimeStampEvidence> timeStamps, ValidationMaterial validationData) => new()
     {
@@ -263,6 +266,7 @@ public sealed class SignatureValidationInput
         ValidationData = validationData,
         ExternalProofs = ExternalProofs,
         CounterSignatures = CounterSignatures,
+        CoverageUnknown = CoverageUnknown,
         FormatFindings = findings,
     };
 }

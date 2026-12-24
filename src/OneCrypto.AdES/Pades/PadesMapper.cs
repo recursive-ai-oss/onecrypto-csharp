@@ -211,6 +211,12 @@ public static class PadesMapper
             }
         }
 
+        // ISO 32000-2 §12.8.3.3: the signature is detached; its content is the byte range, so content inside it is not accepted even when it is the same.
+        if (cms.HasEncapsulatedContent)
+        {
+            findings.Add(new FormatFinding("pades.attached-content", "The signature carries content of its own; a PDF signature is detached.", "ISO 32000-2 §12.8.3.3"));
+        }
+
         SignatureValidationInput basis = CadesReader.ToValidationInputs(cms, new DetachedContent(default, digests))[0];
         var stamps = new List<TimeStampEvidence>(basis.TimeStamps);
 

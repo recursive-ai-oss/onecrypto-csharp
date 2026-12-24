@@ -141,6 +141,7 @@ public static class AsicSigner
                 TimestampHash = options.TimestampHash,
                 ValidationData = options.ValidationData,
                 DetachedContent = signed.Value,
+                DetachedContentSupplied = true,
                 RenewArchiveTimeStamp = options.RenewArchiveTimeStamp,
                 Policy = options.Policy,
             }, cancellationToken).ConfigureAwait(false);

@@ -46,7 +46,10 @@ public sealed class FixRequest
     /// <summary>The new signer's private key (re-sign).</summary>
     public string? SignerKey { get; init; }
 
-    /// <summary>The content of a detached signature (re-sign).</summary>
+    /// <summary>
+    /// The content of a detached signature (re-sign). A message that carries content is signed only when this is the same octets (CMS); OpenPGP cleartext and
+    /// inline-signed messages and PDF files are refused when it is given.
+    /// </summary>
     public string? DetachedContent { get; init; }
 
     /// <summary>

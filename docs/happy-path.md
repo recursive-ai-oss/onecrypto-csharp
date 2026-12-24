@@ -57,7 +57,7 @@ Loads any key or certificate file by looking at its bytes; see [load.md](load.md
 
 The report speaks of what the file says and what the validator proves. It does not decide whether a signature is a qualified electronic signature under eIDAS: that needs the EU Trusted Lists and ETSI TS 119 615, which belong to the AdES package, and nothing here claims it.
 
-With post-quantum keys the signing and the bridge's own rules hold, but OnePDF's own `onepdf` rule does not know the algorithm in the version this package builds on and reports failed, so `PadesReport.AllValid` is false until OnePDF takes the algorithms in. Sample 6 therefore defaults to classical keys, which is also what PDF readers accept today.
+With post-quantum keys, `PadesReport.AllValid` is true for a good signature only if the signer has an ML-DSA-44, ML-DSA-65 or ML-DSA-87 key and an ECDSA CA issued its certificate. It is false if the certificate is itself signed with ML-DSA, and for composite ML-DSA keys, which `Pki.IssueSigner` makes by default. Sample 6 defaults to classical keys, which is what PDF readers accept today.
 
 ## What stays in the layers
 

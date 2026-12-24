@@ -10,8 +10,9 @@ public class AsicArchiveTests
 {
     private static readonly AdesKit Kit = AdesKit.Shared;
 
-    private static AsicVerifyOptions Verify(DateTimeOffset at, RevocationData? revocation = null) => new()
+    private static AsicVerifyOptions Verify(DateTimeOffset at, RevocationData? revocation = null, bool stampOnly = false) => new()
     {
+        AllowTimeStampOnly = stampOnly,
         TrustAnchors = [Kit.Anchor],
         Intermediates = Kit.Chain,
         ReferenceTime = at,
@@ -103,7 +104,7 @@ public class AsicArchiveTests
     {
         AsicContainer c = await AsicSigner.TimestampSimpleAsync("doc.txt", "body"u8.ToArray(), Kit.Tsa(Kit.Now));
         AsicContainer lta = await AsicArchive.AddAsync(c, Archive(Kit.Now));
-        AsicReport report = await AsicVerifier.VerifyAsync(lta.Write(), Verify(Kit.Now.AddDays(1)));
+        AsicReport report = await AsicVerifier.VerifyAsync(lta.Write(), Verify(Kit.Now.AddDays(1), stampOnly: true));
         Assert.True(report.Verdict == CadesVerdict.Valid, Why(report));
         Assert.Equal(AsicKind.Simple, report.Kind);
         Assert.Single(report.ArchiveTimeStamps);

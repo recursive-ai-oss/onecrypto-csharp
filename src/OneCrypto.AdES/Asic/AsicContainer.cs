@@ -61,7 +61,10 @@ public enum AsicIssue
     /// <summary>The container has no <c>mimetype</c> entry. Allowed (§4.3.3.2 point 1), so only reported.</summary>
     MissingMimeType,
 
-    /// <summary>No signature, time-stamp or manifest file was found in META-INF.</summary>
+    /// <summary>
+    /// Nothing signs the files: no signature, time-stamp or manifest file was found in META-INF; the container holds only time-stamps; or a signature covers no data
+    /// file, or it cannot be told whether it does. The message says which.
+    /// </summary>
     NoSignatureFile,
 
     /// <summary>An ASiC-S container has more or fewer files at the root than the one data file (§4.3.3.2 point 2), or more than one evidence file in META-INF (point 4).</summary>

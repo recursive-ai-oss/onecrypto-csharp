@@ -25,7 +25,7 @@ but never writes: `Cast5` (RFC 2144), `Idea`, `Blowfish` and `Twofish`. The plat
   caller checks them.
 - Spans may be the same (in place) or must not overlap. Calls do not allocate. Key schedules live in pinned arrays that `Dispose` zeroes.
 
-## Constant time
+## How secrets are handled
 
 Table-driven implementations index tables with secret bytes, which a co-resident observer of the cache can read. None of these
 ciphers does that, in the rounds or the key schedule:

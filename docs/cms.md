@@ -42,7 +42,7 @@ By default the verifier takes no clock and builds no chain: the report says the 
 | `digest-algorithm` | the algorithm is available; SHA-1 is a warning | §5.1 |
 | `attributes` | signed attributes are well formed, no attribute is duplicated, content-type and message-digest each have one value; without signed attributes, see below | §5.3, §11 |
 | `content-type` | the attribute equals the encapsulated content type | §11.1 |
-| `message-digest` | the attribute equals the digest of the content, compared in constant time | §11.2 |
+| `message-digest` | the attribute equals the digest of the content, compared with `CryptographicOperations.FixedTimeEquals` | §11.2 |
 | `signing-time` | readable (a warning otherwise) | §11.3 |
 | `countersigned-signature` | on a countersigner: the signature it countersigns holds (failed or unchecked there means the same here) | §11.4 |
 | `signature` | the signature is valid over the signed attributes (or the content when there are none), and the digest and signature algorithms agree | §5.4 |
@@ -153,7 +153,7 @@ Content whose padding is 1 to 3 octets fails more often: 0.4 %, 3.5 % and 17 %.
 
 ## AuthenticatedData, DigestedData, EncryptedData, CompressedData
 
-* **AuthenticatedData** (§9): HMAC-SHA-256/384/512 (HMAC-SHA-1 is read with a warning), key delivered through any RecipientInfo; with authenticated attributes the MAC covers their DER and the attributes carry the content type and the content digest. The MAC and digest are compared in constant time.
+* **AuthenticatedData** (§9): HMAC-SHA-256/384/512 (HMAC-SHA-1 is read with a warning), key delivered through any RecipientInfo; with authenticated attributes the MAC covers their DER and the attributes carry the content type and the content digest. The MAC and digest are compared with `CryptographicOperations.FixedTimeEquals`.
 * **DigestedData** (§7): proves integrity against accident only.
 * **EncryptedData** (§8): AES-CBC under a key both sides hold.
 * **CompressedData** (RFC 3274): zlib. `Decompress` stops with `LimitExceeded` at `MaxDecompressedBytes` or `MaxDecompressionRatio` times the compressed size.

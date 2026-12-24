@@ -86,8 +86,15 @@ public static class CadesReader
     {
         var findings = new List<FormatFinding>();
         bool counter = parentSignature is not null;
-        ReadOnlyMemory<byte> content = counter ? parentSignature!.Value : cms.HasEncapsulatedContent ? cms.EncapsulatedContent : detached.Bytes;
-        bool haveContent = counter || cms.HasEncapsulatedContent || !detached.IsEmpty;
+        // What the caller supplies is what gets checked; content the message carries as well has to be the same (RFC 5652 §5.2).
+        bool supplied = !counter && detached.Supplied;
+        ReadOnlyMemory<byte> content = counter ? parentSignature!.Value : supplied ? detached.Bytes : cms.EncapsulatedContent;
+        bool haveContent = counter || supplied || cms.HasEncapsulatedContent;
+        if (supplied && cms.HasEncapsulatedContent && !detached.Matches(cms.EncapsulatedContent))
+        {
+            findings.Add(new FormatFinding("content", DetachedContent.Differs, "RFC 5652 §5.2"));
+        }
+
         HashAlgorithmName hash = DigestNames.TryGetHashAlgorithmName(si.DigestAlgorithm.Oid, out HashAlgorithmName h) ? h : default;
 
         // The issuer name of the signer identifier is received data: a name that cannot be read is a finding, never an exception (RFC 5652 §5.3, issuerAndSerialNumber).
@@ -153,7 +160,7 @@ public static class CadesReader
         {
             unresolved = "The signature is detached and its content was not supplied.";
         }
-        else if (!counter && !cms.HasEncapsulatedContent && detached.Digests is not null)
+        else if (!counter && detached.Digests is not null)
         {
             // The content was streamed past a hash: only the digests exist (RFC 5652 §5.4 needs the content itself for a signer without signed attributes).
             if (detached.Hash(hash) is { } streamed && si.SignedAttributes is not null)
@@ -342,8 +349,7 @@ public static class CadesReader
                             Name = name,
                             Kind = kind,
                             Token = value,
-                            ComputeImprint = alg => cms.HasEncapsulatedContent ? AdesDigest.Hash(alg, cms.EncapsulatedContent.Span)
-                                : detached.Hash(alg) ?? [],
+                            ComputeImprint = alg => detached.HashOf(cms, alg) ?? [],
                         });
                         break;
                     default:
@@ -574,13 +580,27 @@ public static class CadesReader
 /// The content of a detached signature: its octets, or, when it was streamed past a hash, the digests computed on the way (one per algorithm the signature and its
 /// time-stamps need). Nothing but the digests is kept for a streamed content, so memory stays constant.
 /// </summary>
-internal readonly struct DetachedContent(ReadOnlyMemory<byte> bytes, IReadOnlyDictionary<HashAlgorithmName, byte[]>? digests)
+internal readonly struct DetachedContent(ReadOnlyMemory<byte> bytes, IReadOnlyDictionary<HashAlgorithmName, byte[]>? digests, bool supplied = false)
 {
     internal ReadOnlyMemory<byte> Bytes { get; } = bytes;
 
     internal IReadOnlyDictionary<HashAlgorithmName, byte[]>? Digests { get; } = digests;
 
-    internal bool IsEmpty => Bytes.IsEmpty && Digests is null;
+    internal const string Differs = "The message carries content of its own, which differs from the content supplied (RFC 5652 §5.2).";
+
+    // No bytes and no digests reads as nothing supplied, unless the caller knows it supplied an empty file.
+    internal bool Supplied => supplied || !Bytes.IsEmpty || Digests is not null;
+
+    /// <summary>Whether <paramref name="embedded"/> is the content supplied.</summary>
+    internal bool Matches(ReadOnlyMemory<byte> embedded) => Digests is null
+        ? Bytes.Span.SequenceEqual(embedded.Span)
+        : Digests.Count > 0 && Digests.All(d => AdesDigest.Hash(d.Key, embedded.Span).AsSpan().SequenceEqual(d.Value));
+
+    /// <summary>The digest of the signed content: of what was supplied, else of what the message carries.</summary>
+    internal byte[]? HashOf(SignedData cms, HashAlgorithmName algorithm) =>
+        Supplied && Hash(algorithm) is { } own ? own
+        : cms.HasEncapsulatedContent && (!Supplied || Matches(cms.EncapsulatedContent)) ? AdesDigest.Hash(algorithm, cms.EncapsulatedContent.Span)
+        : null;
 
     /// <summary>The digest of the content with <paramref name="algorithm"/>, or null when it is not available.</summary>
     internal byte[]? Hash(HashAlgorithmName algorithm)
@@ -590,6 +610,6 @@ internal readonly struct DetachedContent(ReadOnlyMemory<byte> bytes, IReadOnlyDi
             return Digests.TryGetValue(algorithm, out byte[]? d) ? d : null;
         }
 
-        return Bytes.IsEmpty ? null : AdesDigest.Hash(algorithm, Bytes.Span);
+        return Supplied ? AdesDigest.Hash(algorithm, Bytes.Span) : null;
     }
 }

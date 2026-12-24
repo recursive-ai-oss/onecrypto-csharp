@@ -22,10 +22,11 @@ public static class AsicXades
         ArgumentNullException.ThrowIfNull(container);
         ArgumentNullException.ThrowIfNull(signatureFile);
         cancellationToken.ThrowIfCancellationRequested();
-        return ValueTask.FromResult(Read(container, signatureFile, null));
+        return ValueTask.FromResult(Read(container, signatureFile, null, null));
     }
 
-    internal static IReadOnlyList<SignatureValidationInput> Read(AsicContainer container, AsicEntry signatureFile, HashSet<string>? covered)
+    // With `covered` and `coverage`: the data files the signatures of the file cover, and what each signature covers, in the order of the views.
+    internal static IReadOnlyList<SignatureValidationInput> Read(AsicContainer container, AsicEntry signatureFile, HashSet<string>? covered, List<AsicXadesCoverage>? coverage)
     {
         XmlTree tree;
         try
@@ -65,28 +66,118 @@ public static class AsicXades
         };
 
         var inputs = new List<SignatureValidationInput>();
+        var signatures = XmlSignature.FindAll(tree);
+        var dataFiles = new HashSet<string>(container.DataFiles.Select(static e => e.Name), StringComparer.Ordinal);
         XmlDigestBudget budget = new();
-        foreach (XmlSignature signature in XmlSignature.FindAll(tree))
+        foreach (XmlSignature signature in signatures)
         {
             SignatureValidationInput input = XadesValidationInput.Create(tree, signature.Element, resolver, null, budget, resolver);
             inputs.Add(input);
-            if (covered is null || input.References.Count < signature.References.Count)
+            if (coverage is null)
             {
                 continue;
             }
 
+            // A signature that could not be read has a fatal finding of its own.
+            if (input.References.Count < signature.References.Count || input.FormatFindings.Any(static f => f.Fatal))
+            {
+                coverage.Add(new AsicXadesCoverage(AsicCoverage.Rejected));
+                continue;
+            }
+
             // A data file counts as covered only when a reference to it resolved and its digest matched; the process still judges the signature as a whole.
+            bool files = false;
+            bool namesOther = false;
             for (int i = 0; i < signature.References.Count; i++)
             {
                 string? uri = signature.References[i].Uri;
-                SignedDataReference r = input.References[i];
-                if (!string.IsNullOrEmpty(uri) && uri[0] != '#' && r.UnresolvedReason is null && r.ComputedDigest.Span.SequenceEqual(r.DeclaredDigest.Span))
+                if (string.IsNullOrEmpty(uri) || uri[0] == '#')
                 {
-                    covered.Add(Uri.UnescapeDataString(uri));
+                    continue;
+                }
+
+                string name = Uri.UnescapeDataString(uri);
+                if (Matches(input.References[i]) && dataFiles.Contains(name))
+                {
+                    files = true;
+                    covered?.Add(name);
+                }
+                else if (!Matches(input.References[i]) && name != "mimetype" && !name.StartsWith("META-INF/", StringComparison.Ordinal))
+                {
+                    // A file that is changed or not there: the process does not pass the signature.
+                    namesOther = true;
                 }
             }
+
+            coverage.Add(new AsicXadesCoverage(files ? AsicCoverage.Files
+                : input.References.Any(static r => r.Kind == SignedDataReferenceKind.Manifest) ? AsicCoverage.Unknown
+                : namesOther ? AsicCoverage.Rejected
+                : AsicCoverage.None));
+        }
+
+        if (coverage is not null)
+        {
+            Countersignatures(tree, signatures, inputs, coverage);
         }
 
         return inputs;
     }
+
+    // EN 319 132-1 §5.2.7: a countersignature signs the ds:SignatureValue of another signature, not the files. That is enough only when the one it signs covers some.
+    private static void Countersignatures(XmlTree tree, IReadOnlyList<XmlSignature> signatures, List<SignatureValidationInput> inputs, List<AsicXadesCoverage> coverage)
+    {
+        AsicCoverage[] own = [.. coverage.Select(static c => c.State)];
+        var byValue = new Dictionary<XmlNode, AsicCoverage>(ReferenceEqualityComparer.Instance);
+        for (int k = 0; k < signatures.Count; k++)
+        {
+            byValue[signatures[k].SignatureValueElement] = own[k];
+        }
+
+        for (int k = 0; k < signatures.Count; k++)
+        {
+            if (own[k] != AsicCoverage.None)
+            {
+                continue;
+            }
+
+            for (int i = 0; i < signatures[k].References.Count; i++)
+            {
+                string? uri = signatures[k].References[i].Uri;
+                if (uri is not ['#', ..] || !Matches(inputs[k].References[i]))
+                {
+                    continue;
+                }
+
+                string id = XmlReferenceProcessor.TryXPointerId(uri, out string pointed) ? pointed : uri[1..];
+                if (tree.FindById(id) is [{ } target] && byValue.TryGetValue(target, out AsicCoverage countersigned) && countersigned != AsicCoverage.None)
+                {
+                    coverage[k] = new AsicXadesCoverage(countersigned == AsicCoverage.Files ? AsicCoverage.Countersignature : AsicCoverage.Unknown);
+                    break;
+                }
+            }
+        }
+    }
+
+    private static bool Matches(SignedDataReference r) => r.UnresolvedReason is null && r.ComputedDigest.Span.SequenceEqual(r.DeclaredDigest.Span);
 }
+
+/// <summary>What one signature of an ASiC container covers.</summary>
+internal enum AsicCoverage
+{
+    /// <summary>At least one data file.</summary>
+    Files,
+
+    /// <summary>No data file, but it countersigns a signature that covers one.</summary>
+    Countersignature,
+
+    /// <summary>It cannot be told.</summary>
+    Unknown,
+
+    /// <summary>The signature does not pass as it is (unreadable, or a named file is changed or missing), so nothing is added.</summary>
+    Rejected,
+
+    /// <summary>Certainly no data file.</summary>
+    None,
+}
+
+internal readonly record struct AsicXadesCoverage(AsicCoverage State);

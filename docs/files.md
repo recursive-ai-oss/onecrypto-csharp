@@ -71,7 +71,7 @@ Nothing is fetched. Obtaining a trusted root (TUF) is the caller's job; the pack
 - No TUF client and no Rekor or Fulcio network access in this package; `RecursiveAI.OneCrypto.Online` has the guarded transport that a future client would use.
 - minisign's secret-key scrypt parameters (operations and memory limits to N, r, p) follow libsodium's published parameter selection and were checked against the one value minisign 0.12 writes (2^20, r 8, p 1); other limits are interoperable only as far as that selection rule matches.
 
-## Constant time
+## How secrets are handled
 
 The secret-handling paths are the age X25519 and hybrid unwrap, the X-Wing decapsulation (library ML-KEM and X25519, covered by their own tests), the Ed25519 signing used by SSHSIG and minisign, and the HKDF and ChaCha20-Poly1305 glue. Timing targets `age X25519 identity` (a fixed identity secret against fresh ones) and `X-Wing (age mlkem768x25519)` (a valid against a near-miss encapsulated key under one key) are in `tests/Timing/AgeTargets.cs`; results in [timing.md](timing.md#age-recipients-indicative): max |t| 1.85 and 1.75 at 100,000 measurements per class. The hybrid recipient makes no fixed-against-random claim for the identity secret (the reason is in timing.md). The scrypt of a passphrase recipient is data-dependent by design (see `kdf.md`).
 

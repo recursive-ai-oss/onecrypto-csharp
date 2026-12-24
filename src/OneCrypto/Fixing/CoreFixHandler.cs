@@ -139,12 +139,15 @@ internal sealed class CoreFixHandler : IFixHandler
         }
 
         FixTarget target = r.Target is { IsSignature: true } t ? t : FixTarget.DefaultSignature(r.Policy ?? CryptoPolicy.Standard);
+        // Content that is given is read whatever the message holds: CmsFix.ReSign refuses a message that carries other content.
         ReadOnlyMemory<byte> detached = default;
-        if (!old.HasEncapsulatedContent)
+        if (r.DetachedContent is not null)
         {
-            detached = r.DetachedContent is null
-                ? throw new FixException(FixFailure.MissingInput, "The signature is detached; give the signed content with --content.")
-                : File.ReadAllBytes(r.DetachedContent);
+            detached = File.ReadAllBytes(r.DetachedContent);
+        }
+        else if (!old.HasEncapsulatedContent)
+        {
+            throw new FixException(FixFailure.MissingInput, "The signature is detached; give the signed content with --content.");
         }
 
         IReadOnlyList<Certificate> vouchers = SignerVouching.Load(r);

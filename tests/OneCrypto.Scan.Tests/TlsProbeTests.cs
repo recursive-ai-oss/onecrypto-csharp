@@ -79,7 +79,8 @@ public sealed class TlsProbeTests
     [Fact]
     public async Task AServerOfferingX25519Mlkem768IsDetectedAsHybrid()
     {
-        TlsProbeResult r = await Probe("X25519MLKEM768:X25519");
+        // P-256 is there for the platform handshake: some Windows versions offer neither of the other two groups.
+        TlsProbeResult r = await Probe("X25519MLKEM768:X25519:P-256");
         Assert.True(r.Error is null, r.Error);
         Assert.True(r.NegotiatesHybridPq);
         Assert.Contains(r.Groups, g => g.CodePoint == TlsEndpointProbe.X25519MlKem768 && g.Support == TlsGroupSupport.Supported);

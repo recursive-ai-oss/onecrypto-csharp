@@ -415,7 +415,7 @@ internal static class XmlReferenceProcessor
     }
 
     // XML Signature §4.4.3.3: #xpointer(id('x')) selects the element with ID x, comments included.
-    private static bool TryXPointerId(string uri, out string id)
+    internal static bool TryXPointerId(string uri, out string id)
     {
         id = string.Empty;
         const string Head = "#xpointer(id(";

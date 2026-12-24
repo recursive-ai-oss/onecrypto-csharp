@@ -4,6 +4,41 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-24
+
+Fixes five faults in checking and re-signing signatures. **Update if you verify CAdES signatures, ASiC containers or detached signatures from other people, or re-sign files.** 1.0.0, 1.0.1 and 1.1.0 are affected; the 0.x previews were not checked. After updating, check again the containers and signatures you accepted from other people and still rely on. No public member was removed or changed, but some input is now refused: see "Changed".
+
+### Security
+
+- **ASiC containers: only a signature makes a file count as signed.** `AsicVerifier` could report a container as `Valid` when a file in it was covered by a time-stamp but by no signature, when a signature covered none of the container's files, or when there was no signature at all. Such files are now listed in `UncoveredDataObjects`, and the container is not `Valid` by default.
+  - Until you update: treat a file as signed only if a signature with a `Valid` verdict, not a time-stamp, lists it in `CoveredDataObjects`.
+- **The content you supply is now what is checked.** When a signature carried content of its own, these calls checked that and ignored yours, so they could accept a file the signer never signed: `CadesVerifier.VerifyDetachedAsync`, `CadesVerifier.Verify` with `DetachedContent`, `AsicVerifier`, ETSI validation of PDF signatures, `AuthenticatedData.Verify` and `DigestedData.Verify`. If both are present, they must now be identical. `SignedData.Verify` and `Cms.VerifyDetached` were not affected.
+  - Until you update: refuse a signature whose `SignedData.HasEncapsulatedContent` is true when you expect a detached one. In an ASiC container, check every `.p7s` file this way.
+- **ASiC containers that ZIP programs read differently are refused.** A container could hold a file that `AsicVerifier` did not see or mention, but another ZIP program would show or unpack.
+  - Until you update: unpack containers from other people with one ZIP reader only, and use only the files that `CoveredDataObjects` lists.
+- **A CAdES signature or time-stamp that uses SHAKE256 no longer stops the program.** Checking one with `CadesVerifier`, or in an ASiC container, ended the process with a stack overflow, which a program cannot catch. Every CAdES signature made with an Ed448 key uses SHAKE256, so anyone who can send files to a service that checks them could stop it. Ed448 signatures are now checked, and a time-stamp over a SHAKE256 hash is reported as not supported. XAdES and PDF signatures did not have this fault.
+  - Until you update: check files from other people in a separate process, or refuse signatures and time-stamps that name SHAKE256 (object identifiers 2.16.840.1.101.3.4.2.12 and .18) before you pass them on.
+- **Re-signing signs the content you supply.** When a message carried content of its own, `CmsFix.ReSign`, `Fix` and `onecrypto fix re-sign --content` signed that and ignored the content or file you gave, without saying so. This holds for CMS messages and for OpenPGP cleartext and inline-signed messages; PDF files ignored it too. Now the two must be identical for CMS, and the other kinds are refused when you give content.
+  - Until you update: give content only for detached signatures, and check what a re-signed file holds before you pass it on. Check files you re-signed this way before.
+
+### Added
+
+- `AsicVerifyOptions.AllowTimeStampOnly` (default false) accepts a container that holds only time-stamps and no signature.
+
+### Changed (what may affect you)
+
+- **ASiC containers with only time-stamps** are indeterminate, not `Valid`, unless you set `AllowTimeStampOnly`. A file that is only time-stamped beside signatures makes the container indeterminate, unless you set `AllowUncoveredDataObjects`.
+- **`AllowUncoveredDataObjects` no longer covers for these**, which are now indeterminate: files an XAdES signature reaches only through a `ds:Manifest`, a custom `XadesReader`, and a signature file that no manifest names while no other signature covers the files.
+- **A CAdES manifest that lists no data file**, only `mimetype` or files under `META-INF`, is invalid.
+- **An attached `.p7s` in an ASiC container** is invalid if its content differs from the file or manifest it stands for.
+- **PDF signatures that carry content of their own**, the old `adbe.pkcs7.sha1` included, fail ETSI validation.
+- **ZIP rules for ASiC containers.** Refused: a folder entry with content, a file marked as a folder, a link, two entries with one name, a second name that differs from the first, and ZIP headers that the directory does not list, as some self-extracting files and edited archives have. Pack the files again.
+- **Re-signing with `--content`** is refused for a CMS message whose own content differs in any byte, line endings included, and for PDF files and OpenPGP cleartext and inline-signed messages. With `--from`, `--content` reaches every file in the list, so run detached signatures on their own. In code, an empty `DetachedContent` no longer means "none" for a message that carries content.
+- `CoveredDataObjects` lists data files only.
+- **Augmenting** a CAdES signature with content that differs from its own throws `CadesException`.
+- An ordinary detached CAdES signature over an empty file is now valid; it was indeterminate.
+- Not changed: `CadesVerifier.VerifyDetachedAsync` and ETSI validation of PDF files still throw `CryptographicException` for Ed448 signatures.
+
 ## [1.1.0] - 2026-12-23
 
 A security release that also adds SSH features. **If you use 1.0.x, move to 1.1.0.** There is no separate 1.0.x fix, and a project that takes only 1.0.x patches does not get it by itself. No public member was removed or changed, but some calls now refuse input they accepted before: read "Changed" before upgrading.
@@ -407,7 +442,8 @@ First preview of `RecursiveAI.OneCrypto`, the core package. The API is not stabl
 - Platform gaps in AES-GCM, AES-CCM, named curves (for example Brainpool on macOS) and ML-KEM/ML-DSA keys now surface as `AlgorithmNotSupportedException` naming the algorithm and platform, never the platform's own `PlatformNotSupportedException`; the availability table lists AES-GCM and AES-CCM (macOS has no AES-CCM; AuthEnvelopedData defaults to AES-256-GCM and writes CCM only when asked).
 - Package metadata, package validation, NativeAOT and browser-wasm smoke apps, fuzz targets for every parser, and benchmarks against the managed libraries this one replaces.
 
-[Unreleased]: https://github.com/recursive-ai-oss/onecrypto-csharp/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/recursive-ai-oss/onecrypto-csharp/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/recursive-ai-oss/onecrypto-csharp/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/recursive-ai-oss/onecrypto-csharp/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/recursive-ai-oss/onecrypto-csharp/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/recursive-ai-oss/onecrypto-csharp/compare/v0.5.0-preview.1...v1.0.0

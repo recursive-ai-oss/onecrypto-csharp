@@ -39,8 +39,14 @@ public sealed class CadesVerifyOptions
     /// <summary>The algorithm policy (default <see cref="CryptoPolicy.Standard"/>).</summary>
     public CryptoPolicy Policy { get; init; } = CryptoPolicy.Standard;
 
-    /// <summary>The signed data of a detached signature.</summary>
+    /// <summary>
+    /// The signed data of a detached signature. It is what gets checked: a message that carries content of its own has to carry the same, or no signer is valid. An
+    /// empty value counts as not supplied; to check an empty file use <see cref="CadesVerifier.VerifyDetachedAsync(ReadOnlyMemory{byte}, Stream, CadesVerifyOptions, CancellationToken)"/>.
+    /// </summary>
     public ReadOnlyMemory<byte> DetachedContent { get; init; }
+
+    // Set where the caller of this option knows that an empty value is an empty file.
+    internal bool DetachedContentSupplied { get; init; }
 
     /// <summary>Ask for revocation data for every certificate of the signer's path (default true). Missing data then makes the verdict Indeterminate, never Valid.</summary>
     public bool RequireRevocation { get; init; } = true;
@@ -123,7 +129,7 @@ public static class CadesVerifier
     {
         ArgumentNullException.ThrowIfNull(cms);
         ArgumentNullException.ThrowIfNull(options);
-        return Verify(cms, options, new DetachedContent(options.DetachedContent, null));
+        return Verify(cms, options, new DetachedContent(options.DetachedContent, null, options.DetachedContentSupplied));
     }
 
     /// <summary>
@@ -272,7 +278,8 @@ public static class CadesVerifier
             return new CadesTimeStampReport(evidence.Name, evidence.Kind, null, checks);
         }
 
-        if (!DigestNames.TryGetHashAlgorithmName(info.HashAlgorithm.Oid, out HashAlgorithmName alg))
+        // The request the token is checked against cannot name SHAKE256, so such an imprint is reported, not checked.
+        if (!DigestNames.TryGetHashAlgorithmName(info.HashAlgorithm.Oid, out HashAlgorithmName alg) || alg == DigestNames.Shake256)
         {
             checks.Add(new CmsCheck("message-imprint", CmsCheckStatus.Unsupported, "The imprint hash algorithm " + info.HashAlgorithm.Name + " is not available.", "RFC 3161 §2.4.2"));
             return new CadesTimeStampReport(evidence.Name, evidence.Kind, info.GenTime, checks);

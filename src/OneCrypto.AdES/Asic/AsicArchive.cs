@@ -151,6 +151,7 @@ public static class AsicArchive
                     TimestampHash = options.Hash,
                     ValidationData = vd,
                     DetachedContent = signed.Value,
+                    DetachedContentSupplied = true,
                 }, ct).ConfigureAwait(false);
                 result = result.With(new AsicEntry(file.Name, augmented));
             }

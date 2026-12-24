@@ -50,7 +50,7 @@ derived from the exchange (RFC 4419 section 6.2), so an SSH implementation passe
 - Values are big-endian. Leading zero bytes of an input are ignored. Public values and shared secrets are written at the full modulus
   size, leading zeros included.
 
-## Constant time
+## How the private exponent is handled
 
 - The private exponent is used only by a fixed 4-bit window exponentiation: four squarings and one multiplication for every window
   of the exponent buffer, zero windows included; the table entry is chosen by reading all sixteen under a mask. Multiplication is
@@ -77,7 +77,7 @@ one for its variant and control, and one pass at 8192 bits. x64 has only an earl
 
 ## Speed
 
-One shared-secret computation with a 512-bit private exponent, against BouncyCastle 2.7.0 (whose arithmetic is not constant time)
+One shared-secret computation with a 512-bit private exponent, against BouncyCastle 2.7.0
 with the same exponent. **Indicative only:** a shared, loaded Linux x64 host (AMD Ryzen 9 7950X3D, 4 cores of it, load average 9 to
 15), .NET 10.0.403, short BenchmarkDotNet run (`FiniteFieldDhRows`).
 

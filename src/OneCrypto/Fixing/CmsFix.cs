@@ -13,7 +13,10 @@ public sealed class ReSignOptions
     /// <summary>The reference time for checking the original and for the new signature's signing time. Required: nothing here reads the clock.</summary>
     public required DateTimeOffset Now { get; init; }
 
-    /// <summary>The content of a detached signature; required when the message carries none.</summary>
+    /// <summary>
+    /// The content of a detached signature; required when the message carries none. When the message carries content and this is given too (anything but the default
+    /// value, an empty array included), the two must be the same octets, whatever <see cref="Force"/> says.
+    /// </summary>
     public ReadOnlyMemory<byte> DetachedContent { get; init; }
 
     /// <summary>Drop the old signers and certificates and keep only the new signature (RFC 5652 §5.1 allows any number of signers; by default the old one stays beside the new).</summary>
@@ -81,7 +84,8 @@ public static partial class CmsFix
     /// <param name="signer">The new signer's certificate (its key algorithm decides the signature algorithm).</param>
     /// <param name="key">The new signing key.</param>
     /// <param name="options">Options.</param>
-    /// <exception cref="FixException">The input is not SignedData, the original does not verify or is not vouched for, or the content is missing.</exception>
+    /// <exception cref="FixException">The input is not SignedData, the original does not verify or is not vouched for, the content is missing, or
+    /// <see cref="ReSignOptions.DetachedContent"/> differs from the content the message carries.</exception>
     public static FixResult ReSign(ReadOnlyMemory<byte> message, Certificate signer, ISigningKey key, ReSignOptions options)
     {
         ArgumentNullException.ThrowIfNull(signer);
@@ -102,6 +106,13 @@ public static partial class CmsFix
         if (!old.HasEncapsulatedContent && options.DetachedContent.IsEmpty)
         {
             throw new FixException(FixFailure.MissingInput, "The signature is detached; give the signed content.");
+        }
+
+        // What the caller names is what gets signed: content of the message's own never stands in for it (RFC 5652 §5.2).
+        if (old.HasEncapsulatedContent && !options.DetachedContent.Equals(default(ReadOnlyMemory<byte>))
+            && !old.EncapsulatedContent.Span.SequenceEqual(options.DetachedContent.Span))
+        {
+            throw new FixException(FixFailure.InvalidOriginal, "The message carries content of its own, and it is not the content you gave, so nothing is signed. Give the signature that belongs to your content, or, to sign what the message carries, look at it and leave the content out (--content).");
         }
 
         var result = new FixResult("re-sign");

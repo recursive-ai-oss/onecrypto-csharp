@@ -43,6 +43,11 @@ public sealed class PdfFixHandler : IFixHandler
             return false;
         }
 
+        if (request.DetachedContent is not null)
+        {
+            throw new FixException(FixFailure.InvalidOriginal, $"'{request.Path}': A PDF is signed as it stands, so the content you gave would not be what is signed. Nothing is signed. Leave the content out (--content) to sign the PDF.");
+        }
+
         var res = new FixResult("re-sign");
         PadesReport before = PadesVerifier.Verify(pdf, new PadesVerifyOptions { ReferenceTime = request.Now, Policy = request.Policy ?? Policy.CryptoPolicy.Standard });
         if (!before.HasSignatures)

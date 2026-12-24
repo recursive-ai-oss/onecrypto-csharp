@@ -251,8 +251,15 @@ public sealed class CadesAugmentOptions
     /// <summary>What to collect. Required for LongTerm and LongTermArchive.</summary>
     public CadesValidationData? ValidationData { get; init; }
 
-    /// <summary>The signed content of a detached signature. Needed only for an archive time-stamp whose hash differs from the signature's own digest algorithm.</summary>
+    /// <summary>
+    /// The signed content of a detached signature. Needed only for an archive time-stamp whose hash differs from the signature's own digest algorithm. A message that
+    /// carries content of its own has to carry the same, or augmenting throws <see cref="CadesException"/> (<see cref="CadesError.InvalidArgument"/>). An empty value
+    /// counts as not supplied; <see cref="CadesAugmenter.AugmentDetachedAsync"/> takes an empty file.
+    /// </summary>
     public ReadOnlyMemory<byte> DetachedContent { get; init; }
+
+    // Set where the caller of this option knows that an empty value is an empty file.
+    internal bool DetachedContentSupplied { get; init; }
 
     /// <summary>Digests of a detached content that was streamed past a hash, by algorithm (set by the streaming entry points; used for the archive time-stamp's content hash).</summary>
     internal IReadOnlyDictionary<HashAlgorithmName, byte[]>? DetachedContentDigests { get; init; }

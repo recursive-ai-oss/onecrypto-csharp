@@ -44,6 +44,12 @@ public static class CadesAugmenter
             }
         }
 
+        var given = new DetachedContent(options.DetachedContent, options.DetachedContentDigests, options.DetachedContentSupplied);
+        if (given.Supplied && signature.HasEncapsulatedContent && !given.Matches(signature.EncapsulatedContent))
+        {
+            throw new CadesException(CadesError.InvalidArgument, DetachedContent.Differs);
+        }
+
         SignedData cms = signature;
         int count = cms.Signers.Count;
         if (options.Level >= CadesLevel.Timestamped)
@@ -98,7 +104,7 @@ public static class CadesAugmenter
 
     /// <summary>
     /// Augments a detached signature whose content is a stream, hashing it once and in constant memory for the archive time-stamp (EN 319 122-1 §5.5.3 step 2). The
-    /// stream is read only when the level asks for an archive time-stamp.
+    /// stream is read when the level asks for an archive time-stamp, or when the message carries content, which the stream has to equal.
     /// </summary>
     /// <param name="signature">The detached SignedData.</param>
     /// <param name="content">The signed data, read from its start.</param>
@@ -110,7 +116,8 @@ public static class CadesAugmenter
         ArgumentNullException.ThrowIfNull(content);
         ArgumentNullException.ThrowIfNull(options);
         Dictionary<HashAlgorithmName, byte[]>? digests = null;
-        if (options.Level == CadesLevel.LongTermArchive && !signature.HasEncapsulatedContent)
+        // The stream is needed for the archive time-stamp, and to compare with content the message carries itself.
+        if (options.Level == CadesLevel.LongTermArchive || signature.HasEncapsulatedContent)
         {
             digests = await CadesStreaming.HashAsync(content, [options.TimestampHash], cancellationToken).ConfigureAwait(false);
         }
@@ -457,7 +464,7 @@ public static class CadesAugmenter
     {
         SignerInfo si = cms.Signers[index];
         HashAlgorithmName hash = options.TimestampHash;
-        byte[] contentHash = CadesArchive.ContentHash(cms, si, hash, new DetachedContent(options.DetachedContent, options.DetachedContentDigests));
+        byte[] contentHash = CadesArchive.ContentHash(cms, si, hash, new DetachedContent(options.DetachedContent, options.DetachedContentDigests, options.DetachedContentSupplied));
         byte[] hashIndex = CadesArchive.HashIndex(cms, si, hash);
         byte[] imprint = CadesArchive.Imprint(cms, si, hash, contentHash, hashIndex);
         SignedData token = await RequestTokenAsync(imprint, hash, options, ct).ConfigureAwait(false);

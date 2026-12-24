@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using RecursiveAI.OneCrypto.Internal;
+using RecursiveAI.OneCrypto.Wire.Cms;
 
 namespace RecursiveAI.OneCrypto.AdES;
 
@@ -9,7 +10,8 @@ namespace RecursiveAI.OneCrypto.AdES;
 /// </summary>
 internal static class AdesDigest
 {
-    /// <summary>The digest of <paramref name="data"/>; any hash the platform can compute beyond the SHA-1, SHA-2 and SHA-3 families still goes to the platform.</summary>
+    /// <summary>The digest of <paramref name="data"/>; any hash the platform can compute beyond the SHA-1, SHA-2, SHA-3 and SHAKE256 families still goes to the platform.</summary>
     public static byte[] Hash(HashAlgorithmName hash, ReadOnlySpan<byte> data) =>
-        PlatformHash.Digest(hash, data) ?? AdesDigest.Hash(hash, data);
+        PlatformHash.Digest(hash, data)
+        ?? (hash == DigestNames.Shake256 && CmsDigest.TryHash(DigestNames.GetOid(hash), data, out byte[] shake) ? shake : CryptographicOperations.HashData(hash, data));
 }

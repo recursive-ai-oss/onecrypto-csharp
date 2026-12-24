@@ -8,27 +8,21 @@ namespace RecursiveAI.OneCrypto.AdES.Cades;
 internal static class CadesArchive
 {
     /// <summary>
-    /// The hash of the signed data (§5.5.3 step 2): of the encapsulated content, or of the detached content. A detached signature without its content falls back to the
+    /// The hash of the signed data (§5.5.3 step 2): of the detached content when there is one (encapsulated content must then be the same), else of the encapsulated content. A detached signature without its content falls back to the
     /// message-digest attribute when it was made with the same algorithm (NOTE 1: the hash can come from an external trusted source); otherwise the content is required.
     /// </summary>
     public static byte[] ContentHash(SignedData cms, SignerInfo si, HashAlgorithmName hash, ReadOnlyMemory<byte> detached) => ContentHash(cms, si, hash, new DetachedContent(detached, null));
 
     internal static byte[] ContentHash(SignedData cms, SignerInfo si, HashAlgorithmName hash, DetachedContent d)
     {
-        ReadOnlyMemory<byte> detached = d.Bytes;
-        if (!cms.HasEncapsulatedContent && d.Hash(hash) is { } streamed)
+        if (d.Supplied && cms.HasEncapsulatedContent && !d.Matches(cms.EncapsulatedContent))
         {
-            return streamed;
+            throw new CadesException(CadesError.InvalidArgument, DetachedContent.Differs);
         }
 
-        if (cms.HasEncapsulatedContent)
+        if (d.HashOf(cms, hash) is { } computed)
         {
-            return AdesDigest.Hash(hash, cms.EncapsulatedContent.Span);
-        }
-
-        if (!detached.IsEmpty)
-        {
-            return AdesDigest.Hash(hash, detached.Span);
+            return computed;
         }
 
         if (DigestNames.TryGetOid(hash, out string? oid) && oid == si.DigestAlgorithm.Oid && si.FindSigned(CmsOids.MessageDigest) is { Values.Count: 1 } md

@@ -26,6 +26,7 @@ SignedData cms = await CadesSigner.SignAsync(content, spec, options);
 ```
 
 - `Detached` leaves the content out of the message; the verifier then needs `DetachedContent`.
+- **Supplied content is what gets checked** (RFC 5652 §5.2). Every call that takes the content (`DetachedContent`, the stream calls, `CadesReader.ToValidationInputs`, the augmenters) uses it even when the message carries content of its own, which then has to be the same: otherwise no signer is valid, and augmenting throws `CadesException`. An empty `DetachedContent` counts as not supplied; the stream calls take an empty file. A PDF signature is detached (ISO 32000-2 §12.8.3.3): one that carries content is not valid in ETSI validation, even when the content is the byte range.
 - `CadesSigner.Prepare` is the two-phase form: it returns the signed attributes to sign and the state to finish with, so the signature can be made by another process or a remote service.
 - Keys: RSA PKCS#1 and PSS, ECDSA, Ed25519, Ed448 and ML-DSA work wherever core's CMS signs with them. Policy (`CadesSignOptions.Policy`, default `Standard`) refuses algorithms it rejects for new data.
 - B-T and above need a `CadesTimestampFunction`; without one `CadesException` reports `NoTimestampFunction`.

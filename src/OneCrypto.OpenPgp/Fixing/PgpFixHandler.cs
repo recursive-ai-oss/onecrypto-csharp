@@ -35,6 +35,12 @@ public sealed class PgpFixHandler : IFixHandler
         }
 
         Kind kind = Sniff(request.Path);
+        if (request.Verb == FixVerb.ReSign && kind is Kind.Cleartext or Kind.Message && request.DetachedContent is not null)
+        {
+            // Both forms are signed over what they carry, which is not what the caller named.
+            throw new FixException(FixFailure.InvalidOriginal, $"'{request.Path}': The message carries content of its own, so the content you gave would not be what is signed. Nothing is signed. Give the detached signature of your content, or, to sign what the message carries, look at it and leave the content out (--content).");
+        }
+
         result = (request.Verb, kind) switch
         {
             (FixVerb.ReEncrypt, Kind.Message) => ReEncrypt(request),

@@ -90,6 +90,8 @@ internal static class AsicZip
             using var reader = new ZipReader(stream, new ZipReaderOptions { Limits = archiveLimits }, leaveOpen: true);
             long total = 0;
             var seen = new HashSet<string>(StringComparer.Ordinal);
+            var rawNames = new HashSet<string>(StringComparer.Ordinal);
+            var listed = new List<ZipEntry>();
             while (reader.GetNextEntry() is { } entry)
             {
                 if (entries.Count >= limits.MaxEntries)
@@ -103,8 +105,9 @@ internal static class AsicZip
                     throw new AsicParseException(AsicIssue.LimitExceeded, "An entry name is longer than the limit.");
                 }
 
-                var zipEntry = entry as ZipEntry;
-                if (zipEntry?.IsEncrypted == true)
+                var zipEntry = (ZipEntry)entry;
+                listed.Add(zipEntry);
+                if (zipEntry.IsEncrypted)
                 {
                     throw new AsicParseException(AsicIssue.EncryptedEntry, $"The entry {name} is encrypted; ASiC containers are not encrypted (EN 319 162-1 §5.3.1).");
                 }
@@ -119,6 +122,7 @@ internal static class AsicZip
                     throw new AsicParseException(AsicIssue.DuplicateEntry, $"The entry name {name} occurs twice, so what a signature covers would be ambiguous.");
                 }
 
+                AsicZipStrict.CheckEntry(zipEntry, rawNames);
                 byte[] content = [];
                 if (entry.Kind == ArchiveEntryKind.File)
                 {
@@ -127,10 +131,12 @@ internal static class AsicZip
 
                 entries.Add(new AsicEntry(entry.Kind == ArchiveEntryKind.Directory && !name.EndsWith('/') ? name + "/" : name, content)
                 {
-                    Method = zipEntry is null ? -1 : (int)zipEntry.CompressionMethod,
-                    HasExtraFields = zipEntry?.ExtraFields.Count > 0,
+                    Method = (int)zipEntry.CompressionMethod,
+                    HasExtraFields = zipEntry.ExtraFields.Count > 0,
                 });
             }
+
+            AsicZipStrict.CheckLayout(zip.Span, listed);
 
             // EN 319 162-1 §A.1: the mimetype entry is first, stored, and has no extra field.
             int at = entries.FindIndex(static e => e.Name == "mimetype");

@@ -440,6 +440,12 @@ public static class SignatureValidator
             }
 
             SignatureVerification v = cert.PublicKey.VerifySignature(Input.Signature.Algorithm, Input.Signature.SignedBytes.Span, Input.Signature.Value.Span);
+            if (v.Status == SignatureStatus.Valid && Input.CoverageUnknown is { } unknown)
+            {
+                Block("CryptographicVerification", ValidationIndication.Indeterminate, ValidationSubIndication.SignedDataNotFound, unknown, Clause);
+                return new BasicOutcome(ValidationIndication.Indeterminate, ValidationSubIndication.SignedDataNotFound, unknown);
+            }
+
             if (v.Status == SignatureStatus.Valid)
             {
                 Block("CryptographicVerification", ValidationIndication.TotalPassed, ValidationSubIndication.None, string.Empty, Clause);

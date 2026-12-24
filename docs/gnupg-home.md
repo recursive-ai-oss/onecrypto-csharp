@@ -15,7 +15,7 @@
 
 Keys unlock with RSA, ECDSA (NIST P-256/384/521, Brainpool), Ed25519, Cv25519, Ed448 and X448. DSA, Elgamal and Kyber secret keys, shadowed (token) keys and `openpgp-native` protection are recognised and refused with `NotSupportedException`. A wrong passphrase raises `GnuPGWrongPassphraseException`; for CBC protection a wrong passphrase and damaged data cannot be told apart. The S2K iteration count of an untrusted file is limited (`GnuPGLimits.MaxS2kCount`, default 2^32-1) and over-limit files raise `KdfLimitExceededException` before any hashing.
 
-Secrets: unlocked parameters live in pinned buffers zeroed on dispose; RSA and EC keys go into platform handles; the RSA CRT exponents are derived with the constant-time reduction. An unprotected key file keeps its secret in the parsed S-expression tree for the life of the `GnuPGKeyFile`; a garbage-collected runtime cannot promise erasure.
+Secrets: unlocked parameters live in pinned buffers zeroed on dispose; RSA and EC keys go into platform handles; the RSA CRT exponents are derived by a reduction without secret-dependent branches or indices. An unprotected key file keeps its secret in the parsed S-expression tree for the life of the `GnuPGKeyFile`; a garbage-collected runtime cannot promise erasure.
 
 ## Limits (`GnuPGLimits.Default`)
 

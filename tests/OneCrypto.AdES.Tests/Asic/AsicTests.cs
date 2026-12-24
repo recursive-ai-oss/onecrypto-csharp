@@ -72,7 +72,9 @@ public class AsicTests
     public async Task SimpleContainerWithATimeStampToken()
     {
         AsicContainer c = await AsicSigner.TimestampSimpleAsync("doc.txt", Doc, Kit.Tsa(Kit.Now));
-        AsicReport report = await AsicVerifier.VerifyAsync(c.Write(), Verify());
+        // A time-stamp alone is accepted on request.
+        AsicVerifyOptions stampOnly = new() { TrustAnchors = [Kit.Anchor], Intermediates = Kit.Chain, ReferenceTime = Kit.Now.AddDays(1), Revocation = CadesRoundTripTests.Revocation(), AllowTimeStampOnly = true };
+        AsicReport report = await AsicVerifier.VerifyAsync(c.Write(), stampOnly);
         Assert.True(report.Verdict == CadesVerdict.Valid, Why(report));
         Assert.Equal(AsicEvidenceKind.TimeStampToken, Assert.Single(report.Signatures).Kind);
 

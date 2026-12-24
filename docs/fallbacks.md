@@ -44,7 +44,7 @@ checks first.
   offered.
 - **SHA3-224** is always the managed Keccak: the platform has never offered it.
 
-## Constant time
+## How secrets are handled
 
 - The Keccak permutation and ChaCha20 are xor, and, not, add and fixed rotations on 32- and 64-bit words. Poly1305 uses five
   26-bit limbs with 64-bit products and explicit carries, a masked final reduction (no branch on the accumulator) and a 128-bit
